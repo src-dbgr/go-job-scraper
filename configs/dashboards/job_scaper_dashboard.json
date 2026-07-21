@@ -18,13 +18,12 @@
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
-  "id": 13,
   "links": [],
   "panels": [
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 must skills"
+        "uid": "v1-must-skills"
       },
       "fieldConfig": {
         "defaults": {
@@ -109,7 +108,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 must skills"
+            "uid": "v1-must-skills"
           },
           "fields": [
             {
@@ -132,7 +131,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 must skills"
+            "uid": "v1-must-skills"
           },
           "fields": [
             {
@@ -156,7 +155,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 must skills"
+            "uid": "v1-must-skills"
           },
           "fields": [
             {
@@ -180,7 +179,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 must skills"
+            "uid": "v1-must-skills"
           },
           "fields": [
             {
@@ -204,7 +203,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 must skills"
+            "uid": "v1-must-skills"
           },
           "fields": [
             {
@@ -228,7 +227,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 must skills"
+            "uid": "v1-must-skills"
           },
           "fields": [
             {
@@ -252,7 +251,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 must skills"
+            "uid": "v1-must-skills"
           },
           "fields": [
             {
@@ -279,7 +278,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 optional skills"
+        "uid": "v1-optional-skills"
       },
       "fieldConfig": {
         "defaults": {
@@ -364,7 +363,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 optional skills"
+            "uid": "v1-optional-skills"
           },
           "fields": [
             {
@@ -387,7 +386,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 optional skills"
+            "uid": "v1-optional-skills"
           },
           "fields": [
             {
@@ -411,7 +410,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 optional skills"
+            "uid": "v1-optional-skills"
           },
           "fields": [
             {
@@ -435,7 +434,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 optional skills"
+            "uid": "v1-optional-skills"
           },
           "fields": [
             {
@@ -459,7 +458,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 optional skills"
+            "uid": "v1-optional-skills"
           },
           "fields": [
             {
@@ -483,7 +482,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 optional skills"
+            "uid": "v1-optional-skills"
           },
           "fields": [
             {
@@ -507,7 +506,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 optional skills"
+            "uid": "v1-optional-skills"
           },
           "fields": [
             {
@@ -534,7 +533,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 job postings per company"
+        "uid": "v1-job-postings-per-company"
       },
       "fieldConfig": {
         "defaults": {
@@ -597,7 +596,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 job postings per company"
+            "uid": "v1-job-postings-per-company"
           },
           "fields": [
             {
@@ -646,7 +645,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 companies-by-size"
+        "uid": "v1-companies-by-size"
       },
       "fieldConfig": {
         "defaults": {
@@ -699,7 +698,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 companies-by-size"
+            "uid": "v1-companies-by-size"
           },
           "fields": [
             {
@@ -728,7 +727,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 companies-by-size"
+        "uid": "v1-companies-by-size"
       },
       "fieldConfig": {
         "defaults": {
@@ -790,7 +789,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 companies-by-size"
+            "uid": "v1-companies-by-size"
           },
           "fields": [
             {
@@ -830,7 +829,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 job postings per month"
+        "uid": "v1-job-postings-per-month"
       },
       "fieldConfig": {
         "defaults": {
@@ -910,7 +909,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 job postings per month"
+            "uid": "v1-job-postings-per-month"
           },
           "fields": [
             {
@@ -936,7 +935,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 companies-by-size"
+        "uid": "v1-companies-by-size"
       },
       "fieldConfig": {
         "defaults": {
@@ -989,7 +988,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 companies-by-size"
+            "uid": "v1-companies-by-size"
           },
           "fields": [
             {
@@ -1018,7 +1017,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 companies-by-size"
+        "uid": "v1-companies-by-size"
       },
       "fieldConfig": {
         "defaults": {
@@ -1080,7 +1079,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 companies-by-size"
+            "uid": "v1-companies-by-size"
           },
           "fields": [
             {
@@ -1110,7 +1109,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 job postings per day"
+        "uid": "v1-job-postings-per-day"
       },
       "fieldConfig": {
         "defaults": {
@@ -1192,7 +1191,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 job postings per day"
+            "uid": "v1-job-postings-per-day"
           },
           "fields": [
             {
@@ -1217,7 +1216,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 companies-by-size"
+        "uid": "v1-companies-by-size"
       },
       "fieldConfig": {
         "defaults": {
@@ -1270,7 +1269,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 companies-by-size"
+            "uid": "v1-companies-by-size"
           },
           "fields": [
             {
@@ -1299,7 +1298,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 companies-by-size"
+        "uid": "v1-companies-by-size"
       },
       "fieldConfig": {
         "defaults": {
@@ -1361,7 +1360,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 companies-by-size"
+            "uid": "v1-companies-by-size"
           },
           "fields": [
             {
@@ -1391,7 +1390,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 company size distribution"
+        "uid": "v1-company-size-distribution"
       },
       "fieldConfig": {
         "defaults": {
@@ -1450,7 +1449,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 company size distribution"
+            "uid": "v1-company-size-distribution"
           },
           "fields": [
             {
@@ -1474,7 +1473,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 top job category"
+        "uid": "v1-top-job-category"
       },
       "fieldConfig": {
         "defaults": {
@@ -1554,7 +1553,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 top job category"
+            "uid": "v1-top-job-category"
           },
           "fields": [
             {
@@ -1579,7 +1578,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 jobs"
+        "uid": "v1-jobs"
       },
       "fieldConfig": {
         "defaults": {
@@ -1635,7 +1634,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 jobs"
+            "uid": "v1-jobs"
           },
           "fields": [
             {
@@ -1696,7 +1695,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 jobs"
+        "uid": "v1-jobs"
       },
       "fieldConfig": {
         "defaults": {
@@ -1758,7 +1757,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 jobs"
+            "uid": "v1-jobs"
           },
           "fields": [
             {
@@ -1794,7 +1793,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 tech trends"
+        "uid": "v1-tech-trends"
       },
       "fieldConfig": {
         "defaults": {
@@ -1845,7 +1844,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 tech trends"
+            "uid": "v1-tech-trends"
           },
           "fields": [
             {
@@ -1996,7 +1995,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 tech trends"
+        "uid": "v1-tech-trends"
       },
       "fieldConfig": {
         "defaults": {
@@ -2047,7 +2046,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 tech trends"
+            "uid": "v1-tech-trends"
           },
           "fields": [
             {
@@ -2198,7 +2197,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 tech trends"
+        "uid": "v1-tech-trends"
       },
       "fieldConfig": {
         "defaults": {
@@ -2249,7 +2248,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 tech trends"
+            "uid": "v1-tech-trends"
           },
           "fields": [
             {
@@ -2400,7 +2399,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 tech trends"
+        "uid": "v1-tech-trends"
       },
       "fieldConfig": {
         "defaults": {
@@ -2451,7 +2450,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 tech trends"
+            "uid": "v1-tech-trends"
           },
           "fields": [
             {
@@ -2602,7 +2601,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 jobs"
+        "uid": "v1-jobs"
       },
       "fieldConfig": {
         "defaults": {
@@ -2655,7 +2654,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 jobs"
+            "uid": "v1-jobs"
           },
           "fields": [
             {
@@ -2706,7 +2705,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 jobs"
+        "uid": "v1-jobs"
       },
       "fieldConfig": {
         "defaults": {
@@ -2759,7 +2758,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 jobs"
+            "uid": "v1-jobs"
           },
           "fields": [
             {
@@ -2810,7 +2809,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 jobs"
+        "uid": "v1-jobs"
       },
       "fieldConfig": {
         "defaults": {
@@ -2863,7 +2862,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 jobs"
+            "uid": "v1-jobs"
           },
           "fields": [
             {
@@ -2878,7 +2877,7 @@
           "urlPath": ""
         }
       ],
-      "title": "Location Zürich",
+      "title": "Location Z\u00fcrich",
       "transformations": [
         {
           "id": "filterByValue",
@@ -2888,7 +2887,7 @@
                 "config": {
                   "id": "regex",
                   "options": {
-                    "value": ".*zurich.*|.*Zurich.*|.*ZURICH.*|.*zuerich.*|.*Zuerich.*|.*ZUERICH.*|.*zürich.*|.*Zürich.*|.*ZURICH.*"
+                    "value": ".*zurich.*|.*Zurich.*|.*ZURICH.*|.*zuerich.*|.*Zuerich.*|.*ZUERICH.*|.*z\u00fcrich.*|.*Z\u00fcrich.*|.*ZURICH.*"
                   }
                 },
                 "fieldName": "location"
@@ -2914,7 +2913,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 employment types"
+        "uid": "v1-employment-types"
       },
       "fieldConfig": {
         "defaults": {
@@ -2967,7 +2966,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 employment types"
+            "uid": "v1-employment-types"
           },
           "fields": [
             {
@@ -3011,7 +3010,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 benefits by company size"
+        "uid": "v1-benefits-by-company-size"
       },
       "fieldConfig": {
         "defaults": {
@@ -3067,7 +3066,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 benefits by company size"
+            "uid": "v1-benefits-by-company-size"
           },
           "fields": [
             {
@@ -3135,7 +3134,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 top skills"
+        "uid": "v1-top-skills"
       },
       "fieldConfig": {
         "defaults": {
@@ -3188,7 +3187,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 top skills"
+            "uid": "v1-top-skills"
           },
           "fields": [
             {
@@ -3213,7 +3212,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 benefits by company size"
+        "uid": "v1-benefits-by-company-size"
       },
       "fieldConfig": {
         "defaults": {
@@ -3269,7 +3268,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 benefits by company size"
+            "uid": "v1-benefits-by-company-size"
           },
           "fields": [
             {
@@ -3337,7 +3336,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 top optional skills"
+        "uid": "v1-top-optional-skills"
       },
       "fieldConfig": {
         "defaults": {
@@ -3390,7 +3389,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 top optional skills"
+            "uid": "v1-top-optional-skills"
           },
           "fields": [
             {
@@ -3415,7 +3414,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 benefits by company size"
+        "uid": "v1-benefits-by-company-size"
       },
       "fieldConfig": {
         "defaults": {
@@ -3471,7 +3470,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 benefits by company size"
+            "uid": "v1-benefits-by-company-size"
           },
           "fields": [
             {
@@ -3539,7 +3538,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 remote vs onsite"
+        "uid": "v1-remote-vs-onsite"
       },
       "fieldConfig": {
         "defaults": {
@@ -3595,7 +3594,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 remote vs onsite"
+            "uid": "v1-remote-vs-onsite"
           },
           "fields": [
             {
@@ -3621,7 +3620,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 Job category count"
+        "uid": "v1-Job-category-count"
       },
       "fieldConfig": {
         "defaults": {
@@ -3701,7 +3700,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 Job category count"
+            "uid": "v1-Job-category-count"
           },
           "fields": [
             {
@@ -3725,7 +3724,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 avg-experience-by-category"
+        "uid": "v1-avg-experience-by-category"
       },
       "fieldConfig": {
         "defaults": {
@@ -3807,7 +3806,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 avg-experience-by-category"
+            "uid": "v1-avg-experience-by-category"
           },
           "fields": [
             {
@@ -3852,7 +3851,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1 job postings per month"
+        "uid": "v1-job-postings-per-month"
       },
       "fieldConfig": {
         "defaults": {
@@ -3939,7 +3938,7 @@
           "cacheDurationSeconds": 300,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1 job postings per month"
+            "uid": "v1-job-postings-per-month"
           },
           "fields": [
             {
@@ -3996,7 +3995,7 @@
   "timepicker": {},
   "timezone": "browser",
   "title": "V1 Jobs CH Overview",
-  "uid": "9248lskfj",
-  "version": 26,
+  "uid": "job-scraper-main",
+  "version": 1,
   "weekStart": ""
 }

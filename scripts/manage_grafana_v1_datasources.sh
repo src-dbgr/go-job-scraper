@@ -7,8 +7,8 @@ set -x
 read -p "Enter your Grafana API key: " API_KEY
 
 # Prompt for Grafana URL with default value
-read -p "Enter Grafana URL [http://localhost:3000]: " GRAFANA_URL
-GRAFANA_URL=${GRAFANA_URL:-http://localhost:3000}
+read -p "Enter Grafana URL [http://localhost:3001]: " GRAFANA_URL
+GRAFANA_URL=${GRAFANA_URL:-http://localhost:3001}
 
 # Test API connection and get all datasources
 echo "Testing API connection and fetching all datasources..."
