@@ -12,10 +12,50 @@ func NewScraper(name string, config map[string]string) (Scraper, error) {
 	switch name {
 	case JobsChScraperName:
 		return newJobschScraper(config)
-	// to be extended
+	case JobUpScraperName:
+		return newJobupScraper(config)
 	default:
 		return nil, fmt.Errorf("unknown scraper: %s", name)
 	}
+}
+
+func newJobupScraper(config map[string]string) (Scraper, error) {
+	baseURL, ok := config["base_url"]
+	if !ok {
+		return nil, fmt.Errorf("base_url is required for jobup scraper")
+	}
+
+	maxPages, err := strconv.Atoi(config["max_pages"])
+	if err != nil {
+		maxPages = 10
+	}
+
+	pageSize, err := strconv.Atoi(config["page_size"])
+	if err != nil {
+		pageSize = 20
+	}
+
+	query := config["query"]
+	if query == "" {
+		query = "informatique"
+	}
+
+	client := &http.Client{}
+	fetcher := jobsch.NewJobsChFetcher(client, baseURL)
+
+	scraperConfig := jobsch.Config{
+		BaseURL:     baseURL,
+		MaxPages:    maxPages,
+		PageSize:    pageSize,
+		Query:       query,
+		DisplayName: "Jobup.ch",
+		JobFetcher:  fetcher,
+		ParseFunc: func(data []byte) (*models.Job, error) {
+			return &models.Job{}, nil
+		},
+	}
+
+	return jobsch.NewJobsChScraper(scraperConfig), nil
 }
 
 func newJobschScraper(config map[string]string) (Scraper, error) {
