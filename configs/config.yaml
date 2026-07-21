@@ -15,6 +15,13 @@ scrapers:
     default_pages: 5         # Default # of pages for the scheduler
     max_pages: 20            # Max pages per scrape run (page size is separate)
     schedule: "0 */6 * * *"  # Cron expression for every 6 hours
+  jobup:
+    # Same JobCloud API family as jobs.ch; French-speaking Switzerland coverage
+    base_url: https://www.jobup.ch/api/v1
+    api_key: ${SCRAPER_JOBUP_API_KEY}
+    default_pages: 5
+    max_pages: 20
+    schedule: "30 */6 * * *"  # Offset from jobs.ch to stagger LLM load
 
 logging:
   level: "info"

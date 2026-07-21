@@ -12,29 +12,51 @@ import (
 
 func initScrapers(cfg *config.Config) map[string]scraper.Scraper {
 	client := &http.Client{}
+	scrapers := make(map[string]scraper.Scraper)
 
-	scraperCfg := cfg.Scrapers[scraper.JobsChScraperName]
+	if s := buildJobCloudScraper(client, cfg, scraper.JobsChScraperName, "Jobs.ch", "software"); s != nil {
+		scrapers[scraper.JobsChScraperName] = s
+	}
+	if s := buildJobCloudScraper(client, cfg, scraper.JobUpScraperName, "Jobup.ch", "informatique"); s != nil {
+		scrapers[scraper.JobUpScraperName] = s
+	}
+
+	if len(scrapers) == 0 {
+		log.Fatal().Msg("No scrapers configured")
+	}
+
+	return scrapers
+}
+
+func buildJobCloudScraper(
+	client *http.Client,
+	cfg *config.Config,
+	key string,
+	displayName string,
+	defaultQuery string,
+) scraper.PaginatedScraper {
+	scraperCfg := cfg.Scrapers[key]
 	if scraperCfg == nil {
-		log.Fatal().Msg("Jobs.ch scraper configuration not found")
+		log.Warn().Str("scraper", key).Msg("Scraper configuration not found, skipping")
+		return nil
 	}
 
 	baseURL := scraperCfg.BaseURL
 	fetcher := jobsch.NewJobsChFetcher(client, baseURL)
 
+	query := defaultQuery
 	jobsChConfig := jobsch.Config{
-		BaseURL:    baseURL, // Verwende die bereinigte URL
-		MaxPages:   scraperCfg.MaxPages,
-		PageSize:   20,
-		JobFetcher: fetcher,
+		BaseURL:     baseURL,
+		MaxPages:    scraperCfg.MaxPages,
+		PageSize:    20,
+		Query:       query,
+		DisplayName: displayName,
+		JobFetcher:  fetcher,
 		ParseFunc: func(data []byte) (*models.Job, error) {
 			return &models.Job{}, nil
 		},
 	}
 
 	baseScraper := jobsch.NewJobsChScraper(jobsChConfig)
-	decoratedScraper := scraper.NewPaginatedMetricsDecorator(baseScraper)
-
-	return map[string]scraper.Scraper{
-		scraper.JobsChScraperName: decoratedScraper,
-	}
+	return scraper.NewPaginatedMetricsDecorator(baseScraper)
 }

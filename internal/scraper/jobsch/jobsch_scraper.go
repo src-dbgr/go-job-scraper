@@ -8,18 +8,21 @@ import (
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/rs/zerolog/log"
 )
 
 type JobsChScraper struct {
-	client     HTTPClient
-	baseURL    string
-	maxPages   int
-	pageSize   int
-	parseFunc  func([]byte) (*models.Job, error)
-	jobFetcher JobFetcher
+	client      HTTPClient
+	baseURL     string
+	maxPages    int
+	pageSize    int
+	query       string
+	displayName string
+	parseFunc   func([]byte) (*models.Job, error)
+	jobFetcher  JobFetcher
 }
 
 type HTTPClient interface {
@@ -31,21 +34,33 @@ type JobFetcher interface {
 }
 
 type Config struct {
-	BaseURL    string
-	MaxPages   int
-	PageSize   int
-	ParseFunc  func([]byte) (*models.Job, error)
-	JobFetcher JobFetcher
+	BaseURL     string
+	MaxPages    int
+	PageSize    int
+	Query       string // search term, e.g. "software" or "informatique"
+	DisplayName string // human-readable scraper name for logs/metrics
+	ParseFunc   func([]byte) (*models.Job, error)
+	JobFetcher  JobFetcher
 }
 
 func NewJobsChScraper(config Config) *JobsChScraper {
+	query := config.Query
+	if query == "" {
+		query = "software"
+	}
+	displayName := config.DisplayName
+	if displayName == "" {
+		displayName = "Jobs.ch"
+	}
 	return &JobsChScraper{
-		client:     &http.Client{Timeout: 10 * time.Second},
-		baseURL:    config.BaseURL,
-		maxPages:   config.MaxPages,
-		pageSize:   config.PageSize,
-		parseFunc:  config.ParseFunc,
-		jobFetcher: config.JobFetcher,
+		client:      &http.Client{Timeout: 10 * time.Second},
+		baseURL:     config.BaseURL,
+		maxPages:    config.MaxPages,
+		pageSize:    config.PageSize,
+		query:       query,
+		displayName: displayName,
+		parseFunc:   config.ParseFunc,
+		jobFetcher:  config.JobFetcher,
 	}
 }
 
@@ -77,33 +92,35 @@ func (s *JobsChScraper) ScrapePages(ctx context.Context, pages int) ([]models.Jo
 }
 
 func (s *JobsChScraper) scrapePage(ctx context.Context, page int) ([]models.Job, error) {
-
-	url := fmt.Sprintf("%s/public/search?page=%d&query=software&rows=%d",
+	searchURL := fmt.Sprintf("%s/public/search?page=%d&query=%s&rows=%d",
 		s.baseURL,
 		page,
+		url.QueryEscape(s.query),
 		s.pageSize)
 
 	log.Info().
 		Int("page", page).
 		Int("pageSize", s.pageSize).
-		Str("url", url).
-		Msg("Scraping jobs.ch page")
+		Str("query", s.query).
+		Str("scraper", s.displayName).
+		Str("url", searchURL).
+		Msg("Scraping JobCloud search page")
 
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", searchURL, nil)
 	if err != nil {
-		return nil, apperrors.NewScrapingError("JobsCh", url, err)
+		return nil, apperrors.NewScrapingError(s.displayName, searchURL, err)
 	}
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, apperrors.NewScrapingError("JobsCh", url, err)
+		return nil, apperrors.NewScrapingError(s.displayName, searchURL, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, apperrors.NewScrapingError(
-			"JobsCh",
-			url,
+			s.displayName,
+			searchURL,
 			fmt.Errorf("unexpected status code: %d", resp.StatusCode),
 		)
 	}
@@ -143,7 +160,7 @@ func (s *JobsChScraper) scrapePage(ctx context.Context, page int) ([]models.Job,
 }
 
 func (s *JobsChScraper) Name() string {
-	return "Jobs.ch"
+	return s.displayName
 }
 
 // JobsChFetcher impls the JobFetcher Interface
@@ -160,9 +177,8 @@ func NewJobsChFetcher(client HTTPClient, baseURL string) *JobsChFetcher {
 }
 
 func (f *JobsChFetcher) FetchJob(ctx context.Context, jobID string) (*models.Job, error) {
-
-	url := fmt.Sprintf("%s/public/search/job/%s", f.baseURL, jobID)
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	detailURL := fmt.Sprintf("%s/public/search/job/%s", f.baseURL, jobID)
+	req, err := http.NewRequestWithContext(ctx, "GET", detailURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("error creating request: %w", err)
 	}
@@ -183,7 +199,7 @@ func (f *JobsChFetcher) FetchJob(ctx context.Context, jobID string) (*models.Job
 	}
 
 	job := &models.Job{
-		URL:         url,
+		URL:         detailURL,
 		Description: string(body),
 	}
 
