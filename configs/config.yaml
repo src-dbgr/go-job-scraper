@@ -5,12 +5,15 @@ mongodb:
   uri: ${MONGODB_URI}
   database: ${MONGODB_DATABASE}
 
+processor:
+  type: ollama  # openai | ollama — override with PROCESSOR_TYPE
+
 scrapers:
   jobsch:
     base_url: https://www.jobs.ch/api/v1
     api_key: ${SCRAPER_JOBSCH_API_KEY}
     default_pages: 5         # Default # of pages for the scheduler
-    max_pages: 20            # No. of jobs per page
+    max_pages: 20            # Max pages per scrape run (page size is separate)
     schedule: "0 */6 * * *"  # Cron expression for every 6 hours
 
 logging:
@@ -20,13 +23,26 @@ logging:
 prometheus:
   port: 2112
 
+# Used when processor.type is openai
 openai:
   api_key: ${OPENAI_API_KEY}
   api_url: ${OPENAI_API_URL}
   model: gpt-4o-mini
   timeout: 300s
-  temperature: 1
-  max_tokens: 500
+  temperature: 0
+  max_tokens: 4096
   top_p: 1
   frequency_penalty: 0
   presence_penalty: 0
+
+# Used when processor.type is ollama (OpenAI-compatible local API)
+# qwen2.5:14b: strong structured JSON + DE/FR/IT, faster than gemma4:26b for batch scraping
+# gemma4:26b also works but spends tokens on reasoning unless think=false
+ollama:
+  api_key: ${OLLAMA_API_KEY}
+  api_url: ${OLLAMA_API_URL}
+  model: qwen2.5:14b
+  timeout: 120s
+  temperature: 0
+  max_tokens: 4096
+  top_p: 1

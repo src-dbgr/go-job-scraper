@@ -97,6 +97,7 @@ func (s *ScraperService) processJob(ctx context.Context, job models.Job, existin
 		return err
 	}
 
+	existingURLs[job.URL] = true
 	result.ProcessedJobs++
 	log.Info().
 		Str("job_url", processedJob.URL).

@@ -29,7 +29,7 @@ type Config struct {
 	}
 	Scrapers  map[string]*ScraperConfig
 	Processor struct {
-		Type string // "openai", "claude", "gpt4all", etc.
+		Type string // "openai", "ollama", etc.
 	}
 	OpenAI struct {
 		APIKey      string
@@ -41,6 +41,15 @@ type Config struct {
 		TopP        float64
 		FreqPenalty float64
 		PresPenalty float64
+	}
+	Ollama struct {
+		APIKey      string
+		APIURL      string
+		Model       string
+		Timeout     time.Duration
+		Temperature float64
+		MaxTokens   int
+		TopP        float64
 	}
 	Logging struct {
 		Level string
@@ -91,7 +100,7 @@ func LoadConfig() (*Config, error) {
 	// Processor configuration
 	config.Processor.Type = viper.GetString("processor.type")
 	if config.Processor.Type == "" {
-		config.Processor.Type = "openai"
+		config.Processor.Type = "ollama"
 	}
 
 	// OpenAI configuration
@@ -104,6 +113,15 @@ func LoadConfig() (*Config, error) {
 	config.OpenAI.TopP = viper.GetFloat64("openai.top_p")
 	config.OpenAI.FreqPenalty = viper.GetFloat64("openai.frequency_penalty")
 	config.OpenAI.PresPenalty = viper.GetFloat64("openai.presence_penalty")
+
+	// Ollama configuration (OpenAI-compatible local endpoint)
+	config.Ollama.APIKey = viper.GetString("ollama.api_key")
+	config.Ollama.APIURL = viper.GetString("ollama.api_url")
+	config.Ollama.Model = viper.GetString("ollama.model")
+	config.Ollama.Timeout = viper.GetDuration("ollama.timeout")
+	config.Ollama.Temperature = viper.GetFloat64("ollama.temperature")
+	config.Ollama.MaxTokens = viper.GetInt("ollama.max_tokens")
+	config.Ollama.TopP = viper.GetFloat64("ollama.top_p")
 
 	// Logging configuration
 	config.Logging.Level = viper.GetString("logging.level")

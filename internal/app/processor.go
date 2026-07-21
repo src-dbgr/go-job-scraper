@@ -5,41 +5,81 @@ import (
 	"job-scraper/internal/config"
 	"job-scraper/internal/processor"
 	"job-scraper/internal/processor/openai"
-	// Future processor implementations:
-	// "job-scraper/internal/processor/claude"
-	// "job-scraper/internal/processor/gpt4all"
-	// etc.
+	"strings"
+	"time"
 )
 
 // initProcessor initializes the appropriate job processor based on the configuration
-// Returns a JobProcessor interface implementation and an error if initialization fails
 func initProcessor(cfg *config.Config) (processor.JobProcessor, error) {
-	switch cfg.Processor.Type {
+	switch strings.ToLower(cfg.Processor.Type) {
 	case "openai":
 		return initOpenAIProcessor(cfg)
-	// Future processor types:
-	// case "claude":
-	//     return initClaudeProcessor(cfg)
-	// case "gemini":
-	//     return initGeminiProcessor(cfg)
+	case "ollama":
+		return initOllamaProcessor(cfg)
 	default:
 		return nil, fmt.Errorf("unsupported processor type: %s", cfg.Processor.Type)
 	}
 }
 
-// initOpenAIProcessor initializes an OpenAI processor with the provided configuration
-// Returns a configured OpenAI processor instance and an error if initialization fails
 func initOpenAIProcessor(cfg *config.Config) (processor.JobProcessor, error) {
+	if cfg.OpenAI.APIKey == "" {
+		return nil, fmt.Errorf("openai.api_key is required when processor.type is openai")
+	}
+	if cfg.OpenAI.APIURL == "" {
+		return nil, fmt.Errorf("openai.api_url is required when processor.type is openai")
+	}
+
 	openaiConfig := openai.Config{
 		APIURL:      cfg.OpenAI.APIURL,
 		APIKey:      cfg.OpenAI.APIKey,
 		Model:       cfg.OpenAI.Model,
+		Timeout:     cfg.OpenAI.Timeout,
 		Temperature: cfg.OpenAI.Temperature,
 		MaxTokens:   cfg.OpenAI.MaxTokens,
 		TopP:        cfg.OpenAI.TopP,
 		FreqPenalty: cfg.OpenAI.FreqPenalty,
 		PresPenalty: cfg.OpenAI.PresPenalty,
+		ForceJSON:   true,
+		Provider:    "openai",
 	}
 	promptRepo := openai.NewFilePromptRepository()
 	return openai.NewProcessor(openaiConfig, promptRepo), nil
+}
+
+func initOllamaProcessor(cfg *config.Config) (processor.JobProcessor, error) {
+	apiURL := cfg.Ollama.APIURL
+	if apiURL == "" {
+		apiURL = "http://host.docker.internal:11434/v1/chat/completions"
+	}
+	model := cfg.Ollama.Model
+	if model == "" || strings.HasPrefix(model, "${") {
+		model = "qwen2.5:14b"
+	}
+	apiKey := cfg.Ollama.APIKey
+	if apiKey == "" || strings.HasPrefix(apiKey, "${") {
+		apiKey = "ollama"
+	}
+	timeout := cfg.Ollama.Timeout
+	if timeout <= 0 {
+		timeout = 300 * time.Second
+	}
+	maxTokens := cfg.Ollama.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = 4096
+	}
+
+	ollamaConfig := openai.Config{
+		APIURL:       apiURL,
+		APIKey:       apiKey,
+		Model:        model,
+		Timeout:      timeout,
+		Temperature:  cfg.Ollama.Temperature,
+		MaxTokens:    maxTokens,
+		TopP:         cfg.Ollama.TopP,
+		ForceJSON:    true,
+		DisableThink: true,
+		Provider:     "ollama",
+	}
+	promptRepo := openai.NewFilePromptRepository()
+	return openai.NewProcessor(ollamaConfig, promptRepo), nil
 }
