@@ -14,10 +14,11 @@ func initScrapers(cfg *config.Config) map[string]scraper.Scraper {
 	client := &http.Client{}
 	scrapers := make(map[string]scraper.Scraper)
 
-	if s := buildJobCloudScraper(client, cfg, scraper.JobsChScraperName, "Jobs.ch", "software"); s != nil {
+	// Empty query = all currently listed ads (newest first) — needed to backfill after downtime.
+	if s := buildJobCloudScraper(client, cfg, scraper.JobsChScraperName, "Jobs.ch", ""); s != nil {
 		scrapers[scraper.JobsChScraperName] = s
 	}
-	if s := buildJobCloudScraper(client, cfg, scraper.JobUpScraperName, "Jobup.ch", "informatique"); s != nil {
+	if s := buildJobCloudScraper(client, cfg, scraper.JobUpScraperName, "Jobup.ch", ""); s != nil {
 		scrapers[scraper.JobUpScraperName] = s
 	}
 
@@ -44,12 +45,11 @@ func buildJobCloudScraper(
 	baseURL := scraperCfg.BaseURL
 	fetcher := jobsch.NewJobsChFetcher(client, baseURL)
 
-	query := defaultQuery
 	jobsChConfig := jobsch.Config{
 		BaseURL:     baseURL,
 		MaxPages:    scraperCfg.MaxPages,
 		PageSize:    20,
-		Query:       query,
+		Query:       defaultQuery,
 		DisplayName: displayName,
 		JobFetcher:  fetcher,
 		ParseFunc: func(data []byte) (*models.Job, error) {

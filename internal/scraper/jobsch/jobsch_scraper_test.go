@@ -32,6 +32,10 @@ func (m *MockJobFetcher) FetchJob(ctx context.Context, jobID string) (*models.Jo
 	return args.Get(0).(*models.Job), args.Error(1)
 }
 
+func (m *MockJobFetcher) JobURL(jobID string) string {
+	return "http://example.test/public/search/job/" + jobID
+}
+
 func TestJobsChScraper_Scrape(t *testing.T) {
 	// Create a mock HTTP client
 	mockClient := new(MockHTTPClient)
