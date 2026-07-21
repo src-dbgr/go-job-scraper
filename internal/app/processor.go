@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"job-scraper/internal/config"
 	"job-scraper/internal/processor"
-	"job-scraper/internal/processor/jobcloud"
 	"job-scraper/internal/processor/openai"
 	"strings"
 	"time"
@@ -16,10 +15,8 @@ func initProcessor(cfg *config.Config) (processor.JobProcessor, error) {
 		return initOpenAIProcessor(cfg)
 	case "ollama":
 		return initOllamaProcessor(cfg)
-	case "jobcloud", "passthrough", "raw":
-		return jobcloud.NewProcessor(), nil
 	default:
-		return nil, fmt.Errorf("unsupported processor type: %s", cfg.Processor.Type)
+		return nil, fmt.Errorf("unsupported processor type: %s (use ollama or openai)", cfg.Processor.Type)
 	}
 }
 
