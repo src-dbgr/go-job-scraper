@@ -31,33 +31,34 @@ type HTTPClient interface {
 
 type JobFetcher interface {
 	FetchJob(ctx context.Context, jobID string) (*models.Job, error)
+	JobURL(jobID string) string
 }
 
 type Config struct {
 	BaseURL     string
 	MaxPages    int
 	PageSize    int
-	Query       string // search term, e.g. "software" or "informatique"
-	DisplayName string // human-readable scraper name for logs/metrics
+	Query       string // search term; empty = all currently listed jobs (newest first)
+	DisplayName string
 	ParseFunc   func([]byte) (*models.Job, error)
 	JobFetcher  JobFetcher
 }
 
 func NewJobsChScraper(config Config) *JobsChScraper {
-	query := config.Query
-	if query == "" {
-		query = "software"
-	}
 	displayName := config.DisplayName
 	if displayName == "" {
 		displayName = "Jobs.ch"
 	}
+	pageSize := config.PageSize
+	if pageSize <= 0 {
+		pageSize = 20
+	}
 	return &JobsChScraper{
-		client:      &http.Client{Timeout: 10 * time.Second},
+		client:      &http.Client{Timeout: 15 * time.Second},
 		baseURL:     config.BaseURL,
 		maxPages:    config.MaxPages,
-		pageSize:    config.PageSize,
-		query:       query,
+		pageSize:    pageSize,
+		query:       config.Query,
 		displayName: displayName,
 		parseFunc:   config.ParseFunc,
 		jobFetcher:  config.JobFetcher,
@@ -70,33 +71,32 @@ func (s *JobsChScraper) Scrape(ctx context.Context) ([]models.Job, error) {
 
 func (s *JobsChScraper) ScrapePages(ctx context.Context, pages int) ([]models.Job, error) {
 	var allJobs []models.Job
-
 	for page := 1; page <= pages; page++ {
 		select {
 		case <-ctx.Done():
 			return allJobs, ctx.Err()
 		default:
-			jobs, err := s.scrapePage(ctx, page)
+			jobs, hitCount, err := s.ScrapePage(ctx, page, nil)
 			if err != nil {
 				log.Error().Err(err).Int("page", page).Msg("Error scraping page")
 				continue
 			}
 			allJobs = append(allJobs, jobs...)
-			if len(jobs) < s.pageSize {
-				return allJobs, nil // No more jobs to scrape
+			if hitCount == 0 {
+				return allJobs, nil
 			}
 		}
 	}
-
 	return allJobs, nil
 }
 
-func (s *JobsChScraper) scrapePage(ctx context.Context, page int) ([]models.Job, error) {
-	searchURL := fmt.Sprintf("%s/public/search?page=%d&query=%s&rows=%d",
-		s.baseURL,
-		page,
-		url.QueryEscape(s.query),
-		s.pageSize)
+// ScrapePage fetches one search page. If skipURLs is set, known job detail URLs are not fetched.
+// hitCount is the number of search hits on the page (before skip); 0 means end of results.
+func (s *JobsChScraper) ScrapePage(ctx context.Context, page int, skipURLs map[string]bool) ([]models.Job, int, error) {
+	searchURL := fmt.Sprintf("%s/public/search?page=%d&rows=%d", s.baseURL, page, s.pageSize)
+	if s.query != "" {
+		searchURL = fmt.Sprintf("%s&query=%s", searchURL, url.QueryEscape(s.query))
+	}
 
 	log.Info().
 		Int("page", page).
@@ -108,17 +108,17 @@ func (s *JobsChScraper) scrapePage(ctx context.Context, page int) ([]models.Job,
 
 	req, err := http.NewRequestWithContext(ctx, "GET", searchURL, nil)
 	if err != nil {
-		return nil, apperrors.NewScrapingError(s.displayName, searchURL, err)
+		return nil, 0, apperrors.NewScrapingError(s.displayName, searchURL, err)
 	}
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, apperrors.NewScrapingError(s.displayName, searchURL, err)
+		return nil, 0, apperrors.NewScrapingError(s.displayName, searchURL, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, apperrors.NewScrapingError(
+		return nil, 0, apperrors.NewScrapingError(
 			s.displayName,
 			searchURL,
 			fmt.Errorf("unexpected status code: %d", resp.StatusCode),
@@ -127,17 +127,20 @@ func (s *JobsChScraper) scrapePage(ctx context.Context, page int) ([]models.Job,
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("error reading response body: %w", err)
+		return nil, 0, fmt.Errorf("error reading response body: %w", err)
 	}
 
 	var searchResponse struct {
 		Documents []json.RawMessage `json:"documents"`
+		NumPages  int               `json:"num_pages"`
 	}
 	if err := json.Unmarshal(body, &searchResponse); err != nil {
-		return nil, fmt.Errorf("error unmarshaling response: %w", err)
+		return nil, 0, fmt.Errorf("error unmarshaling response: %w", err)
 	}
 
 	var jobs []models.Job
+	skipped := 0
+	hitCount := len(searchResponse.Documents)
 	for _, doc := range searchResponse.Documents {
 		var jobData struct {
 			JobID string `json:"job_id"`
@@ -146,24 +149,44 @@ func (s *JobsChScraper) scrapePage(ctx context.Context, page int) ([]models.Job,
 			log.Warn().Err(err).Msg("Error parsing job data")
 			continue
 		}
+		if jobData.JobID == "" {
+			continue
+		}
+
+		detailURL := s.jobFetcher.JobURL(jobData.JobID)
+		if skipURLs != nil && skipURLs[detailURL] {
+			skipped++
+			continue
+		}
 
 		job, err := s.jobFetcher.FetchJob(ctx, jobData.JobID)
 		if err != nil {
 			log.Warn().Err(err).Str("jobID", jobData.JobID).Msg("Error fetching job details")
 			continue
 		}
-
 		jobs = append(jobs, *job)
 	}
 
-	return jobs, nil
+	log.Info().
+		Int("page", page).
+		Int("search_hits", hitCount).
+		Int("fetched", len(jobs)).
+		Int("skipped_known", skipped).
+		Int("num_pages", searchResponse.NumPages).
+		Str("scraper", s.displayName).
+		Msg("Finished search page")
+
+	return jobs, hitCount, nil
 }
 
 func (s *JobsChScraper) Name() string {
 	return s.displayName
 }
 
-// JobsChFetcher impls the JobFetcher Interface
+func (s *JobsChScraper) PageSize() int {
+	return s.pageSize
+}
+
 type JobsChFetcher struct {
 	client  HTTPClient
 	baseURL string
@@ -176,8 +199,12 @@ func NewJobsChFetcher(client HTTPClient, baseURL string) *JobsChFetcher {
 	}
 }
 
+func (f *JobsChFetcher) JobURL(jobID string) string {
+	return fmt.Sprintf("%s/public/search/job/%s", f.baseURL, jobID)
+}
+
 func (f *JobsChFetcher) FetchJob(ctx context.Context, jobID string) (*models.Job, error) {
-	detailURL := fmt.Sprintf("%s/public/search/job/%s", f.baseURL, jobID)
+	detailURL := f.JobURL(jobID)
 	req, err := http.NewRequestWithContext(ctx, "GET", detailURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("error creating request: %w", err)
@@ -198,10 +225,8 @@ func (f *JobsChFetcher) FetchJob(ctx context.Context, jobID string) (*models.Job
 		return nil, fmt.Errorf("error reading response body: %w", err)
 	}
 
-	job := &models.Job{
+	return &models.Job{
 		URL:         detailURL,
 		Description: string(body),
-	}
-
-	return job, nil
+	}, nil
 }
