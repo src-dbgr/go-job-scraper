@@ -88,7 +88,7 @@ func (p *Processor) Process(ctx context.Context, job models.Job) (models.Job, er
 
 func (p *Processor) extractJobInfo(ctx context.Context, jobDescription string) (*models.Job, error) {
 	// Cap prompt size so local models stay responsive.
-	const maxDescriptionChars = 12000
+	const maxDescriptionChars = 8000
 	if len(jobDescription) > maxDescriptionChars {
 		jobDescription = jobDescription[:maxDescriptionChars]
 	}

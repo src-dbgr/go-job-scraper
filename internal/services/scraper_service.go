@@ -12,7 +12,7 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-const defaultProcessWorkers = 2
+const defaultProcessWorkers = 3
 
 // ScraperService kapselt die Scraping-Logik
 type ScraperService struct {
