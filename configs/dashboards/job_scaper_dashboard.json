@@ -105,7 +105,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-must-skills"
@@ -128,7 +128,7 @@
           "urlPath": "/java"
         },
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-must-skills"
@@ -152,7 +152,7 @@
           "urlPath": "/python"
         },
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-must-skills"
@@ -176,7 +176,7 @@
           "urlPath": "/javascript"
         },
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-must-skills"
@@ -200,7 +200,7 @@
           "urlPath": "/typescript"
         },
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-must-skills"
@@ -224,7 +224,7 @@
           "urlPath": "/kubernetes"
         },
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-must-skills"
@@ -248,7 +248,7 @@
           "urlPath": "/docker"
         },
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-must-skills"
@@ -360,7 +360,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-optional-skills"
@@ -383,7 +383,7 @@
           "urlPath": "/java"
         },
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-optional-skills"
@@ -407,7 +407,7 @@
           "urlPath": "/python"
         },
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-optional-skills"
@@ -431,7 +431,7 @@
           "urlPath": "/javascript"
         },
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-optional-skills"
@@ -455,7 +455,7 @@
           "urlPath": "/typescript"
         },
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-optional-skills"
@@ -479,7 +479,7 @@
           "urlPath": "/kubernetes"
         },
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-optional-skills"
@@ -503,7 +503,7 @@
           "urlPath": "/docker"
         },
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-optional-skills"
@@ -593,7 +593,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-job-postings-per-company"
@@ -695,7 +695,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-companies-by-size"
@@ -786,7 +786,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-companies-by-size"
@@ -906,7 +906,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-job-postings-per-month"
@@ -985,7 +985,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-companies-by-size"
@@ -1076,7 +1076,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-companies-by-size"
@@ -1188,7 +1188,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-job-postings-per-day"
@@ -1266,7 +1266,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-companies-by-size"
@@ -1357,7 +1357,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-companies-by-size"
@@ -1446,7 +1446,7 @@
       },
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-company-size-distribution"
@@ -1550,7 +1550,7 @@
       },
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-top-job-category"
@@ -1631,7 +1631,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-jobs"
@@ -1754,7 +1754,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-jobs"
@@ -1841,7 +1841,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-tech-trends"
@@ -2043,7 +2043,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-tech-trends"
@@ -2245,7 +2245,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-tech-trends"
@@ -2447,7 +2447,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-tech-trends"
@@ -2651,7 +2651,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-jobs"
@@ -2755,7 +2755,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-jobs"
@@ -2859,7 +2859,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-jobs"
@@ -2963,7 +2963,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-employment-types"
@@ -3063,7 +3063,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-benefits-by-company-size"
@@ -3184,7 +3184,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-top-skills"
@@ -3265,7 +3265,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-benefits-by-company-size"
@@ -3386,7 +3386,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-top-optional-skills"
@@ -3467,7 +3467,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-benefits-by-company-size"
@@ -3591,7 +3591,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-remote-vs-onsite"
@@ -3697,7 +3697,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-Job-category-count"
@@ -3803,7 +3803,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-avg-experience-by-category"
@@ -3935,7 +3935,7 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 300,
+          "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
             "uid": "v1-job-postings-per-month"
@@ -3981,15 +3981,15 @@
       "type": "timeseries"
     }
   ],
-  "refresh": "",
+  "refresh": "1m",
   "schemaVersion": 39,
   "tags": [],
   "templating": {
     "list": []
   },
   "time": {
-    "from": "2023-06-18T22:00:00.000Z",
-    "to": "2024-10-09T22:00:00.000Z"
+    "from": "now-3y",
+    "to": "now"
   },
   "timeRangeUpdatedDuringEditOrView": false,
   "timepicker": {},
