@@ -14,11 +14,11 @@ func initScrapers(cfg *config.Config) map[string]scraper.Scraper {
 	client := &http.Client{}
 	scrapers := make(map[string]scraper.Scraper)
 
-	// Empty query = all currently listed ads (newest first) — needed to backfill after downtime.
-	if s := buildJobCloudScraper(client, cfg, scraper.JobsChScraperName, "Jobs.ch", ""); s != nil {
+	// IT/software-focused query fills Dev/Architect-relevant ads faster than an empty (all-jobs) search.
+	if s := buildJobCloudScraper(client, cfg, scraper.JobsChScraperName, "Jobs.ch", "software"); s != nil {
 		scrapers[scraper.JobsChScraperName] = s
 	}
-	if s := buildJobCloudScraper(client, cfg, scraper.JobUpScraperName, "Jobup.ch", ""); s != nil {
+	if s := buildJobCloudScraper(client, cfg, scraper.JobUpScraperName, "Jobup.ch", "software"); s != nil {
 		scrapers[scraper.JobUpScraperName] = s
 	}
 
