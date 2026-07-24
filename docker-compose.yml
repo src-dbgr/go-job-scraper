@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   app:
     build: .
@@ -9,29 +7,39 @@ services:
     environment:
       - MONGODB_URI=mongodb://mongodb:27017
       - MONGODB_DATABASE=${MONGODB_DATABASE}
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - OPENAI_API_URL=${OPENAI_API_URL}
+      - PROCESSOR_TYPE=${PROCESSOR_TYPE:-ollama}
+      - OLLAMA_API_URL=${OLLAMA_API_URL:-http://host.docker.internal:11434/v1/chat/completions}
+      - OLLAMA_API_KEY=${OLLAMA_API_KEY:-ollama}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen2.5:7b}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_API_URL=${OPENAI_API_URL:-}
       - API_PORT=8080
       - PROMETHEUS_PORT=2112
       - JOBSCRAPER_IN_CONTAINER=true
       - JOBSCRAPER_PROMPT_PATH=/app/prompts
       - JOBSCRAPER_CONFIG_PATH=/app/configs
+      - SCRAPER_JOBSCH_API_KEY=${SCRAPER_JOBSCH_API_KEY:-unused}
+      - SCRAPER_JOBUP_API_KEY=${SCRAPER_JOBUP_API_KEY:-unused}
     depends_on:
       - mongodb
     networks:
-      - monitoring      
+      - monitoring
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   mongodb:
-    image: mongo:latest
+    image: mongo:7
     ports:
-      - "27017:27017"
+      # Host 27018 avoids conflict with other local MongoDB instances on 27017.
+      # Container-internal port stays 27017; named volume mongodb_data is unchanged.
+      - "27018:27017"
     volumes:
       - mongodb_data:/data/db
     networks:
       - monitoring
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v2.54.1
     ports:
       - "9090:9090"
     volumes:
@@ -42,18 +50,31 @@ services:
       - "host.docker.internal:host-gateway"
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:11.2.0
     ports:
-      - "3000:3000"
+      # Host 3001 avoids conflict with other Grafana instances on 3000.
+      - "3001:3000"
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_INSTALL_PLUGINS=marcusolsson-json-datasource
+      - GF_PATHS_PROVISIONING=/etc/grafana/provisioning
+      - GF_USERS_DEFAULT_THEME=dark
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./configs/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./configs/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       - prometheus
+      - app
     networks:
       - monitoring
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
 volumes:
   mongodb_data:
+  grafana_data:
 
 networks:
   monitoring:

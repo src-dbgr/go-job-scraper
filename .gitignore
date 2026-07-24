@@ -16,9 +16,6 @@ go.work.sum
 # Dependency directories
 /vendor/
 
-# Go modules
-go.sum
-
 # IDE/editor specific files
 .vscode/
 .idea/

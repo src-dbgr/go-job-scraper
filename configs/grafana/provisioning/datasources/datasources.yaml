@@ -1,0 +1,175 @@
+apiVersion: 1
+
+datasources:
+  # JSON API datasources used by configs/dashboards/job_scaper_dashboard.json
+  # UIDs must match the dashboard panel references exactly (including spaces).
+  - name: v1 jobs
+    uid: v1-jobs
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/jobs
+    isDefault: false
+    editable: true
+
+  - name: v1 must skills
+    uid: v1-must-skills
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/mustskills
+    editable: true
+
+  - name: v1 optional skills
+    uid: v1-optional-skills
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/optionalskills
+    editable: true
+
+  - name: v1 tech trends
+    uid: v1-tech-trends
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/technology-trends
+    editable: true
+
+  - name: v1 benefits by company size
+    uid: v1-benefits-by-company-size
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/benefits-by-company-size
+    editable: true
+
+  - name: v1 job postings per month
+    uid: v1-job-postings-per-month
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/job-postings-per-month
+    editable: true
+
+  - name: v1 job postings per company
+    uid: v1-job-postings-per-company
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/job-postings-per-company
+    editable: true
+
+  - name: v1 job postings per day
+    uid: v1-job-postings-per-day
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/job-postings-per-day
+    editable: true
+
+  - name: v1 companies-by-size
+    uid: v1-companies-by-size
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/companies-by-size
+    editable: true
+
+  - name: v1 company size distribution
+    uid: v1-company-size-distribution
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/company-size-distribution
+    editable: true
+
+  - name: v1 top job category
+    uid: v1-top-job-category
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/top-job-categories
+    editable: true
+
+  - name: v1 employment types
+    uid: v1-employment-types
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/employment-types
+    editable: true
+
+  - name: v1 top skills
+    uid: v1-top-skills
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/top-skills
+    editable: true
+
+  - name: v1 top optional skills
+    uid: v1-top-optional-skills
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/top-optional-skills
+    editable: true
+
+  - name: v1 remote vs onsite
+    uid: v1-remote-vs-onsite
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/remote-vs-onsite
+    editable: true
+
+  - name: v1 Job category count
+    uid: v1-Job-category-count
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/job-categories-counts
+    editable: true
+
+  - name: v1 avg-experience-by-category
+    uid: v1-avg-experience-by-category
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/avg-experience-by-category
+    editable: true
+
+  # Extra datasources from the original setup script (not all used by the main dashboard)
+  - name: v1 avg salary by education
+    uid: v1-avg-salary-by-education
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/avg-salary-by-education
+    editable: true
+
+  - name: v1 job postings trend
+    uid: v1-job-postings-trend
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/job-postings-trend
+    editable: true
+
+  - name: v1 job-categories-by-company-size
+    uid: v1-job-categories-by-company-size
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/job-categories-by-company-size
+    editable: true
+
+  - name: v1 job-requirements-by-location
+    uid: v1-job-requirements-by-location
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/job-requirements-by-location
+    editable: true
+
+  - name: v1 remote vs onsite by industry
+    uid: v1-remote-vs-onsite-by-industry
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/remote-vs-onsite-by-industry
+    editable: true
+
+  - name: v1 skills-by-experience-level
+    uid: v1-skills-by-experience-level
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/skills-by-experience-level
+    editable: true
+
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true

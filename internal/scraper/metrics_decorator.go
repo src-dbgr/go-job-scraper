@@ -69,3 +69,14 @@ func (d *PaginatedMetricsDecorator) ScrapePages(ctx context.Context, pages int) 
 
 	return jobs, err
 }
+
+// ScrapePage delegates to the underlying scraper when supported (JobCloud scrapers).
+func (d *PaginatedMetricsDecorator) ScrapePage(ctx context.Context, page int, skipURLs map[string]bool) ([]models.Job, int, error) {
+	type pageAware interface {
+		ScrapePage(ctx context.Context, page int, skipURLs map[string]bool) ([]models.Job, int, error)
+	}
+	if ps, ok := d.scraper.(pageAware); ok {
+		return ps.ScrapePage(ctx, page, skipURLs)
+	}
+	return nil, 0, nil
+}
