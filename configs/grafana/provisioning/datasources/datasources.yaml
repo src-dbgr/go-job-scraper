@@ -109,6 +109,13 @@ datasources:
     url: http://app:8080/api/v1/stats/remote-vs-onsite
     editable: true
 
+  - name: v1 remote work by category
+    uid: v1-remote-work-by-category
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/remote-work-by-category
+    editable: true
+
   - name: v1 Job category count
     uid: v1-Job-category-count
     type: marcusolsson-json-datasource
@@ -164,6 +171,140 @@ datasources:
     type: marcusolsson-json-datasource
     access: proxy
     url: http://app:8080/api/v1/stats/skills-by-experience-level
+    editable: true
+
+  # Dev / Architect focused datasources
+  - name: v1 dev role mix
+    uid: v1-dev-role-mix
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/role-mix
+    editable: true
+
+  - name: v1 dev top skills
+    uid: v1-dev-top-skills
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/top-skills
+    editable: true
+
+  - name: v1 dev top optional skills
+    uid: v1-dev-top-optional-skills
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/top-optional-skills
+    editable: true
+
+  - name: v1 dev remote vs onsite
+    uid: v1-dev-remote-vs-onsite
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/remote-vs-onsite
+    editable: true
+
+  - name: v1 dev remote by role
+    uid: v1-dev-remote-by-role
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/remote-by-role
+    editable: true
+
+  - name: v1 dev postings per month
+    uid: v1-dev-postings-per-month
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/postings-per-month
+    editable: true
+
+  - name: v1 dev postings per day
+    uid: v1-dev-postings-per-day
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/postings-per-day
+    editable: true
+
+  - name: v1 dev employers
+    uid: v1-dev-employers
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/employers
+    editable: true
+
+  - name: v1 dev by metro
+    uid: v1-dev-by-metro
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/by-metro
+    editable: true
+
+  - name: v1 dev languages by metro
+    uid: v1-dev-languages-by-metro
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/languages-by-metro
+    editable: true
+
+  - name: v1 dev skills by metro
+    uid: v1-dev-skills-by-metro
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/skills-by-metro
+    editable: true
+
+  - name: v1 dev must skills
+    uid: v1-dev-must-skills
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/mustskills
+    editable: true
+
+  - name: v1 dev skill movers
+    uid: v1-dev-skill-movers
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/skill-movers
+    editable: true
+
+  - name: v1 dev skill share
+    uid: v1-dev-skill-share
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/skill-share
+    editable: true
+
+  - name: v1 dev role share by month
+    uid: v1-dev-role-share-by-month
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/role-share-by-month
+    editable: true
+
+  - name: v1 dev remote share by month
+    uid: v1-dev-remote-share-by-month
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/remote-share-by-month
+    editable: true
+
+  - name: v1 dev contract share by month
+    uid: v1-dev-contract-share-by-month
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/contract-share-by-month
+    editable: true
+
+  - name: v1 dev cohort architect
+    uid: v1-dev-cohort-architect
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/cohort/architect
+    editable: true
+
+  - name: v1 dev cohort senior
+    uid: v1-dev-cohort-senior
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/dev/cohort/senior
     editable: true
 
   - name: Prometheus
