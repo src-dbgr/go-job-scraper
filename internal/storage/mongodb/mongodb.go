@@ -5,7 +5,9 @@ import (
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
 
+	"github.com/rs/zerolog/log"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
@@ -33,11 +35,28 @@ func NewClient(ctx context.Context, uri, dbName string) (*Client, error) {
 	}
 
 	db := client.Database(dbName)
-
-	return &Client{
+	c := &Client{
 		client: client,
 		db:     db,
-	}, nil
+	}
+
+	if err := c.ensureIndexes(ctx); err != nil {
+		log.Warn().Err(err).Msg("Could not ensure MongoDB indexes (existing duplicate URLs may block unique index)")
+	}
+
+	return c, nil
+}
+
+func (c *Client) ensureIndexes(ctx context.Context) error {
+	_, err := c.db.Collection("jobs").Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{Key: "url", Value: 1}},
+		Options: options.Index().SetUnique(true).SetName("uniq_url"),
+	})
+	if err != nil {
+		return err
+	}
+	log.Info().Msg("Ensured unique index on jobs.url")
+	return nil
 }
 
 func (c *Client) GetMongoClient() *mongo.Client {
@@ -59,8 +78,13 @@ func (c *Client) GetJobs(ctx context.Context) ([]models.Job, error) {
 }
 
 func (c *Client) GetJobByID(ctx context.Context, id string) (*models.Job, error) {
+	objectID, err := primitive.ObjectIDFromHex(id)
+	if err != nil {
+		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "invalid job id", err)
+	}
+
 	var job models.Job
-	err := c.db.Collection("jobs").FindOne(ctx, bson.M{"_id": id}).Decode(&job)
+	err = c.db.Collection("jobs").FindOne(ctx, bson.M{"_id": objectID}).Decode(&job)
 	if err == mongo.ErrNoDocuments {
 		return nil, apperrors.NewNotFoundError("Job", id)
 	}
@@ -73,6 +97,11 @@ func (c *Client) GetJobByID(ctx context.Context, id string) (*models.Job, error)
 func (c *Client) SaveJob(ctx context.Context, job models.Job) error {
 	_, err := c.db.Collection("jobs").InsertOne(ctx, job)
 	if err != nil {
+		// Never overwrite existing documents; treat duplicate URL as a no-op.
+		if mongo.IsDuplicateKeyError(err) {
+			log.Info().Str("job_url", job.URL).Msg("Job URL already exists, skipping insert")
+			return nil
+		}
 		return apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to save job", err)
 	}
 	return nil
