@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"job-scraper/internal/apperrors"
+	"job-scraper/internal/metrics/domains"
 	"job-scraper/internal/models"
 	"job-scraper/internal/parser"
+	"job-scraper/internal/processor"
 	"net"
 	"net/http"
 	"strings"
@@ -207,15 +209,18 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 		return nil, err
 	}
 	if strings.TrimSpace(content) == "" {
+		p.countError(errKindEmpty)
 		return nil, apperrors.NewProcessingError("", "LLM returned empty content (increase max_tokens or disable thinking)", fmt.Errorf("empty message content"))
 	}
 
 	job, err := p.jobParser.ParseJob([]byte(extractJSONFromContent(content)))
 	if err != nil {
+		p.countError(errKindParse)
 		p.logUnusableResponse(err, content)
 		return nil, apperrors.NewProcessingError("", "Failed to parse job information", err)
 	}
 	if strings.TrimSpace(job.Title) == "" {
+		p.countError(errKindNoTitle)
 		// The prompt asks the LLM to skip non-IT jobs; without a title the result is unusable.
 		err := fmt.Errorf("LLM result has no title (job skipped by the prompt or unusable)")
 		p.logUnusableResponse(err, content)
@@ -235,15 +240,24 @@ type requestError struct {
 func (e *requestError) Error() string { return e.err.Error() }
 func (e *requestError) Unwrap() error { return e.err }
 
-// Error classes of a failed LLM request.
+// Error classes of a failed LLM request or an unusable result; the error_type label of
+// jobscraper_processor_errors_total. Cancelled requests are not counted.
 const (
 	errKindTimeout    = "timeout"
 	errKindConnection = "connection"
 	errKindHTTP5xx    = "http_5xx"
 	errKindHTTP4xx    = "http_4xx"
 	errKindDecode     = "decode"
+	errKindOther      = "other"
+	errKindEmpty      = "empty"
+	errKindParse      = "parse"
+	errKindNoTitle    = "no_title" // the prompt skipped the job (mostly non-IT postings)
 	errKindCancelled  = "cancelled"
 )
+
+func (p *Processor) countError(kind string) {
+	domains.ProcessorErrors.WithLabelValues(p.config.Provider, kind).Inc()
+}
 
 // retryable reports whether a failed request is worth one more attempt.
 func retryable(err error) bool {
@@ -274,6 +288,7 @@ func (p *Processor) complete(ctx context.Context, body []byte) (string, error) {
 			Str("provider", p.config.Provider).
 			Dur("backoff", p.retryBackoff).
 			Msg("LLM request failed, retrying once")
+		domains.ProcessorRetries.WithLabelValues(p.config.Provider).Inc()
 		timer := time.NewTimer(p.retryBackoff)
 		select {
 		case <-timer.C:
@@ -284,28 +299,95 @@ func (p *Processor) complete(ctx context.Context, body []byte) (string, error) {
 	}
 }
 
-// acquire waits for a free request slot or the end of ctx.
-func (p *Processor) acquire(ctx context.Context) error {
+// acquire waits for a free request slot or the end of ctx and returns the time waited.
+func (p *Processor) acquire(ctx context.Context) (time.Duration, error) {
+	waiting := domains.ProcessorSlotsWaiting.WithLabelValues(p.config.Provider)
+	waiting.Inc()
+	defer waiting.Dec()
+	start := time.Now()
 	select {
 	case p.sem <- struct{}{}:
-		return nil
+		wait := time.Since(start)
+		domains.ProcessorSlotWait.WithLabelValues(p.config.Provider).Observe(wait.Seconds())
+		return wait, nil
 	case <-ctx.Done():
-		return &requestError{kind: errKindCancelled, err: fmt.Errorf("waiting for an LLM slot: %w", ctx.Err())}
+		return 0, &requestError{kind: errKindCancelled, err: fmt.Errorf("waiting for an LLM slot: %w", ctx.Err())}
 	}
 }
 
 func (p *Processor) release() { <-p.sem }
 
-// request makes one LLM request while holding a slot.
+// completion is the usable part of an LLM response.
+type completion struct {
+	content          string
+	promptTokens     int
+	completionTokens int
+}
+
+// request makes one LLM request while holding a slot and records it.
 func (p *Processor) request(ctx context.Context, body []byte) (string, error) {
-	if err := p.acquire(ctx); err != nil {
+	wait, err := p.acquire(ctx)
+	if err != nil {
 		return "", err
 	}
 	defer p.release()
+	inFlight := domains.ProcessorInFlight.WithLabelValues(p.config.Provider)
+	inFlight.Inc()
+	defer inFlight.Dec()
 
+	start := time.Now()
+	c, err := p.send(ctx, body)
+	p.record(ctx, time.Since(start), wait, c, err)
+	return c.content, err
+}
+
+// record puts one finished request into the metrics, the run's RunStats and the debug
+// log. A request ended by its context is left out: it says nothing about the LLM.
+func (p *Processor) record(ctx context.Context, elapsed, wait time.Duration, c completion, err error) {
+	var re *requestError
+	hasKind := errors.As(err, &re)
+	if hasKind && re.kind == errKindCancelled {
+		return
+	}
+	provider := p.config.Provider
+	status := "success"
+	if err != nil {
+		status = "error"
+		kind := errKindOther
+		if hasKind {
+			kind = re.kind
+		}
+		p.countError(kind)
+	}
+	domains.ProcessorDuration.WithLabelValues(provider, status).Observe(elapsed.Seconds())
+	if c.promptTokens > 0 {
+		domains.ProcessorTokens.WithLabelValues(provider, p.config.Model, "prompt").Add(float64(c.promptTokens))
+	}
+	if c.completionTokens > 0 {
+		domains.ProcessorTokens.WithLabelValues(provider, p.config.Model, "completion").Add(float64(c.completionTokens))
+	}
+	if stats := processor.RunStatsFrom(ctx); stats != nil {
+		stats.AddRequest(elapsed, wait, c.promptTokens, c.completionTokens, err != nil)
+	}
+
+	ev := log.Debug().
+		Str("provider", provider).
+		Str("status", status).
+		Dur("llm_duration", elapsed).
+		Dur("slot_wait", wait).
+		Int("prompt_tokens", c.promptTokens).
+		Int("completion_tokens", c.completionTokens)
+	if c.completionTokens > 0 && elapsed > 0 {
+		ev = ev.Float64("completion_tokens_per_s", float64(c.completionTokens)/elapsed.Seconds())
+	}
+	ev.Msg("LLM request finished")
+}
+
+// send makes the HTTP request and reads the response.
+func (p *Processor) send(ctx context.Context, body []byte) (completion, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.config.APIURL, bytes.NewReader(body))
 	if err != nil {
-		return "", apperrors.NewProcessingError("", "Failed to create request", err)
+		return completion{}, apperrors.NewProcessingError("", "Failed to create request", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if p.config.APIKey != "" {
@@ -314,7 +396,7 @@ func (p *Processor) request(ctx context.Context, body []byte) (string, error) {
 
 	response, err := p.client.Do(req)
 	if err != nil {
-		return "", apperrors.NewProcessingError("", "Failed to make request",
+		return completion{}, apperrors.NewProcessingError("", "Failed to make request",
 			&requestError{kind: transportErrorKind(ctx, err), err: err})
 	}
 	defer func() { _ = response.Body.Close() }() // a Close error on a client response body is not actionable
@@ -325,7 +407,7 @@ func (p *Processor) request(ctx context.Context, body []byte) (string, error) {
 		if response.StatusCode >= http.StatusInternalServerError {
 			kind = errKindHTTP5xx
 		}
-		return "", apperrors.NewProcessingError(
+		return completion{}, apperrors.NewProcessingError(
 			"",
 			fmt.Sprintf("Unexpected status code: %d", response.StatusCode),
 			&requestError{kind: kind, err: fmt.Errorf("body: %s", truncateForLog(string(body), maxLoggedResponseRunes))},
@@ -338,6 +420,10 @@ func (p *Processor) request(ctx context.Context, body []byte) (string, error) {
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
 		// The client timeout also covers reading the body.
@@ -345,12 +431,16 @@ func (p *Processor) request(ctx context.Context, body []byte) (string, error) {
 		if kind == errKindConnection {
 			kind = errKindDecode
 		}
-		return "", apperrors.NewProcessingError("", "Error decoding response", &requestError{kind: kind, err: err})
+		return completion{}, apperrors.NewProcessingError("", "Error decoding response", &requestError{kind: kind, err: err})
 	}
 	if len(result.Choices) == 0 {
-		return "", &requestError{kind: errKindDecode, err: fmt.Errorf("no choices in response")}
+		return completion{}, &requestError{kind: errKindDecode, err: fmt.Errorf("no choices in response")}
 	}
-	return result.Choices[0].Message.Content, nil
+	return completion{
+		content:          result.Choices[0].Message.Content,
+		promptTokens:     result.Usage.PromptTokens,
+		completionTokens: result.Usage.CompletionTokens,
+	}, nil
 }
 
 // transportErrorKind classifies an error of Do or of reading the body.
