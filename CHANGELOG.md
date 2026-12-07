@@ -87,6 +87,17 @@ Read these before you update an existing installation.
 - `make check`, `make lint`, `make sec-check`, `make k8s-manifests`; golangci-lint config;
   GitHub Actions CI (build, vet, unit tests, golangci-lint, govulncheck, integration tests).
 - Provisioned Grafana: Infinity datasource for the API, Prometheus, both dashboards.
+- Structured LLM output: `processor.structured_output` (default `true`, env
+  `PROCESSOR_STRUCTURED_OUTPUT`) sends the result's JSON schema as `response_format`
+  `json_schema` (strict). An endpoint that rejects it with a 400 is retried once with
+  `json_object`, which is then kept for the rest of the process.
+- New job field `workModel` (`onsite`, `hybrid`, `remote`). `remote` keeps its meaning
+  "remote work possible" (true for hybrid and remote jobs).
+- Normalisation of every LLM result after parsing: canonical single skills from a skill
+  taxonomy (synonyms, versions, compounds, filler phrases), spoken languages moved from the
+  skills to `languages` (English names), duplicates removed, `employmentType` mapped to
+  `full-time`/`part-time`/`contract`/`internship`/`temporary`, lists stored as `[]` instead of
+  `null`. Stored jobs are not rewritten.
 - Documentation: [docs/api.md](docs/api.md), [docs/grafana.md](docs/grafana.md),
   [docs/kubernetes.md](docs/kubernetes.md), [docs/development.md](docs/development.md).
 
@@ -103,6 +114,16 @@ Read these before you update an existing installation.
   `/stats/company-size-distribution`, `null` averages); salary averages use numeric values
   only.
 - LLM retries: one retry for connection errors, 5xx and 429; timeouts are not retried.
+- The extraction prompt asks for one canonical English name per skill, no sentences or
+  spoken languages in the skill lists, short `description`/`workCulture`, enum values for
+  `employmentType` and `workModel` and compact single-line JSON (fewer output tokens).
+- `/stats/employment-types` groups case-insensitively (`Full-time` and `full-time` are one
+  row).
+- Contract statistics (`/stats/dev/contract-share-by-month`, cohort summaries) also count
+  `temporary`, the normalised form of "befristet", which counted before.
+- `/stats/mustskills/{skill}`, `/stats/optionalskills/{skill}` and
+  `/stats/dev/mustskills/{skill}` match the skill's synonyms too (`golang` finds `Go` and
+  older `golang` entries).
 - Docker image: Go 1.27 build, pinned Alpine runtime, non-root user, health check.
 - Kubernetes: pinned images, hardened app pod (non-root, read-only root filesystem).
 
