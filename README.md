@@ -510,17 +510,27 @@ curl http://localhost:8080/api/v1/scrapers/status
 ### API Endpoints
 
 #### Scraping Operations
+
+> **Changed behaviour of `POST /api/v1/scrape/{scraper}`:**
+> - Without `pages`, a run now scrapes the scraper's `default_pages` (before: 1 page).
+> - An invalid `pages` (not a number, < 1 or > `max_pages`) is now rejected with 400
+>   (before: silently replaced by 1, and values above `max_pages` were accepted).
+> - A second start while the same scraper runs (scheduled or API-triggered) gets 409.
+> - With `api.token` / `API_TOKEN` set, the request needs the bearer token.
+
 ```bash
 # Start a scraping job (pages: 1..max_pages of the scraper, default default_pages).
 # 202 = started, 409 = this scraper is already running, 400 = invalid pages,
 # 404 = unknown scraper, 503 = shutting down (see Retry-After).
+# Every run is cancelled after scrape_run_timeout (default 2h).
 curl -X POST "http://localhost:8080/api/v1/scrape/jobsch?pages=2"
 
 # With api.token / API_TOKEN set, every POST needs the bearer token (else 401):
 curl -X POST -H "Authorization: Bearer $API_TOKEN" http://localhost:8080/api/v1/scrape/jobsch
 
-# Last run per scraper: Running, Completed, Failed or Cancelled, with start/end time,
-# job counts and error text
+# Last run per scraper (scheduled or API-triggered): Running, Completed, Failed or
+# Cancelled, with start/end time, job counts and an error category (storage error,
+# scrape failed, cancelled, cancelled: shutdown, timeout); details are only logged.
 curl http://localhost:8080/api/v1/scrapers/status
 
 # Get specific job by ID
