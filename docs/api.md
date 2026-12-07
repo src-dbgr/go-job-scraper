@@ -57,6 +57,11 @@ curl -i "http://127.0.0.1:8080/api/v1/jobs?active=false&sort=-lastSeen&limit=20"
 curl -i "http://127.0.0.1:8080/api/v1/jobs?limit=100&skip=200"
 ```
 
+A job with a structured salary carries `salaryMin`/`salaryMax` (gross per year at 100 %,
+missing = bound unknown), `salaryCurrency`, `salaryPeriod` (how the posting stated it) and
+`salarySource` (`source`, `llm` or `parsed`) next to the free text `salary`; see README,
+"Structured salary".
+
 Each job carries `url` (the portal API URL, the unique key) and `link` (the public posting
 page on jobs.ch or jobup.ch), and, once scraped or backfilled, `source` (scraper key),
 `firstSeen` and `lastSeen` (UTC; when a scrape run first and last found it among its
@@ -127,7 +132,8 @@ counts; `CompletedWithErrors` is logged as a warning, only `Failed` as an error.
   buckets and averages. In `/stats/company-size-distribution` such jobs form the category
   `Unknown`; `/stats/companies-by-size` reports `companySize: null` for a company without any
   known size; the cohort summary reports `avgExperienceYears: null` without known values.
-- `/stats/avg-salary-by-education` averages only salaries that are a plain number.
+- `/stats/avg-salary-by-education` averages only salary texts that are a plain number; it
+  does not use the structured salary (see `/stats/salary-bands`).
 - Skill path parameters (`{skill}`) are matched literally and case-insensitively, so `C++`,
   `C#` and `.NET` work (URL-encode them: `C%2B%2B`, `C%23`).
 - `/stats/dev/*` covers the Dev/Architect role family and a whitelist of technical skills.
@@ -210,3 +216,54 @@ curl "http://127.0.0.1:8080/api/v1/stats/listing-duration?window=90d"
 Only the first class that applies counts (uncertain, seenOnce, leftCensored). The numbers
 lag by `listing_stale_after`; see README, "Listing lifecycle", for the limits of the
 classification.
+
+### `GET /api/v1/stats/salary-bands`
+
+Percentiles of the yearly gross salary of the jobs with a CHF salary range stated per
+year or month: per job the midpoint `(salaryMin + salaryMax) / 2`. Left out: other
+currencies (never converted), hourly and daily rates (often contractors; counted in
+`salary-coverage`) and open ranges ("ab CHF 100'000", no midpoint). Overall and per
+category (a job counts in each of its categories; most jobs first). MongoDB groups the
+midpoints into 1000-CHF buckets; p25, median and p75 are interpolated between the closest
+ranks and rounded to 100 CHF.
+
+A group needs at least `minGroupSize` (5) jobs of at least `minCompanies` (3) different
+companies (`companies`, by name, case-insensitive), also with filters: below that the
+overall percentiles are `null` and a category is left out and counted in
+`hiddenCategories`. Few jobs say little, and could point at a single employer.
+
+| Parameter | Values | Default |
+|-----------|--------|---------|
+| `category` | a job category, case-insensitive; `byCategory` then holds only it | all |
+| `experienceMin` | 0..50: jobs asking for at least this many years | 0 |
+| `location` | 1 to 10 times, 1 to 100 characters: location contains any (case-insensitive, literal, as `location-count`) | all |
+
+Invalid or repeated `category`/`experienceMin` return 400.
+
+```bash
+curl "http://127.0.0.1:8080/api/v1/stats/salary-bands?location=z%C3%BCrich&location=zurich&experienceMin=3"
+```
+
+```json
+{"currency": "CHF", "period": "year", "minGroupSize": 5, "minCompanies": 3,
+ "count": 212, "companies": 118, "p25": 105000, "median": 120000, "p75": 136500,
+ "byCategory": [
+   {"category": "SOFTWARE_DEVELOPER", "count": 97, "companies": 61, "p25": 108000, "median": 121500, "p75": 138000},
+   {"category": "DEVOPS_ENGINEER", "count": 31, "companies": 24, "p25": 110000, "median": 125000, "p75": 140000}],
+ "hiddenCategories": 6}
+```
+
+### `GET /api/v1/stats/salary-coverage`
+
+How many jobs state a salary: overall, per category (most jobs first) and per month of
+`postingDate` (oldest first; jobs without a posting date are left out of the months).
+`withSalary` counts jobs with a structured salary (any currency), `withSalaryText` jobs
+with a non-empty `salary` text, readable or not, `withHourlyOrDailyRate` the jobs of
+`withSalary` stated per hour or day (not in the salary bands); `percentage` is
+`withSalary / total`.
+
+```json
+{"total": 1200, "withSalary": 54, "percentage": 4.5, "withSalaryText": 310, "withHourlyOrDailyRate": 6,
+ "byCategory": [{"category": "SOFTWARE_DEVELOPER", "total": 420, "withSalary": 21, "percentage": 5.0, "withSalaryText": 110, "withHourlyOrDailyRate": 3}],
+ "byMonth": [{"month": "2026-11", "total": 380, "withSalary": 19, "percentage": 5.0, "withSalaryText": 95, "withHourlyOrDailyRate": 2}]}
+```

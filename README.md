@@ -203,8 +203,10 @@ variables:
 
 **LLM behaviour.** Requests ask for JSON output. With `processor.structured_output: true`
 (default) they send the JSON schema of the result as `response_format:
-{"type":"json_schema", ...}` in strict mode: every field of a job plus `relevant`, with enums
-for `employmentType`, `workModel` and the categories named in the prompt. OpenAI enforces the
+{"type":"json_schema", ...}` in strict mode: every field of a job the LLM fills plus
+`relevant` and the stated salary amounts (`salaryAmountMin`, `salaryAmountMax`), with enums
+for `employmentType`, `workModel`, `salaryCurrency`, `salaryPeriod` and the categories named
+in the prompt. OpenAI enforces the
 schema; Ollama supports it according to the strings of the Ollama 0.40.21 binary (not yet
 verified in a real run) and turns it into a grammar. If the endpoint rejects the schema with
 a 400, the job is retried once with `json_object`, a warning is logged and `json_object` is
@@ -236,6 +238,14 @@ right after parsing, so answers of older prompts or other models profit as well:
   "remote work possible" (true for `hybrid` and `remote`), so existing statistics stay
   comparable.
 - Empty lists are stored as `[]`, never `null`.
+- The structured salary: `salaryMin`, `salaryMax` (gross per year at 100 %, missing = bound
+  unknown), `salaryCurrency` (`CHF`, `EUR`, `USD`, `GBP`; missing if not recognisable),
+  `salaryPeriod` (`year`, `month`, `day`, `hour`: how the posting stated it) and
+  `salarySource`. The free text `salary` stays. Precedence: structured portal fields
+  (`source`; the JobCloud detail data has none today), then the amounts the LLM read
+  (`llm`: `salaryAmountMin/Max`, `salaryCurrency`, `salaryPeriod` in the schema, only when
+  the posting states the number), then the deterministic parser on the `salary` text
+  (`parsed`, `internal/parser/salary.go`). See [Structured salary](#structured-salary).
 
 Jobs stored before this change are not rewritten. The skill endpoints
 (`/stats/mustskills/{skill}` etc.) accept synonyms and also find older jobs stored under one
@@ -285,6 +295,8 @@ keeps its paths in line with the registered routes.
 | GET | `/api/v1/stats/location-count` | `q` 1..10 times, 1..100 chars | `{"count": n}` of jobs whose location contains any `q` |
 | GET | `/api/v1/stats/new-postings-per-day` | | Jobs per calendar day (Europe/Zurich) of `firstSeen` (first found by a scrape run) |
 | GET | `/api/v1/stats/listing-duration` | `window` (`180d`): jobs last seen within it | Median, p75, p90 of the days safely delisted jobs were listed (`lastSeen - firstSeen`), overall and per category; counts of `uncertain`, `seenOnce`, `leftCensored` |
+| GET | `/api/v1/stats/salary-bands` | optional `category`, `experienceMin` (0..50), `location` (1..10 times, literal) | p25, median, p75 of the yearly CHF salary midpoint (ranges per year or month), overall and per category; groups below 5 jobs or 3 companies without percentiles or left out |
+| GET | `/api/v1/stats/salary-coverage` | | Jobs with a structured salary, with a salary text and with an hourly/daily rate, overall, per category and per month |
 | GET | `/api/v1/stats/dev/role-mix` | | Dev/Architect role mix |
 | GET | `/api/v1/stats/dev/top-skills` | | Top whitelist must-have skills of Dev jobs |
 | GET | `/api/v1/stats/dev/top-optional-skills` | | Top whitelist optional skills of Dev jobs |
@@ -450,6 +462,40 @@ only counts:
   the job was online before the runs first saw it (e.g. jobs found when scraping started)
   and `lastSeen - firstSeen` would understate its duration.
 
+### Structured salary
+
+`salary` is free text ("120000-160000 CHF", "CHF 8'500 pro Monat x13", "nach Vereinbarung").
+The structured fields make it comparable; `/stats/salary-bands` and
+`/stats/salary-coverage` use them. Rules of the conversion (`parser.AnnualSalary`, also
+applied to the LLM's amounts):
+
+- gross per year at 100 %: month ×12, ×13 if a 13th monthly salary is stated (in the
+  salary text or the benefits: "13. Monatslohn", "x13", "13th month salary"); day ×260;
+  hour ×2080 (40 h × 52 weeks, paid holidays included). Without a stated period, amounts
+  from 20'000 count as yearly, amounts from 1'000 below that as monthly, and a factor
+  ("x13", "13 x") makes them monthly;
+- a bound outside 20'000..500'000 per year drops the whole salary (a workload, a salary
+  class or a mis-stated period, not a salary); a net salary ("netto", "Nettolohn", "net")
+  yields no structured salary, also from the LLM: the fields are gross only;
+- currencies are never converted; the parser recognises CHF (also Fr., Franken and the
+  Swiss separator `'`), EUR, USD and GBP, otherwise the currency stays unknown. The salary
+  bands use CHF only;
+- the parser reads one amount or a range (`-`, `–`, `bis`, `to`, `à`), `k`, separators
+  `'`, `’`, `,`, `.` and space, and open ranges ("ab", "from" → only `salaryMin`; "bis
+  zu", "up to" → only `salaryMax`). Several amounts without a range, several periods or
+  currencies are ambiguous and yield nothing: it never guesses. A bare number without
+  currency, period, separator or `k` ("8001 Zürich", "ID 12345") and an amount after a
+  bonus word ("Bonus bis CHF 20'000", "Prämie", "variable") are no salary;
+- the LLM's amounts count only if every stated bound is written in the posting (the LLM
+  input) or the `salary` text, and, if the parser reads the `salary` text, only if they
+  agree with it within 10 %; otherwise the parsed value wins.
+
+The salary bands use the midpoint `(salaryMin + salaryMax) / 2` of ranges stated per year
+or month with both bounds: hourly and daily rates (often contractors) and open ranges are
+left out (`salary-coverage` counts the rates). They show percentiles only for groups of
+at least 5 jobs (`minGroupSize`) of at least 3 different companies (`minCompanies`), also
+with filters.
+
 ### Reworking stored jobs: normalize, reprocess and backfill-seen
 
 Every job a scrape inserts keeps its source data, the JobCloud detail JSON exactly as
@@ -471,8 +517,8 @@ docker compose exec -T mongodb mongodump --db jobsdb --archive > backups/jobsdb-
 
 | Command | What it does |
 |---------|--------------|
-| `job-scraper normalize [--dry-run] [--limit N]` | applies the current normalization rules to every stored job and writes back only what changes in `mustSkills`, `optionalSkills`, `languages`, `benefits`, `jobCategories`, `employmentType` (`workModel`/`remote` are not guessed). Needs no source data, so it also cleans up old jobs; idempotent. A job changed by someone else meanwhile is skipped ("changed concurrently"). `--dry-run` counts the changes and shows examples. Needs no LLM and no lock. |
-| `job-scraper reprocess [--dry-run \| --preview] [--allow-empty] [--limit N] [--since DATE] [--scraper NAME]` | runs the stored source data through the configured LLM again and writes the fields the processor derives (title, description, company, location, dates, skills, categories, languages, benefits, salary, experience, education, company size, work culture, work model, remote, employment type, `isActive`, `sourceTitle`) where they changed. `_id`, `url`, `link`, `source`, `firstSeen`, `lastSeen` and any other field stay. An empty result (empty text, 0, empty list, no date) does not replace a stored value, `isActive` is only written if the source data states `is_active` and `remote` only with a work model, unless `--allow-empty`. `--limit` takes the newest source data first, `--since` (`YYYY-MM-DD` UTC or RFC 3339) filters on `fetchedAt`, `--scraper` on the scraper key (`jobsch`, `jobup`). Jobs the LLM now marks as not relevant and failed jobs stay unchanged. `--dry-run` only counts the selected jobs (no LLM); `--preview` calls the LLM for 5 jobs (or `--limit`) and prints the changes per job without writing. |
+| `job-scraper normalize [--dry-run] [--limit N]` | applies the current normalization rules to every stored job and writes back only what changes in `mustSkills`, `optionalSkills`, `languages`, `benefits`, `jobCategories`, `employmentType` (`workModel`/`remote` are not guessed). A job without a structured salary gets `salaryMin`/`salaryMax`, currency and period from its `salary` text if the parser can read it (`salarySource: parsed`); a stored structured salary is never overwritten. Needs no source data, so it also cleans up old jobs; idempotent. A job changed by someone else meanwhile is skipped ("changed concurrently"). `--dry-run` counts the changes and shows examples. Needs no LLM and no lock. |
+| `job-scraper reprocess [--dry-run \| --preview] [--allow-empty] [--limit N] [--since DATE] [--scraper NAME]` | runs the stored source data through the configured LLM again and writes the fields the processor derives (title, description, company, location, dates, skills, categories, languages, benefits, salary and the structured salary fields, experience, education, company size, work culture, work model, remote, employment type, `isActive`, `sourceTitle`) where they changed. `_id`, `url`, `link`, `source`, `firstSeen`, `lastSeen` and any other field stay. An empty result (empty text, 0, empty list, no date) does not replace a stored value, `isActive` is only written if the source data states `is_active` and `remote` only with a work model, unless `--allow-empty`. `--limit` takes the newest source data first, `--since` (`YYYY-MM-DD` UTC or RFC 3339) filters on `fetchedAt`, `--scraper` on the scraper key (`jobsch`, `jobup`). Jobs the LLM now marks as not relevant and failed jobs stay unchanged. The structured salary fields are one group: a new structured salary replaces all five, a changed `salary` text without one removes them, otherwise they stay; a salary from the portal data (`source`) stays, and the group is not written if `salarySource` changed meanwhile (e.g. by `normalize`). `--dry-run` only counts the selected jobs (no LLM); `--preview` calls the LLM for 5 jobs (or `--limit`) and prints the changes per job without writing. |
 | `job-scraper backfill-seen [--dry-run] [--limit N]` | fills `firstSeen` and `source` of jobs stored before they existed, from what the job already holds: `firstSeen` = creation time of its ObjectID (the scrape that stored it; `postingDate` if the ID holds no time), `source` = the scraper whose `base_url` the job URL starts with (the report counts jobs that match none). `lastSeen` stays empty: when an old job was last listed is unknown, so it is neither listed nor delisted until a scrape run finds it again. Only empty fields are filled; a value written meanwhile is kept ("changed concurrently"). Idempotent; no LLM, no portal request, no lock. Run it once after the update. |
 
 ```bash
