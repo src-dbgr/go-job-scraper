@@ -115,9 +115,16 @@ func TestJobStoredMeanwhileKeepsItsSource(t *testing.T) {
 	svc := NewScraperService(context.Background(), &existingStorage{}, &summarizingProcessor{*newScriptedProcessor()}, 0,
 		WithSourceStore(sources))
 
-	res, err := svc.ExecuteScraping(context.Background(), "jobsch", &rawScraper{accountingScraper{outcomes: []string{outcomeOK}}}, 1)
-	if err != nil || res.ProcessedJobs != 1 || res.FailedJobs != 0 {
+	res, err := svc.ExecuteScraping(context.Background(), "jobsch", &rawScraper{accountingScraper{outcomes: []string{outcomeOK, outcomeNonIT}}}, 1)
+	if err != nil || res.Status != StatusCompleted {
 		t.Fatalf("a known URL is no failure: %+v, %v", res, err)
+	}
+	if res.TotalJobs != 2 || res.SkippedKnown != 1 || res.ProcessedJobs != 0 || res.SkippedNonIT != 1 || res.FailedJobs != 0 {
+		t.Errorf("result = %+v, want the job stored meanwhile as skipped_known, not saved", res)
+	}
+	st := svc.Statuses()[0]
+	if st.Saved+st.SkippedKnown+st.SkippedNonIT+st.Failed != st.TotalJobs || st.SkippedKnown != 1 || st.Saved != 0 {
+		t.Errorf("status counts %+v do not add up to total_jobs", st)
 	}
 	if len(sources.srcs) != 0 {
 		t.Errorf("source of a job not inserted by this run was stored: %v", sources.srcs)
