@@ -150,6 +150,7 @@ startup with a message naming the key.
 | `mongodb.database` | `MONGODB_DATABASE` | `jobsdb` | Database name |
 | `processor.type` | `PROCESSOR_TYPE` | `ollama` | `ollama` or `openai` |
 | `processor.prompt_dir` | `PROCESSOR_PROMPT_DIR`, `JOBSCRAPER_PROMPT_PATH` | `prompts` | Directory with `job_extraction.txt`, relative to the working directory |
+| `processor.structured_output` | `PROCESSOR_STRUCTURED_OUTPUT` | `true` | Send the result's JSON schema as `response_format` `json_schema` (strict); `false` = plain JSON mode (`json_object`) |
 | `scrape_run_timeout` | `SCRAPE_RUN_TIMEOUT` | `2h` | **Required.** Deadline of every run; a hanging run is cancelled and frees its scraper |
 | `scrape_failure_threshold` | `SCRAPE_FAILURE_THRESHOLD` | `0.2` | Share (0..1) of failed relevant jobs above which a run ends as `CompletedWithErrors` (or `Failed` if nothing was saved) |
 | `scrape_failure_min_jobs` | `SCRAPE_FAILURE_MIN_JOBS` | `5` | Relevant jobs (>= 1) from which on the share is judged; below, any failure means `CompletedWithErrors` |
@@ -198,13 +199,45 @@ variables:
 | `JOBSCRAPER_IN_CONTAINER` | `true` skips loading `.env` |
 | `GRAFANA_ADMIN_PASSWORD` | **Required by docker compose**; Grafana admin password for a new `grafana_data` volume |
 
-**LLM behaviour.** Requests ask for JSON output; for Ollama the app also disables reasoning
+**LLM behaviour.** Requests ask for JSON output. With `processor.structured_output: true`
+(default) they send the JSON schema of the result as `response_format:
+{"type":"json_schema", ...}` in strict mode: every field of a job plus `relevant`, with enums
+for `employmentType`, `workModel` and the categories named in the prompt. OpenAI enforces the
+schema; Ollama supports it according to the strings of the Ollama 0.40.21 binary (not yet
+verified in a real run) and turns it into a grammar. If the endpoint rejects the schema with
+a 400, the job is retried once with `json_object`, a warning is logged and `json_object` is
+used for the rest of the process. Further: for Ollama the app also disables reasoning
 (`think: false` and `reasoning_effort: "none"`; only the latter takes effect on Ollama's
 OpenAI-compatible endpoint, tested with Ollama 0.40.21, older versions may keep reasoning).
 The slot wait does not count against the request
 `timeout` but does count against `scrape_run_timeout`; at startup the app logs a worst-case
 estimate (`max_pages × page_size × timeout / concurrency`). A connection error, 5xx or 429 is
 retried once (after 2 s or the 429's `Retry-After`, at most 30 s); a timeout is not retried.
+
+**Normalisation of LLM results.** Independently of the model, every result is cleaned up
+right after parsing, so answers of older prompts or other models profit as well:
+
+- Skills become single canonical names from a small taxonomy
+  (`internal/parser/taxonomy.go`): `golang` → `Go`, `k8s` → `Kubernetes`, `Java 17` → `Java`,
+  `.net core` → `.NET`, `postgres` → `PostgreSQL`. Entries are always split at `,` `;` `|`;
+  filler such as "experience with", "Kenntnisse in" or "mindestens 3 Jahre" is cut off;
+  "or", "and" and `/` split only when every part is a known skill (`Ruby or Golang or C++` →
+  `Ruby`, `Go`, `C++`; `SWIFT/SEPA` and `UI/UX` stay whole). Short names stay as written
+  (`Abacus ERP`, `Azure DevOps`); sentences are reduced to the known skills they name.
+- Spoken languages move from the skill lists to `languages`, which holds English names only
+  (`German C1`, `Stilsicheres Deutsch in Wort und Schrift` → `German`).
+- Duplicates are removed case-insensitively; a must-have skill is not repeated as optional.
+- `employmentType` becomes `full-time`, `part-time`, `contract`, `internship` (also
+  apprenticeships) or `temporary`; a workload range counts by its upper bound (`80-100%` →
+  `full-time`). Unrecognised text is kept.
+- The new field `workModel` is `onsite`, `hybrid` or `remote`. `remote` keeps its meaning
+  "remote work possible" (true for `hybrid` and `remote`), so existing statistics stay
+  comparable.
+- Empty lists are stored as `[]`, never `null`.
+
+Jobs stored before this change are not rewritten. The skill endpoints
+(`/stats/mustskills/{skill}` etc.) accept synonyms and also find older jobs stored under one
+(`golang` finds `Go` and `golang`).
 
 ## API reference
 
@@ -242,7 +275,7 @@ Base path `/api/v1` (except `/health`). All responses are JSON; errors are
 | GET | `/api/v1/stats/job-postings-per-day` | | Postings per day |
 | GET | `/api/v1/stats/job-postings-per-month` | | Postings per month |
 | GET | `/api/v1/stats/job-postings-per-company` | | Postings per company |
-| GET | `/api/v1/stats/mustskills/{skill}` | `{skill}` literal, case-insensitive | Daily frequency as must-have skill |
+| GET | `/api/v1/stats/mustskills/{skill}` | `{skill}` literal, case-insensitive; synonyms included (`golang` = `Go`) | Daily frequency as must-have skill |
 | GET | `/api/v1/stats/optionalskills/{skill}` | `{skill}` | Daily frequency as optional skill |
 | GET | `/api/v1/stats/job-categories-counts` | | Jobs per category |
 | GET | `/api/v1/stats/location-count` | `q` 1..10 times, 1..100 chars | `{"count": n}` of jobs whose location contains any `q` |
