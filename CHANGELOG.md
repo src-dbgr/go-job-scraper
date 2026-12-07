@@ -63,6 +63,21 @@ Read these before you update an existing installation.
 
 ### Added
 
+- Job alerts: saved searches in `alerts.profiles` (`configs/config.yaml`, no API) by
+  scraper, category, skills (`mustSkills` all, `anySkills` one; synonyms via the skill
+  taxonomy), location and title substrings, `workModel`, `salaryMinCHF` (structured CHF
+  salary, optionally `includeWithoutSalary`) and `experienceMax`; invalid profiles stop the
+  app at startup. After every scrape run the newly saved jobs that match are sent as one
+  message per profile (at most `alerts.max_items`, then "and N more") to ntfy
+  (`ALERTS_NTFY_TOPIC`, optional `ALERTS_NTFY_TOKEN`) and/or a JSON webhook
+  (`ALERTS_WEBHOOK_URL`, optional `ALERTS_WEBHOOK_SECRET`). Off by default. Each job is
+  reported at most once per profile and channel (collection `alerts_sent`, TTL 90 days;
+  nothing is delivered later); send failures are retried (webhook: network, 429, 5xx;
+  ntfy only where nothing was published: connection errors, 429, 503), logged and counted
+  but never fail the run. Redirects are not followed; channel URLs are logged without path
+  and query. Kubernetes reads the alert variables from optional keys of `app-secrets`. New command
+  `job-scraper alerts test --profile NAME [--dry-run] [--days N]`; new metrics
+  `jobscraper_alerts_matched_total` and `jobscraper_alerts_sent_total`.
 - Structured salary: jobs carry `salaryMin`/`salaryMax` (gross per year at 100 %),
   `salaryCurrency`, `salaryPeriod` and `salarySource` (`source`, `llm`, `parsed`) next to
   the free-text `salary`. The LLM schema gets `salaryAmountMin`/`salaryAmountMax`,

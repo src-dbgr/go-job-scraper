@@ -256,3 +256,30 @@ func (d *MetricsDecorator) ReleaseLock(ctx context.Context, id, owner string) er
 	observeOp("release_lock", start, err)
 	return err
 }
+
+// errNoAlerts is returned by the alert methods if the wrapped storage keeps no alerts.
+var errNoAlerts = errors.New("storage keeps no alert records")
+
+// ClaimAlerts forwards to the wrapped storage (see storage.AlertStore).
+func (d *MetricsDecorator) ClaimAlerts(ctx context.Context, profile, channel string, urls []string, at time.Time) ([]string, error) {
+	a, ok := d.storage.(storage.AlertStore)
+	if !ok {
+		return nil, errNoAlerts
+	}
+	start := time.Now()
+	claimed, err := a.ClaimAlerts(ctx, profile, channel, urls, at)
+	observeOp("claim_alerts", start, err)
+	return claimed, err
+}
+
+// ReleaseAlerts forwards to the wrapped storage (see storage.AlertStore).
+func (d *MetricsDecorator) ReleaseAlerts(ctx context.Context, profile, channel string, urls []string) error {
+	a, ok := d.storage.(storage.AlertStore)
+	if !ok {
+		return errNoAlerts
+	}
+	start := time.Now()
+	err := a.ReleaseAlerts(ctx, profile, channel, urls)
+	observeOp("release_alerts", start, err)
+	return err
+}

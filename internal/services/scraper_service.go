@@ -8,6 +8,7 @@ import (
 	"job-scraper/internal/scraper"
 	"job-scraper/internal/storage"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -97,6 +98,12 @@ type ScraperService struct {
 	// locks holds a lease per running scrape and tells whether a maintenance command
 	// holds its lock (nil = no locks); see WithLocks.
 	locks storage.Locker
+	// newJobs gets the jobs each run saved (nil = nobody); see WithNewJobsHandler.
+	newJobs NewJobsHandler
+	// newJobsGrace is how long after the shutdown began a new-jobs handler may still
+	// run; stoppedAt is when it began (nil = running).
+	newJobsGrace time.Duration
+	stoppedAt    atomic.Pointer[time.Time]
 
 	// base is the app-wide context; every run is cancelled when it ends or Shutdown is called.
 	base       context.Context
@@ -174,7 +181,6 @@ func NewScraperService(ctx context.Context, storage storage.Storage, processor p
 	// Not derived from ctx directly: its own cause (context.Canceled) would win over
 	// ErrShuttingDown, because the signal context ends before Shutdown is called.
 	base, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
-	context.AfterFunc(ctx, func() { cancel(ErrShuttingDown) })
 	workers := defaultProcessWorkers
 	if l, ok := processor.(concurrencyLimiter); ok && l.Concurrency() > workers {
 		workers = l.Concurrency()
@@ -187,14 +193,24 @@ func NewScraperService(ctx context.Context, storage storage.Storage, processor p
 		cancelBase: cancel,
 		runTimeout: runTimeout,
 		now:        time.Now,
-		running:    make(map[string]*runCounters),
-		starting:   make(map[string]bool),
-		last:       make(map[string]RunStatus),
+
+		newJobsGrace: newJobsShutdownGrace,
+		running:      make(map[string]*runCounters),
+		starting:     make(map[string]bool),
+		last:         make(map[string]RunStatus),
 	}
 	for _, opt := range opts {
 		opt(s)
 	}
+	context.AfterFunc(ctx, s.stopBase)
 	return s
+}
+
+// stopBase notes when the shutdown began (once) and cancels the base context.
+func (s *ScraperService) stopBase() {
+	now := time.Now()
+	s.stoppedAt.CompareAndSwap(nil, &now)
+	s.cancelBase(ErrShuttingDown)
 }
 
 // ExecuteScraping führt den Scraping-Workflow aus (page-by-page, skip known, parallel LLM).

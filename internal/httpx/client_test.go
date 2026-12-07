@@ -1,18 +1,23 @@
 package httpx
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 // fastOptions keeps retries quick so the tests stay in the millisecond range.
@@ -194,6 +199,142 @@ func TestDoDoesNotRetry404(t *testing.T) {
 	closeBody(t, resp)
 	if resp.StatusCode != http.StatusNotFound || calls.Load() != 1 {
 		t.Errorf("status = %d, calls = %d, want 404 once", resp.StatusCode, calls.Load())
+	}
+}
+
+func TestRetryStatusReplacesTheDefault(t *testing.T) {
+	for _, custom := range []bool{false, true} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) == 1 {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		}))
+		opts := fastOptions()
+		if custom {
+			opts.RetryStatus = func(code int) bool { return code >= 500 }
+		}
+		resp, err := get(t, context.Background(), New(opts), srv.URL)
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeBody(t, resp)
+		want, wantCalls := http.StatusInternalServerError, int32(1)
+		if custom {
+			want, wantCalls = http.StatusOK, 2
+		}
+		if resp.StatusCode != want || calls.Load() != wantCalls {
+			t.Errorf("custom RetryStatus=%v: status %d after %d calls, want %d after %d",
+				custom, resp.StatusCode, calls.Load(), want, wantCalls)
+		}
+	}
+}
+
+// captureLog sends the global logger into a buffer for the test.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	old := log.Logger
+	log.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { log.Logger = old })
+	return &buf
+}
+
+func TestRedactURLKeepsPathAndQueryOutOfLogsAndErrors(t *testing.T) {
+	const secret = "s3cr3t-path-token"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+
+	for _, redact := range []bool{true, false} {
+		buf := captureLog(t)
+		opts := fastOptions()
+		opts.RedactURL = redact
+		c := New(opts)
+		var errs []error
+		for _, base := range []string{srv.URL, closed.URL} {
+			resp, err := get(t, context.Background(), c, base+"/hook/"+secret+"?token="+secret)
+			if err == nil {
+				closeBody(t, resp)
+				t.Fatal("expected an error")
+			}
+			errs = append(errs, err)
+		}
+		leaked := strings.Contains(buf.String(), secret)
+		for _, err := range errs {
+			leaked = leaked || strings.Contains(err.Error(), secret)
+		}
+		if leaked == redact {
+			t.Errorf("RedactURL=%v: secret in log or error = %v\nlog: %s\nerrors: %v", redact, leaked, buf.String(), errs)
+		}
+		if redact && !strings.Contains(buf.String(), srv.URL) {
+			t.Errorf("redacted log lost scheme and host: %s", buf.String())
+		}
+		var ue *url.Error
+		if redact && !errors.As(errs[1], &ue) {
+			t.Errorf("network error %T is no *url.Error any more", errs[1])
+		}
+	}
+}
+
+func TestNoRedirectsReturns3xx(t *testing.T) {
+	var target atomic.Int32
+	dst := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { target.Add(1) }))
+	defer dst.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, dst.URL, http.StatusFound)
+	}))
+	defer srv.Close()
+	for _, noRedirects := range []bool{true, false} {
+		opts := fastOptions()
+		opts.NoRedirects = noRedirects
+		resp, err := get(t, context.Background(), New(opts), srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeBody(t, resp)
+		if noRedirects && (resp.StatusCode != http.StatusFound || target.Load() != 0) {
+			t.Errorf("NoRedirects: status %d, target hit %d times", resp.StatusCode, target.Load())
+		}
+		if !noRedirects && resp.StatusCode != http.StatusOK {
+			t.Errorf("default: status %d, want the redirect followed", resp.StatusCode)
+		}
+	}
+}
+
+func TestRetryErrorLimitsNetworkRetries(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Error("no hijacker")
+			return
+		}
+		conn, _, _ := hj.Hijack()
+		_ = conn.Close() // request sent, connection dropped: not SentNothing
+	}))
+	defer srv.Close()
+	opts := fastOptions()
+	opts.RetryError = SentNothing
+	resp, err := get(t, context.Background(), New(opts), srv.URL)
+	if err == nil {
+		closeBody(t, resp)
+		t.Fatal("expected an error")
+	}
+	if calls.Load() != 1 {
+		t.Errorf("%d attempts after the request was sent, want 1", calls.Load())
+	}
+
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	_, err = get(t, context.Background(), New(opts), closed.URL)
+	if err == nil || !SentNothing(err) {
+		t.Errorf("connection refused: err %v, SentNothing %v; want true", err, err != nil && SentNothing(err))
 	}
 }
 

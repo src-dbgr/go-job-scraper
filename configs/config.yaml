@@ -130,3 +130,41 @@ ollama:
   temperature: 0
   max_tokens: 2048
   top_p: 1
+
+# Job alerts: saved searches ("profiles"). After every scrape run the jobs saved in that
+# run are checked against each profile; matches are sent as one message per profile.
+# Empty list = no alerts. Profiles live here on purpose, not behind an API endpoint.
+# Every list matches if any entry matches, except mustSkills (all required); an omitted
+# key does not filter. Unknown categories, workModel values or keys are a config error.
+alerts:
+  # Jobs listed per message; more are summed up as "and N more". 1..50
+  max_items: 10        # override with ALERTS_MAX_ITEMS
+  # The alerts of a run may take 30 s in all; timeout x max_attempts must fit in it.
+  timeout: 5s          # per HTTP attempt, >= 1s
+  max_attempts: 3      # 1..10; what is retried depends on the channel (see README)
+  # Channels: none set = no alert is sent. Every profile goes to every channel.
+  ntfy:
+    url: https://ntfy.sh  # or a self-hosted ntfy server (ALERTS_NTFY_URL)
+    # Empty = ntfy off. Topics without access control can be read by anyone who knows
+    # the name: use a long random name or a protected topic with a token. Prefer
+    # setting it via ALERTS_NTFY_TOPIC. The token only via ALERTS_NTFY_TOKEN (Bearer).
+    topic: ""
+  webhook:
+    # JSON POST to this URL; empty = off. Override with ALERTS_WEBHOOK_URL.
+    url: ""
+    # Header that carries ALERTS_WEBHOOK_SECRET (env only); no secret = no header.
+    secret_header: X-Job-Scraper-Secret
+  profiles: []
+  # Example (see README, "Job alerts"):
+  # profiles:
+  #   - name: go-zurich                  # letters, digits, _ . -; unique
+  #     scrapers: [jobsch, jobup]        # scraper keys above; omitted = all
+  #     categories: [BACKEND_DEVELOPER, SOFTWARE_DEVELOPER]
+  #     mustSkills: [Go]                 # all required; synonyms count (golang = Go)
+  #     anySkills: [Kubernetes, AWS]     # at least one
+  #     locations: [Zürich, Winterthur]  # substring of the location; Zurich finds Zürich
+  #     workModel: [hybrid, remote]      # onsite, hybrid, remote
+  #     salaryMinCHF: 120000             # yearly; structured CHF salaries only
+  #     includeWithoutSalary: true       # also jobs without a structured CHF salary
+  #     experienceMax: 5                 # years asked for at most
+  #     keywords: [Senior, Backend]      # substring of the title

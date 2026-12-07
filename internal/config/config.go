@@ -107,6 +107,8 @@ type Config struct {
 	Prometheus struct {
 		Port int // 0 = pick a free port
 	}
+	// Alerts are the saved searches and the channels new matching jobs are reported to.
+	Alerts AlertsConfig
 }
 
 // LoadConfig reads config.yaml (the single place for defaults) and lets environment
@@ -225,6 +227,10 @@ func LoadConfig() (*Config, error) {
 			return nil, err
 		}
 		config.Scrapers[name] = cfg
+	}
+
+	if config.Alerts, err = loadAlerts(v, config.Scrapers); err != nil {
+		return nil, err
 	}
 
 	return config, nil

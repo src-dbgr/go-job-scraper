@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"job-scraper/internal/alerts"
 	"job-scraper/internal/maintenance"
 )
 
@@ -19,6 +20,7 @@ type fakeRunners struct {
 	normalize maintenance.NormalizeOptions
 	reprocess maintenance.ReprocessOptions
 	backfill  maintenance.BackfillSeenOptions
+	alertTest alerts.TestOptions
 	err       error
 }
 
@@ -39,6 +41,12 @@ func (f *fakeRunners) runners() runners {
 		backfill: func(_ context.Context, opts maintenance.BackfillSeenOptions, _ io.Writer) error {
 			f.ran = append(f.ran, "backfill-seen")
 			f.backfill = opts
+			return f.err
+		},
+		alertTest: func(_ context.Context, opts alerts.TestOptions, out io.Writer) error {
+			f.ran = append(f.ran, "alerts test")
+			f.alertTest = opts
+			_, _ = io.WriteString(out, "Profile x: 0 of 0 jobs\n")
 			return f.err
 		},
 	}
@@ -190,5 +198,49 @@ func TestDispatchBackfillSeen(t *testing.T) {
 	f = &fakeRunners{}
 	if code, _, _ := runDispatch(t, context.Background(), f, "backfill-seen"); code != exitOK || f.backfill.DryRun || f.backfill.Limit != 0 {
 		t.Errorf("defaults: code %d, options %+v", code, f.backfill)
+	}
+}
+
+func TestDispatchAlertsTest(t *testing.T) {
+	tests := []struct {
+		args []string
+		want alerts.TestOptions
+	}{
+		{[]string{"alerts", "test", "--profile", "go-zurich", "--dry-run"}, alerts.TestOptions{Profile: "go-zurich", DryRun: true, Days: 7}},
+		{[]string{"alerts", "test", "--profile=p", "--days", "30"}, alerts.TestOptions{Profile: "p", Days: 30}},
+	}
+	for _, tt := range tests {
+		f := &fakeRunners{}
+		code, stdout, _ := runDispatch(t, context.Background(), f, tt.args...)
+		if code != exitOK || len(f.ran) != 1 || f.ran[0] != "alerts test" || f.alertTest != tt.want {
+			t.Errorf("%v: code %d, ran %v, opts %+v; want %+v", tt.args, code, f.ran, f.alertTest, tt.want)
+		}
+		if !strings.Contains(stdout, "Profile x") {
+			t.Errorf("%v: stdout %q", tt.args, stdout)
+		}
+	}
+}
+
+func TestDispatchAlertsTestRejectsBadUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{"alerts"},
+		{"alerts", "send", "--profile", "p"},
+		{"alerts", "test"},
+		{"alerts", "test", "--profile", "p", "--days", "0"},
+		{"alerts", "test", "--profile", "p", "extra"},
+	} {
+		f := &fakeRunners{}
+		code, _, stderr := runDispatch(t, context.Background(), f, args...)
+		if code != exitUsage || len(f.ran) != 0 || stderr == "" {
+			t.Errorf("%v: code %d, ran %v, stderr %q; want usage error", args, code, f.ran, stderr)
+		}
+	}
+}
+
+func TestDispatchAlertsTestFailure(t *testing.T) {
+	f := &fakeRunners{err: alerts.ErrNoChannel}
+	code, _, stderr := runDispatch(t, context.Background(), f, "alerts", "test", "--profile", "p")
+	if code != exitFailed || !strings.Contains(stderr, "no alert channel configured") {
+		t.Errorf("code %d, stderr %q", code, stderr)
 	}
 }

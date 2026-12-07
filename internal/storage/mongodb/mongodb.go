@@ -100,11 +100,13 @@ func sourceIndexes() []mongo.IndexModel {
 func (c *Client) ensureIndexes(ctx context.Context) error {
 	// One call per index: a failing uniq_url (duplicate URLs in old data) must not
 	// prevent the other indexes.
+	c.dropOldAlertsSentIndex(ctx)
 	var errs []error
 	for coll, indexes := range map[string][]mongo.IndexModel{
-		jobsCollection:    jobIndexes(),
-		sourcesCollection: sourceIndexes(),
-		locksCollection:   lockIndexes(),
+		jobsCollection:       jobIndexes(),
+		sourcesCollection:    sourceIndexes(),
+		locksCollection:      lockIndexes(),
+		alertsSentCollection: alertsSentIndexes(),
 	} {
 		for _, model := range indexes {
 			name, err := c.db.Collection(coll).Indexes().CreateOne(ctx, model)
