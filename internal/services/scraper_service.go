@@ -41,27 +41,46 @@ var ErrAlreadyRunning = errors.New("scraper is already running")
 // ErrStorage wraps storage failures that end a run.
 var ErrStorage = errors.New("storage error")
 
+// ErrTooManyJobsFailed is wrapped by the error of a run in which the share of failed
+// jobs exceeded the failure threshold (see WithFailureThreshold). errAllJobsFailed
+// marks such a run that saved no job at all.
+var (
+	ErrTooManyJobsFailed = errors.New("too many jobs failed")
+	errAllJobsFailed     = fmt.Errorf("%w, none saved", ErrTooManyJobsFailed)
+)
+
 // Run states as reported in ScrapingResult.Status and RunStatus.Status.
 const (
 	StatusRunning   = "Running"
 	StatusCompleted = "Completed"
-	StatusFailed    = "Failed"
-	StatusCancelled = "Cancelled"
+	// StatusCompletedWithErrors: the run went through, but the share of failed jobs
+	// exceeded the failure threshold.
+	StatusCompletedWithErrors = "CompletedWithErrors"
+	StatusFailed              = "Failed"
+	StatusCancelled           = "Cancelled"
 )
 
 // RunStatus is the state of the last run of a scraper, scheduled or API-triggered. It
-// stays available after the run has ended, until the next run of that scraper.
+// stays available after the run has ended, until the next run of that scraper. The job
+// counts grow while the run is going on.
 type RunStatus struct {
 	Name string `json:"name"`
-	// Status is Running, Completed, Failed or Cancelled.
-	Status     string     `json:"status"`
-	Pages      int        `json:"pages"`
-	Jobs       int        `json:"jobs"`       // jobs processed and saved
-	TotalJobs  int        `json:"total_jobs"` // jobs found
-	StartedAt  time.Time  `json:"started_at"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
-	// Error is a coarse category ("storage error", "scrape failed", "cancelled: shutdown",
-	// "cancelled", "timeout"); the details are only logged.
+	// Status is Running, Completed, CompletedWithErrors, Failed or Cancelled.
+	Status string `json:"status"`
+	Pages  int    `json:"pages"`
+	Jobs   int    `json:"jobs"` // jobs processed and saved; same as Saved, kept for compatibility
+	// TotalJobs counts the jobs found: SkippedKnown + SkippedNonIT + Saved + Failed, plus
+	// jobs not yet done (still running, or dropped by a cancellation).
+	TotalJobs    int        `json:"total_jobs"`
+	Saved        int        `json:"saved"`          // processed and saved
+	SkippedKnown int        `json:"skipped_known"`  // already stored, not processed again
+	SkippedNonIT int        `json:"skipped_non_it"` // skipped as not relevant (non-IT, apprenticeship, ...)
+	Failed       int        `json:"failed"`         // detail fetch, LLM or storage error, or a panic
+	StartedAt    time.Time  `json:"started_at"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	// Error is a coarse category ("storage error", "scrape failed", "partial failure",
+	// "all jobs failed", "cancelled: shutdown", "cancelled", "timeout"); the details are
+	// only logged.
 	Error string `json:"error,omitempty"`
 }
 
@@ -79,17 +98,39 @@ type ScraperService struct {
 	// 0 = no deadline.
 	runTimeout time.Duration
 
+	// failureThreshold is the share of failed jobs above which a run does not end as
+	// Completed; only checked if checkFailures is set (see WithFailureThreshold).
+	failureThreshold float64
+	checkFailures    bool
+
 	mu      sync.Mutex
 	closing bool
 	runs    sync.WaitGroup
-	running map[string]struct{}  // keys of the runs in progress
-	last    map[string]RunStatus // last run per key
+	running map[string]*runCounters // counters of the runs in progress, by key
+	last    map[string]RunStatus    // last run per key
+}
+
+// Option configures a ScraperService.
+type Option func(*ScraperService)
+
+// WithFailureThreshold makes a run whose share of failed jobs exceeds threshold (0..1)
+// end as CompletedWithErrors, or as Failed if it saved no job. The share is taken of the
+// jobs found minus those already stored and those skipped as not relevant. Without this
+// option failed jobs do not change the end state.
+func WithFailureThreshold(threshold float64) Option {
+	return func(s *ScraperService) {
+		s.failureThreshold = threshold
+		s.checkFailures = true
+	}
 }
 
 // ScrapingResult repräsentiert das Ergebnis eines Scraping-Durchlaufs
 type ScrapingResult struct {
-	TotalJobs     int
-	ProcessedJobs int
+	TotalJobs     int // jobs found
+	ProcessedJobs int // jobs processed and saved
+	SkippedKnown  int
+	SkippedNonIT  int
+	FailedJobs    int
 	Status        string
 	Error         error
 }
@@ -98,7 +139,7 @@ type ScrapingResult struct {
 // cancelled (SIGINT/SIGTERM), all running scrapes are cancelled too, with cause
 // ErrShuttingDown just as after Shutdown. runTimeout is the deadline of every run
 // (0 = none).
-func NewScraperService(ctx context.Context, storage storage.Storage, processor processor.JobProcessor, runTimeout time.Duration) *ScraperService {
+func NewScraperService(ctx context.Context, storage storage.Storage, processor processor.JobProcessor, runTimeout time.Duration, opts ...Option) *ScraperService {
 	// Not derived from ctx directly: its own cause (context.Canceled) would win over
 	// ErrShuttingDown, because the signal context ends before Shutdown is called.
 	base, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
@@ -107,34 +148,40 @@ func NewScraperService(ctx context.Context, storage storage.Storage, processor p
 	if l, ok := processor.(concurrencyLimiter); ok && l.Concurrency() > workers {
 		workers = l.Concurrency()
 	}
-	return &ScraperService{
+	s := &ScraperService{
 		storage:    storage,
 		processor:  processor,
 		workers:    workers,
 		base:       base,
 		cancelBase: cancel,
 		runTimeout: runTimeout,
-		running:    make(map[string]struct{}),
+		running:    make(map[string]*runCounters),
 		last:       make(map[string]RunStatus),
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // beginRun registers a run of key and returns its context, which ends when ctx or the
 // base context ends (then carrying the base context's cause, ErrShuttingDown after
-// Shutdown) or after runTimeout. It fails with ErrShuttingDown after Shutdown and with
-// ErrAlreadyRunning while key runs. The returned func must be called with the run's
-// outcome when the run is over; it records the outcome as the key's last status.
-func (s *ScraperService) beginRun(ctx context.Context, key string, pages int) (context.Context, func(*ScrapingResult, error), error) {
+// Shutdown) or after runTimeout, and its counters, which Statuses shows while the run is
+// going on. It fails with ErrShuttingDown after Shutdown and with ErrAlreadyRunning
+// while key runs. The returned func must be called with the run's outcome when the run
+// is over; it records the outcome as the key's last status.
+func (s *ScraperService) beginRun(ctx context.Context, key string, pages int) (context.Context, *runCounters, func(*ScrapingResult, error), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// base ends on SIGINT/SIGTERM before Shutdown sets closing.
 	if s.closing || s.base.Err() != nil {
-		return nil, nil, ErrShuttingDown
+		return nil, nil, nil, ErrShuttingDown
 	}
 	if _, busy := s.running[key]; busy {
-		return nil, nil, ErrAlreadyRunning
+		return nil, nil, nil, ErrAlreadyRunning
 	}
-	s.running[key] = struct{}{}
+	counters := &runCounters{key: key, threshold: s.failureThreshold, checkFailures: s.checkFailures}
+	s.running[key] = counters
 	status := RunStatus{Name: key, Status: StatusRunning, Pages: pages, StartedAt: time.Now().UTC()}
 	s.last[key] = status
 	s.runs.Add(1)
@@ -145,7 +192,7 @@ func (s *ScraperService) beginRun(ctx context.Context, key string, pages int) (c
 	if s.runTimeout > 0 {
 		ctx, cancelTimeout = context.WithTimeout(runCtx, s.runTimeout)
 	}
-	return ctx, func(result *ScrapingResult, err error) {
+	return ctx, counters, func(result *ScrapingResult, err error) {
 		category := ""
 		if err != nil {
 			category = errorCategory(ctx, err) // before the cancels below end ctx
@@ -158,17 +205,17 @@ func (s *ScraperService) beginRun(ctx context.Context, key string, pages int) (c
 		status.FinishedAt = &finished
 		if result != nil {
 			status.Status = result.Status
-			status.Jobs = result.ProcessedJobs
-			status.TotalJobs = result.TotalJobs
 		}
+		counters.fillStatus(&status)
 		if err != nil {
 			status.Error = category
 			if status.Status == StatusRunning {
 				status.Status = StatusFailed
 			}
 		}
-		domains.ScraperRunDuration.WithLabelValues(key, strings.ToLower(status.Status)).
-			Observe(finished.Sub(status.StartedAt).Seconds())
+		duration := finished.Sub(status.StartedAt)
+		domains.ScraperRunDuration.WithLabelValues(key, statusLabel(status.Status)).Observe(duration.Seconds())
+		logRunFinished(status, duration)
 		s.mu.Lock()
 		delete(s.running, key)
 		s.last[key] = status
@@ -191,28 +238,134 @@ func errorCategory(ctx context.Context, err error) string {
 			return "cancelled"
 		}
 	}
-	if errors.Is(err, ErrStorage) {
+	switch {
+	case errors.Is(err, ErrStorage):
 		return "storage error"
+	case errors.Is(err, errAllJobsFailed):
+		return "all jobs failed"
+	case errors.Is(err, ErrTooManyJobsFailed):
+		return "partial failure"
 	}
 	return "scrape failed"
+}
+
+// statusLabel is the status label of jobscraper_scraper_run_duration_seconds for a run
+// state, e.g. completed_with_errors.
+func statusLabel(status string) string {
+	if status == StatusCompletedWithErrors {
+		return "completed_with_errors"
+	}
+	return strings.ToLower(status)
+}
+
+// logRunFinished logs the end of a run with all its job counts.
+func logRunFinished(st RunStatus, duration time.Duration) {
+	ev := log.Info().
+		Str("scraper", st.Name).
+		Str("status", st.Status).
+		Dur("run_duration", duration).
+		Int("pages", st.Pages).
+		Int("total_jobs", st.TotalJobs).
+		Int("saved", st.Saved).
+		Int("skipped_known", st.SkippedKnown).
+		Int("skipped_non_it", st.SkippedNonIT).
+		Int("failed", st.Failed)
+	if st.Error != "" {
+		ev = ev.Str("error_category", st.Error)
+	}
+	ev.Msg("Scrape run finished")
 }
 
 // errRunPanicked is the error of a run that panicked.
 var errRunPanicked = errors.New("scrape run panicked")
 
-// runCounters are the counters of one run. They are created outside the run, so that
-// recoverRun can still report them after a panic.
+// Outcomes of a job, the result label of jobscraper_scraper_job_results_total.
+const (
+	resultSaved        = "saved"
+	resultSkippedKnown = "skipped_known"
+	resultSkippedNonIT = "skipped_non_it"
+	resultFailed       = "failed"
+)
+
+// runCounters are the counters of one run. They are created by beginRun, so that
+// Statuses can show them while the run is going on and recoverRun can still report them
+// after a panic. As a scraper.RunObserver they count the hits a scraper does not return.
 type runCounters struct {
-	total     atomic.Int64 // jobs found
-	processed atomic.Int64 // jobs processed and saved
-	panics    atomic.Int64 // jobs whose processing panicked
+	key           string  // the run's key, the scraper label of the job results metric
+	threshold     float64 // see ScraperService.failureThreshold
+	checkFailures bool
+
+	total        atomic.Int64 // jobs found
+	saved        atomic.Int64 // jobs processed and saved
+	skippedKnown atomic.Int64 // jobs already stored
+	skippedNonIT atomic.Int64 // jobs the processor skipped as not relevant
+	failed       atomic.Int64 // jobs lost to a fetch, LLM or storage error or a panic
+	panics       atomic.Int64 // jobs whose processing panicked
+}
+
+// count adds one job with outcome result to n and to the job results metric.
+func (c *runCounters) count(n *atomic.Int64, result string) {
+	n.Add(1)
+	domains.ScraperJobResults.WithLabelValues(c.key, result).Inc()
+}
+
+// KnownSkipped counts a hit the scraper did not fetch because it is already stored.
+func (c *runCounters) KnownSkipped() {
+	c.total.Add(1)
+	c.count(&c.skippedKnown, resultSkippedKnown)
+}
+
+// FetchFailed counts a hit whose details the scraper could not fetch.
+func (c *runCounters) FetchFailed() {
+	c.total.Add(1)
+	c.count(&c.failed, resultFailed)
+}
+
+// fillStatus copies the job counts into st.
+func (c *runCounters) fillStatus(st *RunStatus) {
+	st.TotalJobs = int(c.total.Load())
+	st.Saved = int(c.saved.Load())
+	st.Jobs = st.Saved
+	st.SkippedKnown = int(c.skippedKnown.Load())
+	st.SkippedNonIT = int(c.skippedNonIT.Load())
+	st.Failed = int(c.failed.Load())
+}
+
+// fillResult copies the job counts into r.
+func (c *runCounters) fillResult(r *ScrapingResult) {
+	var st RunStatus
+	c.fillStatus(&st)
+	r.TotalJobs = st.TotalJobs
+	r.ProcessedJobs = st.Saved
+	r.SkippedKnown = st.SkippedKnown
+	r.SkippedNonIT = st.SkippedNonIT
+	r.FailedJobs = st.Failed
+}
+
+// failureErr returns an error wrapping ErrTooManyJobsFailed (errAllJobsFailed if no job
+// was saved) if the share of failed jobs exceeds the threshold, else nil. The share is
+// failed / (total - skipped_known - skipped_non_it).
+func (c *runCounters) failureErr() error {
+	failed := c.failed.Load()
+	if !c.checkFailures || failed == 0 {
+		return nil
+	}
+	relevant := c.total.Load() - c.skippedKnown.Load() - c.skippedNonIT.Load()
+	if relevant <= 0 || float64(failed)/float64(relevant) <= c.threshold {
+		return nil
+	}
+	sentinel := ErrTooManyJobsFailed
+	if c.saved.Load() == 0 {
+		sentinel = errAllJobsFailed
+	}
+	return fmt.Errorf("%w: %d of %d jobs failed (threshold %.0f%%)", sentinel, failed, relevant, c.threshold*100)
 }
 
 // finish sets the final state of result: Cancelled if ctx has ended, Failed with abortErr
-// or, if jobs panicked, with errRunPanicked, Completed otherwise.
+// or, if jobs panicked, with errRunPanicked; then, if too many jobs failed,
+// CompletedWithErrors (Failed if none was saved); Completed otherwise.
 func (c *runCounters) finish(ctx context.Context, result *ScrapingResult, abortErr error) (*ScrapingResult, error) {
-	result.TotalJobs = int(c.total.Load())
-	result.ProcessedJobs = int(c.processed.Load())
+	c.fillResult(result)
 	if ctx.Err() != nil {
 		return runCancelled(ctx, result)
 	}
@@ -223,6 +376,14 @@ func (c *runCounters) finish(ctx context.Context, result *ScrapingResult, abortE
 		result.Status = StatusFailed
 		result.Error = abortErr
 		return result, abortErr
+	}
+	if err := c.failureErr(); err != nil {
+		result.Status = StatusCompletedWithErrors
+		if errors.Is(err, errAllJobsFailed) {
+			result.Status = StatusFailed
+		}
+		result.Error = err
+		return result, err
 	}
 	result.Status = StatusCompleted
 	return result, nil
@@ -241,20 +402,20 @@ func recoverRun(scraperName string, c *runCounters, result **ScrapingResult, err
 	if r := recover(); r != nil {
 		recordPanic(scraperName, r, "Scrape run panicked", nil)
 		*err = fmt.Errorf("%w: %v", errRunPanicked, r)
-		*result = &ScrapingResult{
-			Status:        StatusFailed,
-			Error:         *err,
-			TotalJobs:     int(c.total.Load()),
-			ProcessedJobs: int(c.processed.Load()),
-		}
+		*result = &ScrapingResult{Status: StatusFailed, Error: *err}
+		c.fillResult(*result)
 	}
 }
 
-// Statuses returns the last run of every key that has run, sorted by key.
+// Statuses returns the last run of every key that has run, sorted by key; a run in
+// progress with its counts so far.
 func (s *ScraperService) Statuses() []RunStatus {
 	s.mu.Lock()
 	out := make([]RunStatus, 0, len(s.last))
-	for _, st := range s.last {
+	for key, st := range s.last {
+		if c, ok := s.running[key]; ok {
+			c.fillStatus(&st)
+		}
 		out = append(out, st)
 	}
 	s.mu.Unlock()
@@ -317,11 +478,10 @@ type pageScraper interface {
 // run timeout expires. Without doing any work it returns ErrShuttingDown after Shutdown
 // and ErrAlreadyRunning while key runs.
 func (s *ScraperService) ExecuteScraping(ctx context.Context, key string, scr scraper.Scraper, pages int) (result *ScrapingResult, err error) {
-	ctx, endRun, err := s.beginRun(ctx, key, pages)
+	ctx, counters, endRun, err := s.beginRun(ctx, key, pages)
 	if err != nil {
 		return &ScrapingResult{Status: StatusFailed, Error: err}, err
 	}
-	counters := &runCounters{}
 	defer func() { endRun(result, err) }()
 	defer recoverRun(scr.Name(), counters, &result, &err) // runs first: a panic ends the run as failed
 	return s.run(ctx, scr, pages, counters)
@@ -333,7 +493,7 @@ func (s *ScraperService) ExecuteScraping(ctx context.Context, key string, scr sc
 // blocks until the run has ended and returns what ExecuteScraping would have returned;
 // it may be called more than once.
 func (s *ScraperService) StartScraping(ctx context.Context, key string, scr scraper.Scraper, pages int) (wait func() (*ScrapingResult, error), err error) {
-	runCtx, endRun, err := s.beginRun(ctx, key, pages)
+	runCtx, counters, endRun, err := s.beginRun(ctx, key, pages)
 	if err != nil {
 		return nil, err
 	}
@@ -346,7 +506,6 @@ func (s *ScraperService) StartScraping(ctx context.Context, key string, scr scra
 	go func() {
 		defer close(done)
 		defer func() { endRun(result, runErr) }()
-		counters := &runCounters{}
 		defer recoverRun(scr.Name(), counters, &result, &runErr) // runs first: a panic ends the run as failed
 		result, runErr = s.run(runCtx, scr, pages, counters)
 	}()
@@ -361,6 +520,7 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 	result := &ScrapingResult{Status: StatusRunning}
 	stats := &processor.RunStats{}
 	ctx = processor.WithRunStats(ctx, stats)
+	ctx = scraper.WithRunObserver(ctx, c)
 	defer logLLMSummary(scr.Name(), time.Now(), c, stats)
 
 	existingURLs, err := s.storage.GetExistingURLs(ctx)
@@ -383,12 +543,11 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 		defer func() {
 			if r := recover(); r != nil {
 				c.panics.Add(1)
+				c.count(&c.failed, resultFailed)
 				recordPanic(scr.Name(), r, "Processing job panicked", map[string]any{"job_url": job.URL})
 			}
 		}()
-		if err := s.processJob(ctx, job, existingURLs, &mu, &c.processed); err != nil {
-			log.Error().Err(err).Str("job_url", job.URL).Msg("Failed to process job")
-		}
+		s.processJob(ctx, job, existingURLs, &mu, c)
 	}
 
 	if ps, ok := scr.(pageScraper); ok && pages > 0 {
@@ -491,7 +650,7 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 		}
 		abortErr = err // process the jobs fetched before the abort, then fail
 	}
-	c.total.Store(int64(len(jobs)))
+	c.total.Add(int64(len(jobs))) // hits the scraper did not return are counted already
 	for _, job := range jobs {
 		if ctx.Err() != nil {
 			break
@@ -508,7 +667,7 @@ func logLLMSummary(scraperName string, start time.Time, c *runCounters, stats *p
 		Str("scraper", scraperName).
 		Dur("run_duration", time.Since(start)).
 		Int64("jobs_found", c.total.Load()).
-		Int64("jobs_saved", c.processed.Load()).
+		Int64("jobs_saved", c.saved.Load()).
 		Int("llm_requests", st.Requests).
 		Int("llm_failed_requests", st.FailedRequests).
 		Dur("llm_duration_total", st.Duration).
@@ -524,36 +683,50 @@ func logLLMSummary(scraperName string, start time.Time, c *runCounters, stats *p
 	ev.Msg("Scrape run LLM summary")
 }
 
+// processJob processes and saves one job and counts its outcome in c.
 func (s *ScraperService) processJob(
 	ctx context.Context,
 	job models.Job,
 	existingURLs map[string]bool,
 	mu *sync.Mutex,
-	processed *atomic.Int64,
-) error {
+	c *runCounters,
+) {
 	if isKnown(mu, existingURLs, job.URL) {
+		c.count(&c.skippedKnown, resultSkippedKnown)
 		log.Info().Str("job_url", job.URL).Msg("Job already exists, skipping processing")
-		return nil
+		return
 	}
 
 	processedJob, err := s.processor.Process(ctx, job)
-	if err != nil {
-		return err
+	if errors.Is(err, processor.ErrSkipped) {
+		c.count(&c.skippedNonIT, resultSkippedNonIT)
+		ev := log.Info().Str("job_url", job.URL)
+		var skip *processor.SkipError
+		if errors.As(err, &skip) {
+			ev = ev.Str("source_title", skip.SourceTitle).Str("reason", skip.Reason)
+		}
+		ev.Msg("Job skipped as not relevant")
+		return
 	}
-
-	if err := s.storage.SaveJob(ctx, processedJob); err != nil {
-		return err
+	if err == nil {
+		err = s.storage.SaveJob(ctx, processedJob)
+	}
+	if err != nil {
+		// A job dropped by the cancellation of the run is not a failure of that job.
+		if ctx.Err() == nil {
+			c.count(&c.failed, resultFailed)
+		}
+		log.Error().Err(err).Str("job_url", job.URL).Msg("Failed to process job")
+		return
 	}
 
 	markKnown(mu, existingURLs, job.URL)
-	processed.Add(1)
+	c.count(&c.saved, resultSaved)
 
 	log.Info().
 		Str("job_url", processedJob.URL).
 		Str("job_title", processedJob.Title).
 		Msg("Successfully processed and saved job")
-
-	return nil
 }
 
 // isKnown reports under mu whether url is in urls.

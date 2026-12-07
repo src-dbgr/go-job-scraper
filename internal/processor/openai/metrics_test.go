@@ -99,6 +99,7 @@ func TestFailuresAreCountedByErrorType(t *testing.T) {
 		{"empty content", content(" "), "empty", 1, 0, 0},
 		{"no json", content("sorry"), "parse", 1, 0, 0},
 		{"skipped by the prompt", content(`{"title":""}`), "no_title", 1, 0, 0},
+		{"marked not relevant", content(`{"relevant":false}`), "not_relevant", 1, 0, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
