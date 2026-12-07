@@ -7,6 +7,7 @@ import (
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -42,17 +43,17 @@ func (jp *JobParser) ParseJob(data []byte) (*models.Job, error) {
 		PostingDate:       asDate("postingDate", fields["postingDate"]),
 		ExpirationDate:    asDate("expirationDate", fields["expirationDate"]),
 		IsActive:          asBool(fields["isActive"]),
-		JobCategories:     asStringList(fields["jobCategories"]),
-		MustSkills:        asStringList(fields["mustSkills"]),
-		OptionalSkills:    asStringList(fields["optionalSkills"]),
+		JobCategories:     asStringList("jobCategories", fields["jobCategories"]),
+		MustSkills:        asStringList("mustSkills", fields["mustSkills"]),
+		OptionalSkills:    asStringList("optionalSkills", fields["optionalSkills"]),
 		Salary:            asString(fields["salary"]),
-		YearsOfExperience: asInt(fields["yearsOfExperience"]),
+		YearsOfExperience: asInt("yearsOfExperience", fields["yearsOfExperience"]),
 		EducationLevel:    asString(fields["educationLevel"]),
-		Benefits:          asStringList(fields["benefits"]),
-		CompanySize:       asInt(fields["companySize"]),
+		Benefits:          asStringList("benefits", fields["benefits"]),
+		CompanySize:       asInt("companySize", fields["companySize"]),
 		WorkCulture:       asString(fields["workCulture"]),
 		Remote:            asBool(fields["remote"]),
-		Languages:         asStringList(fields["languages"]),
+		Languages:         asStringList("languages", fields["languages"]),
 	}
 	return job, nil
 }
@@ -106,7 +107,8 @@ func asDate(field string, raw json.RawMessage) time.Time {
 }
 
 // asString accepts strings, numbers, booleans and lists of those (joined with ", ").
-// Objects are kept as compact JSON so no information is lost.
+// Objects are kept as compact JSON so no information is lost. Placeholders such as
+// "Not specified" become "", so they never overwrite real data or pass as a title.
 func asString(raw json.RawMessage) string {
 	if isNull(raw) {
 		return ""
@@ -117,9 +119,12 @@ func asString(raw json.RawMessage) string {
 	}
 	switch value := v.(type) {
 	case string:
+		if isPlaceholder(value) {
+			return ""
+		}
 		return value
 	case []interface{}:
-		return strings.Join(asStringList(raw), ", ")
+		return strings.Join(asStringList("", raw), ", ")
 	case map[string]interface{}:
 		var buf bytes.Buffer
 		if err := json.Compact(&buf, raw); err != nil {
@@ -131,9 +136,13 @@ func asString(raw json.RawMessage) string {
 	}
 }
 
-// asStringList accepts a list (of strings, numbers or objects with a name/title) or a
-// single comma-separated string.
-func asStringList(raw json.RawMessage) []string {
+// listItemKeys are tried in order to name an object inside a list.
+var listItemKeys = []string{"name", "title", "value", "language", "skill", "label"}
+
+// asStringList accepts a list (of strings, numbers or objects), a map (its keys) or a
+// single comma-separated string. Commas inside brackets do not split. Entries that
+// cannot be read are logged under field (no log when field is "").
+func asStringList(field string, raw json.RawMessage) []string {
 	if isNull(raw) {
 		return nil
 	}
@@ -147,9 +156,15 @@ func asStringList(raw json.RawMessage) []string {
 			out = append(out, s)
 		}
 	}
+	ignore := func(item interface{}, reason string) {
+		if field != "" {
+			b, _ := json.Marshal(item)
+			logIgnored(field, b, reason)
+		}
+	}
 	switch value := v.(type) {
 	case string:
-		for _, part := range strings.Split(value, ",") {
+		for _, part := range splitOutsideBrackets(value) {
 			add(part)
 		}
 	case []interface{}:
@@ -157,21 +172,73 @@ func asStringList(raw json.RawMessage) []string {
 			switch it := item.(type) {
 			case string:
 				add(it)
+			case float64, bool:
+				add(scalarString(it))
 			case map[string]interface{}:
-				for _, key := range []string{"name", "title", "value"} {
-					if s, ok := it[key].(string); ok && s != "" {
-						add(s)
-						break
-					}
+				if name := objectName(it); name != "" {
+					add(name)
+				} else {
+					ignore(it, "list entry without a string value")
 				}
 			default:
-				add(scalarString(it))
+				ignore(it, "unsupported list entry")
 			}
+		}
+	case map[string]interface{}:
+		keys := make([]string, 0, len(value))
+		for k := range value {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			add(k)
 		}
 	default:
 		add(scalarString(value))
 	}
 	return out
+}
+
+// objectName returns the first known name key, else the first string value (by key).
+func objectName(obj map[string]interface{}) string {
+	for _, key := range listItemKeys {
+		if s, ok := obj[key].(string); ok && strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if s, ok := obj[k].(string); ok && strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// splitOutsideBrackets splits on commas that are not inside (), [] or {}.
+func splitOutsideBrackets(s string) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i, r := range s {
+		switch r {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, s[start:])
 }
 
 func scalarString(v interface{}) string {
@@ -185,14 +252,15 @@ func scalarString(v interface{}) string {
 	}
 }
 
-var (
-	thousandsSep = regexp.MustCompile(`(\d)['’,_ ](\d{3})`)
-	firstNumber  = regexp.MustCompile(`\d+`)
-)
+// leadingNumber matches strings that start (after at most 12 non-digits such as "ca."
+// or "approx.") with a number or a range and contain no further digits afterwards.
+// Thousands separators are ' ’ , or _ (never a space, so "3 000" is not 3000).
+// The first number wins: for a range "5-10" that is the lower bound.
+var leadingNumber = regexp.MustCompile(`^\D{0,12}?(\d{1,3}(?:['’,_]\d{3})+|\d+)(?:[.,]\d+)?(?:\s*(?:-|–|to|bis)\s*(?:\d{1,3}(?:['’,_]\d{3})+|\d+)(?:[.,]\d+)?)?\D*$`)
 
-// asInt accepts numbers and strings such as "3", "3+ years" or "1'000-5'000" (first
-// number wins).
-func asInt(raw json.RawMessage) int {
+// asInt accepts numbers and strings such as "3", "3+ years", "ca. 200" or "1'000-5'000".
+// Anything else (e.g. "Seit 1995, rund 200 Mitarbeitende") yields 0 and is logged.
+func asInt(field string, raw json.RawMessage) int {
 	if isNull(raw) {
 		return 0
 	}
@@ -204,11 +272,27 @@ func asInt(raw json.RawMessage) int {
 	case float64:
 		return int(value)
 	case string:
-		s := thousandsSep.ReplaceAllString(value, "$1$2")
-		if m := firstNumber.FindString(s); m != "" {
-			i, _ := strconv.Atoi(m)
-			return i
+		if isPlaceholder(value) {
+			return 0
 		}
+		m := leadingNumber.FindStringSubmatch(strings.TrimSpace(value))
+		if m == nil {
+			logIgnored(field, raw, "no single leading number or range")
+			return 0
+		}
+		i, err := strconv.Atoi(strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return r
+			}
+			return -1
+		}, m[1]))
+		if err != nil {
+			logIgnored(field, raw, err.Error())
+			return 0
+		}
+		return i
+	default:
+		logIgnored(field, raw, "not a number")
 	}
 	return 0
 }
@@ -228,7 +312,7 @@ func asBool(raw json.RawMessage) bool {
 		return value != 0
 	case string:
 		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "yes", "true", "ja", "oui", "y", "1":
+		case "yes", "true", "ja", "oui", "y", "1", "active", "aktiv", "actif":
 			return true
 		}
 	}

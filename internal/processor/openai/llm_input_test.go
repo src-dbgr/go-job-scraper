@@ -253,3 +253,87 @@ func TestShippedPromptLoads(t *testing.T) {
 	_, err := NewProcessor(Config{}, NewFilePromptRepository(filepath.Join("..", "..", "..", "prompts")))
 	assert.NoError(t, err)
 }
+
+func TestBuildLLMInput_LeadWithoutTemplateTextUsesFullTemplate(t *testing.T) {
+	posting := buildLLMInput(`{
+		"title": "Ops",
+		"template_lead_text": "<p>Wir sind ein KMU.</p>",
+		"template_text": "",
+		"template": "<div><h1>Ops</h1><ul><li>Linux betreiben</li></ul></div>"
+	}`)
+	assert.True(t, strings.HasSuffix(posting.Input, "Description:\nWir sind ein KMU.\nOps\n- Linux betreiben"), posting.Input)
+}
+
+func TestBuildLLMInput_TypeMismatchKeepsOtherFields(t *testing.T) {
+	posting := buildLLMInput(`{
+		"title": "Ops",
+		"company_name": "ACME",
+		"employment_grades": ["80", "100"],
+		"template_text": "<p>Kubernetes betreiben</p>"
+	}`)
+	assert.Equal(t, "ACME", posting.Company)
+	assert.True(t, strings.HasSuffix(posting.Input, "Description:\nKubernetes betreiben"), posting.Input)
+	assert.NotContains(t, posting.Input, "employment_grades")
+}
+
+func TestHTMLToText(t *testing.T) {
+	cases := map[string]string{
+		"<p>Go<b>lang</b> &amp; <i>Rust</i></p>":                     "Golang & Rust",
+		"<!-- intern --><p>sichtbar</p>":                             "sichtbar",
+		"<head><title>T</title></head><style>p{}</style><p>Text</p>": "Text",
+		"<p>a < b und c > d</p>":                                     "a < b und c > d",
+		"<link rel=x><p>Text</p><li>Punkt</li>":                      "Text\n- Punkt",
+		"<table><tr><td>A</td><td>B</td></tr></table>":               "A B",
+		"Zeile 1<br>Zeile 2<br/>Zeile 3":                             "Zeile 1\nZeile 2\nZeile 3",
+	}
+	for in, want := range cases {
+		assert.Equal(t, want, htmlToText(in), in)
+	}
+}
+
+func TestParseSourceDate_UsesZurichCalendarDay(t *testing.T) {
+	cases := map[string]string{
+		"2026-12-07T00:30:00+01:00": "2026-12-07", // UTC would be the 6th
+		"2026-12-06T23:30:00Z":      "2026-12-07", // already the 7th in Zurich
+		"2026-07-01T23:30:00+02:00": "2026-07-01", // summer time
+		"2027-01-07":                "2027-01-07", // date only stays as is
+	}
+	for in, want := range cases {
+		got := parseSourceDate(in)
+		assert.Equal(t, want+"T00:00:00Z", got.Format(time.RFC3339), in)
+	}
+	assert.True(t, parseSourceDate("Not specified").IsZero())
+}
+
+func TestProcess_SourceDataWinsOverLLM(t *testing.T) {
+	llm := &fakeLLM{content: `{"title":"Go Developer","company":"Other AG","location":"Remote","isActive":false}`}
+	p := newTestProcessor(t, llm, &countingPromptRepo{prompt: "%s"})
+
+	job, err := p.Process(context.Background(), models.Job{Description: jobCloudJSON})
+	require.NoError(t, err)
+	assert.Equal(t, "Go Developer", job.Title)
+	assert.Equal(t, "Senior Go Entwickler (m/w/d)", job.SourceTitle)
+	assert.Equal(t, "Müller & Söhne AG", job.Company)
+	assert.Equal(t, "Zürich", job.Location)
+	assert.True(t, job.IsActive)
+}
+
+func TestProcess_PlaceholderTitleIsRejected(t *testing.T) {
+	p := newTestProcessor(t, &fakeLLM{content: `{"title":"Not specified"}`}, &countingPromptRepo{prompt: "%s"})
+	_, err := p.Process(context.Background(), models.Job{Description: jobCloudJSON})
+	assert.ErrorContains(t, err, "no title")
+}
+
+func TestProcess_TruncatesErrorBody(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, strings.Repeat("ü", 5000), http.StatusBadGateway)
+	}))
+	t.Cleanup(ts.Close)
+	p, err := NewProcessor(Config{APIURL: ts.URL, Timeout: 5 * time.Second}, &countingPromptRepo{prompt: "%s"})
+	require.NoError(t, err)
+
+	_, err = p.Process(context.Background(), models.Job{Description: "job"})
+	require.Error(t, err)
+	assert.Less(t, utf8.RuneCountInString(err.Error()), 700)
+	assert.True(t, utf8.ValidString(err.Error()))
+}

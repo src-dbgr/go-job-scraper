@@ -104,12 +104,17 @@ func (p *Processor) Process(ctx context.Context, job models.Job) (models.Job, er
 	if !posting.ExpirationDate.IsZero() {
 		updatedJob.ExpirationDate = posting.ExpirationDate
 	}
-	if updatedJob.Company == "" {
+	// Company, place and status from the source data win as well; the LLM fills gaps.
+	if posting.Company != "" {
 		updatedJob.Company = posting.Company
 	}
-	if updatedJob.Location == "" {
+	if posting.Location != "" {
 		updatedJob.Location = posting.Location
 	}
+	if posting.IsActive != nil {
+		updatedJob.IsActive = *posting.IsActive
+	}
+	updatedJob.SourceTitle = posting.Title
 
 	log.Info().
 		Str("provider", p.config.Provider).
@@ -181,7 +186,7 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 		return nil, apperrors.NewProcessingError(
 			"",
 			fmt.Sprintf("Unexpected status code: %d", response.StatusCode),
-			fmt.Errorf("body: %s", string(body)),
+			fmt.Errorf("body: %s", truncateForLog(string(body), maxLoggedResponseRunes)),
 		)
 	}
 
