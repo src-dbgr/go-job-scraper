@@ -749,3 +749,24 @@ func TestPanicInScrapePageStopsWorkers(t *testing.T) {
 	}
 	waitForGoroutines(t, before)
 }
+
+type limitedProcessor struct {
+	quickProcessor
+	limit int
+}
+
+func (p limitedProcessor) Concurrency() int { return p.limit }
+
+// Workers follow a processor allowing more requests in flight than the default, so
+// none of its slots stays idle; a lower limit keeps the default (jobs wait for a slot).
+func TestWorkersFollowProcessorConcurrency(t *testing.T) {
+	for _, tc := range []struct{ limit, want int }{{1, defaultProcessWorkers}, {8, 8}} {
+		svc := NewScraperService(context.Background(), &fakeStorage{}, limitedProcessor{limit: tc.limit}, 0)
+		if svc.workers != tc.want {
+			t.Errorf("limit %d: workers = %d, want %d", tc.limit, svc.workers, tc.want)
+		}
+	}
+	if svc := NewScraperService(context.Background(), &fakeStorage{}, quickProcessor{}, 0); svc.workers != defaultProcessWorkers {
+		t.Errorf("without limit: workers = %d, want %d", svc.workers, defaultProcessWorkers)
+	}
+}

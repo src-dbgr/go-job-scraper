@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,10 +60,12 @@ type Config struct {
 		PromptDir string // directory holding job_extraction.txt; relative to the working dir
 	}
 	OpenAI struct {
-		APIKey      string
-		APIURL      string
-		Model       string
-		Timeout     time.Duration
+		APIKey  string
+		APIURL  string
+		Model   string
+		Timeout time.Duration // per LLM request, without the wait for a free slot
+		// Concurrency is the maximum number of LLM requests in flight; 0 = unset (1).
+		Concurrency int
 		Temperature float64
 		MaxTokens   int
 		TopP        float64
@@ -73,7 +76,9 @@ type Config struct {
 		APIKey      string
 		APIURL      string
 		Model       string
-		Timeout     time.Duration
+		Timeout     time.Duration // per LLM request, without the wait for a free slot
+		Concurrency int           // maximum LLM requests in flight; 0 = unset (1)
+		KeepAlive   string        // Ollama keep_alive, e.g. "30m"; empty = Ollama default
 		Temperature float64
 		MaxTokens   int
 		TopP        float64
@@ -143,7 +148,9 @@ func LoadConfig() (*Config, error) {
 	config.OpenAI.APIKey = v.GetString("openai.api_key")
 	config.OpenAI.APIURL = v.GetString("openai.api_url")
 	config.OpenAI.Model = v.GetString("openai.model")
-	config.OpenAI.Timeout = v.GetDuration("openai.timeout")
+	if err := loadLLMLimits(v, "openai", &config.OpenAI.Timeout, &config.OpenAI.Concurrency); err != nil {
+		return nil, err
+	}
 	config.OpenAI.Temperature = v.GetFloat64("openai.temperature")
 	config.OpenAI.MaxTokens = v.GetInt("openai.max_tokens")
 	config.OpenAI.TopP = v.GetFloat64("openai.top_p")
@@ -154,7 +161,16 @@ func LoadConfig() (*Config, error) {
 	config.Ollama.APIKey = v.GetString("ollama.api_key")
 	config.Ollama.APIURL = v.GetString("ollama.api_url")
 	config.Ollama.Model = v.GetString("ollama.model")
-	config.Ollama.Timeout = v.GetDuration("ollama.timeout")
+	if err := loadLLMLimits(v, "ollama", &config.Ollama.Timeout, &config.Ollama.Concurrency); err != nil {
+		return nil, err
+	}
+	keepAlive, err := durationKey(v, "ollama.keep_alive", time.Second, false)
+	if err != nil {
+		return nil, err
+	}
+	if keepAlive > 0 {
+		config.Ollama.KeepAlive = keepAlive.String()
+	}
 	config.Ollama.Temperature = v.GetFloat64("ollama.temperature")
 	config.Ollama.MaxTokens = v.GetInt("ollama.max_tokens")
 	config.Ollama.TopP = v.GetFloat64("ollama.top_p")
@@ -227,6 +243,31 @@ func loadScraper(v *viper.Viper, name string) (*ScraperConfig, error) {
 	}
 
 	return cfg, nil
+}
+
+// maxLLMConcurrency caps <provider>.concurrency.
+const maxLLMConcurrency = 64
+
+// loadLLMLimits reads <provider>.timeout (a duration with unit, >= 1s) and
+// <provider>.concurrency (1..maxLLMConcurrency). Unset keys stay 0; the processor then
+// uses 300s and 1.
+func loadLLMLimits(v *viper.Viper, provider string, timeout *time.Duration, concurrency *int) error {
+	var err error
+	if *timeout, err = durationKey(v, provider+".timeout", time.Second, false); err != nil {
+		return err
+	}
+	key := provider + ".concurrency"
+	raw := strings.TrimSpace(v.GetString(key))
+	if raw == "" {
+		*concurrency = 0
+		return nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > maxLLMConcurrency {
+		return fmt.Errorf("%s must be an integer between 1 and %d, got %q", key, maxLLMConcurrency, raw)
+	}
+	*concurrency = n
+	return nil
 }
 
 // loadHTTPClient reads http_client.*. An unset key stays 0 and falls back to the httpx
