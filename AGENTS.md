@@ -7,8 +7,8 @@ Grafana dashboards. Entry point `cmd/scraper`, wiring in `internal/app`.
 
 ## Before you finish
 
-- `.agent-rules.json` → `check`: gofmt, build, vet and unit tests with `-race` (a few seconds,
-  no Docker). A Stop hook runs it when you changed files.
+- `.agent-rules.json` → `check` (= `make check`): gofmt, build, vet, golangci-lint, unit tests
+  with -race (a few seconds, no Docker). A Stop hook runs it when you changed files.
 - Never use `make all`, `make deps` or `make cover` as a check: they rewrite go.mod/go.sum or
   start Docker.
 - Integration tests (`tests/integration`, testcontainers) need Docker and run only via
