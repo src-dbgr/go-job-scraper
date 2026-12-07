@@ -3,7 +3,9 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 // clearEnv pins every variable the tests rely on, so values from the developer's shell
@@ -14,6 +16,9 @@ func clearEnv(t *testing.T) {
 		"API_PORT", "MONGODB_URI", "MONGODB_DATABASE", "PROCESSOR_TYPE", "PROMETHEUS_PORT",
 		"OLLAMA_MODEL", "OLLAMA_API_URL", "OLLAMA_API_KEY",
 		"SCRAPERS_JOBSCH_QUERY", "SCRAPERS_JOBSCH_PAGE_SIZE", "SCRAPERS_JOBSCH_API_KEY",
+		"SCRAPERS_JOBSCH_REQUEST_DELAY", "SCRAPERS_JOBUP_REQUEST_DELAY",
+		"HTTP_CLIENT_TIMEOUT", "HTTP_CLIENT_USER_AGENT", "HTTP_CLIENT_MAX_ATTEMPTS",
+		"HTTP_CLIENT_BACKOFF_BASE", "HTTP_CLIENT_MAX_RETRY_AFTER",
 	} {
 		t.Setenv(name, "")
 	}
@@ -134,6 +139,54 @@ func TestShippedConfigDefaults(t *testing.T) {
 	}
 	if cfg.Ollama.Model == "" || cfg.Ollama.APIURL == "" || cfg.OpenAI.APIURL == "" {
 		t.Errorf("ollama/openai defaults missing: %+v %+v", cfg.Ollama, cfg.OpenAI)
+	}
+	for _, name := range []string{"jobsch", "jobup"} {
+		if d := cfg.Scrapers[name].RequestDelay; d != 500*time.Millisecond {
+			t.Errorf("%s request_delay = %v, want 500ms", name, d)
+		}
+	}
+	hc := cfg.HTTPClient
+	if hc.Timeout != 20*time.Second || hc.MaxAttempts != 3 || hc.BackoffBase <= 0 || hc.MaxRetryAfter <= 0 {
+		t.Errorf("http_client defaults = %+v", hc)
+	}
+	if !strings.HasPrefix(hc.UserAgent, "job-scraper/") || strings.Contains(hc.UserAgent, "Mozilla") {
+		t.Errorf("http_client.user_agent = %q, want honest job-scraper identification", hc.UserAgent)
+	}
+}
+
+func TestLoadConfigHTTPClientAndRequestDelay(t *testing.T) {
+	clearEnv(t)
+	writeConfig(t, testYAML+`
+http_client:
+  timeout: 7s
+  user_agent: yaml-agent
+  max_attempts: 2
+`)
+	t.Setenv("HTTP_CLIENT_USER_AGENT", "env-agent")
+	t.Setenv("SCRAPERS_JOBSCH_REQUEST_DELAY", "250ms")
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.HTTPClient.Timeout != 7*time.Second || cfg.HTTPClient.MaxAttempts != 2 {
+		t.Errorf("http_client = %+v", cfg.HTTPClient)
+	}
+	if cfg.HTTPClient.UserAgent != "env-agent" {
+		t.Errorf("user_agent = %q, want env-agent", cfg.HTTPClient.UserAgent)
+	}
+	if d := cfg.Scrapers["jobsch"].RequestDelay; d != 250*time.Millisecond {
+		t.Errorf("request_delay = %v, want 250ms", d)
+	}
+}
+
+func TestLoadConfigRejectsNegativeRequestDelay(t *testing.T) {
+	clearEnv(t)
+	writeConfig(t, testYAML)
+	t.Setenv("SCRAPERS_JOBSCH_REQUEST_DELAY", "-1s")
+
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("expected error for negative request_delay")
 	}
 }
 

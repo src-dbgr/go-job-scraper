@@ -2,21 +2,25 @@ package app
 
 import (
 	"job-scraper/internal/config"
+	"job-scraper/internal/httpx"
 	"job-scraper/internal/scraper"
 	"job-scraper/internal/scraper/jobsch"
 	"net/http"
+	"time"
 
 	"github.com/rs/zerolog/log"
 )
 
 func initScrapers(cfg *config.Config) map[string]scraper.Scraper {
-	client := &http.Client{}
+	// One connection pool for all scrapers; each scraper gets its own client so its
+	// request_delay paces search and detail requests of that portal together.
+	transport := httpx.NewTransport()
 	scrapers := make(map[string]scraper.Scraper)
 
-	if s := buildJobCloudScraper(client, cfg, scraper.JobsChScraperName, "Jobs.ch"); s != nil {
+	if s := buildJobCloudScraper(transport, cfg, scraper.JobsChScraperName, "Jobs.ch"); s != nil {
 		scrapers[scraper.JobsChScraperName] = s
 	}
-	if s := buildJobCloudScraper(client, cfg, scraper.JobUpScraperName, "Jobup.ch"); s != nil {
+	if s := buildJobCloudScraper(transport, cfg, scraper.JobUpScraperName, "Jobup.ch"); s != nil {
 		scrapers[scraper.JobUpScraperName] = s
 	}
 
@@ -28,7 +32,7 @@ func initScrapers(cfg *config.Config) map[string]scraper.Scraper {
 }
 
 func buildJobCloudScraper(
-	client *http.Client,
+	transport http.RoundTripper,
 	cfg *config.Config,
 	key string,
 	displayName string,
@@ -39,6 +43,7 @@ func buildJobCloudScraper(
 		return nil
 	}
 
+	client := newScraperHTTPClient(transport, cfg.HTTPClient, key, scraperCfg.RequestDelay)
 	baseURL := scraperCfg.BaseURL
 	fetcher := jobsch.NewJobsChFetcher(client, baseURL)
 
@@ -49,8 +54,27 @@ func buildJobCloudScraper(
 		Query:       scraperCfg.Query,
 		DisplayName: displayName,
 		JobFetcher:  fetcher,
+		Client:      client,
 	}
 
 	baseScraper := jobsch.NewJobsChScraper(jobsChConfig)
 	return scraper.NewPaginatedMetricsDecorator(baseScraper)
+}
+
+func newScraperHTTPClient(
+	transport http.RoundTripper,
+	hc config.HTTPClientConfig,
+	name string,
+	requestDelay time.Duration,
+) *httpx.Client {
+	return httpx.New(httpx.Options{
+		Timeout:       hc.Timeout,
+		UserAgent:     hc.UserAgent,
+		MaxAttempts:   hc.MaxAttempts,
+		BackoffBase:   hc.BackoffBase,
+		MaxRetryAfter: hc.MaxRetryAfter,
+		RequestDelay:  requestDelay,
+		Name:          name,
+		Transport:     transport,
+	})
 }

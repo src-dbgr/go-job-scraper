@@ -27,6 +27,7 @@ scrapers:
     # (all-jobs) search; empty = all listed jobs
     query: software
     schedule: "0 */6 * * *"  # Cron expression for every 6 hours
+    request_delay: 500ms     # Minimum gap between this scraper's requests (search + detail)
   jobup:
     # Same JobCloud API family as jobs.ch; French-speaking Switzerland coverage
     base_url: https://www.jobup.ch/api/v1
@@ -35,6 +36,16 @@ scrapers:
     page_size: 20
     query: software
     schedule: "30 */6 * * *"  # Offset from jobs.ch to stagger LLM load
+    request_delay: 500ms
+
+# Outbound HTTP client shared by all scrapers (internal/httpx). Identifies the project
+# honestly; do not disguise it as a browser. {version} is replaced by the build version.
+http_client:
+  timeout: 20s            # per attempt; override with HTTP_CLIENT_TIMEOUT
+  user_agent: "job-scraper/{version} (+https://github.com/src-dbgr/go-job-scraper)"
+  max_attempts: 3         # attempts for 429/502/503/504 and network errors
+  backoff_base: 500ms     # first retry backoff; doubles per retry, with jitter
+  max_retry_after: 30s    # cap for a server's Retry-After
 
 logging:
   level: "info"
