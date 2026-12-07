@@ -64,9 +64,10 @@ func (a *API) setupRoutes() {
 	v1Router.HandleFunc("/scrapers/status", a.handleScrapersStatus).Methods("GET")
 
 	// Job routes
+	// Fixed segments must be registered before {param} siblings: gorilla/mux takes the first match.
 	v1Router.HandleFunc("/jobs", a.getJobs).Methods("GET")
-	v1Router.HandleFunc("/jobs/{id}", a.getJobByID).Methods("GET")
 	v1Router.HandleFunc("/jobs/urls", a.getJobUrls).Methods("GET")
+	v1Router.HandleFunc("/jobs/{id}", a.getJobByID).Methods("GET")
 
 	// Statistics routes
 	v1Router.HandleFunc("/stats/top-job-categories", a.getTopJobCategories).Methods("GET")
