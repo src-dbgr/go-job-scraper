@@ -68,6 +68,7 @@ Starts a run of `jobsch` or `jobup` in the background.
 | 401 | token configured but missing or wrong |
 | 404 | unknown scraper |
 | 409 | the same scraper is already running (scheduled or API-triggered); other scrapers may run in parallel |
+| 409 | a maintenance command (`job-scraper reprocess`) holds the maintenance lock; no scraper starts until it has finished |
 | 503 | the service is shutting down; see `Retry-After` |
 
 Without `pages` the run scrapes the scraper's `default_pages`. Every run is cancelled after
