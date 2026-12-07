@@ -2,8 +2,10 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"job-scraper/internal/scraper"
 	"job-scraper/internal/services"
+	"sync"
 
 	"github.com/robfig/cron/v3"
 	"github.com/rs/zerolog/log"
@@ -22,6 +24,9 @@ type Scheduler struct {
 	cron           *cron.Cron
 	// ctx is the app-wide context handed to Start; scheduled runs derive from it.
 	ctx context.Context
+
+	mu      sync.Mutex
+	stopped bool
 }
 
 func NewScheduler(
@@ -47,17 +52,24 @@ func NewScheduler(
 	return s
 }
 
-// Start runs the cron scheduler until ctx is cancelled. Scheduled runs use ctx, so they
-// are cancelled on shutdown as well.
+// Start starts the cron scheduler and returns immediately. Scheduled runs use ctx, so
+// they are cancelled when ctx ends. Start after Stop does nothing.
 func (s *Scheduler) Start(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return
+	}
 	s.ctx = ctx // set before cron.Start, so job goroutines see it
 	s.cron.Start()
-	<-ctx.Done()
 }
 
 // Stop prevents new scheduled runs. Running ones are cancelled and awaited by the
 // ScraperService.
 func (s *Scheduler) Stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopped = true
 	s.cron.Stop()
 }
 
@@ -69,6 +81,10 @@ func (s *Scheduler) runScraper(ctx context.Context, scraper scraper.Scraper, scr
 		Msg("Starting scheduled scraping")
 
 	result, err := s.scraperService.ExecuteScraping(ctx, scraper, config.Pages)
+	if errors.Is(err, services.ErrShuttingDown) {
+		log.Info().Err(err).Str("scraper", scraper.Name()).Msg("Scheduled scraping stopped by shutdown")
+		return
+	}
 	if err != nil {
 		log.Error().
 			Err(err).

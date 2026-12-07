@@ -108,6 +108,9 @@ func TestExecuteScrapingReturnsPromptlyOnCancel(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("want context.Canceled, got %v", err)
 		}
+		if errors.Is(err, ErrShuttingDown) {
+			t.Fatalf("caller cancel must not look like a shutdown: %v", err)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("ExecuteScraping did not return within 1s after cancel")
 	}
@@ -122,11 +125,15 @@ func TestShutdownCancelsRunsAndRejectsNewOnes(t *testing.T) {
 
 	svc, proc := newTestService(context.Background())
 
-	done := make(chan error, 1)
+	type runResult struct {
+		res *ScrapingResult
+		err error
+	}
+	done := make(chan runResult, 1)
 	go func() {
 		// A run whose own ctx never ends (like an API-triggered run that outlives its request).
-		_, err := svc.ExecuteScraping(context.WithoutCancel(context.Background()), &fakePageScraper{perPage: 500}, 3)
-		done <- err
+		res, err := svc.ExecuteScraping(context.WithoutCancel(context.Background()), &fakePageScraper{perPage: 500}, 3)
+		done <- runResult{res, err}
 	}()
 	<-proc.started
 
@@ -137,9 +144,12 @@ func TestShutdownCancelsRunsAndRejectsNewOnes(t *testing.T) {
 	}
 
 	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("want context.Canceled, got %v", err)
+	case r := <-done:
+		if !errors.Is(r.err, context.Canceled) || !errors.Is(r.err, ErrShuttingDown) {
+			t.Fatalf("want context.Canceled wrapping ErrShuttingDown, got %v", r.err)
+		}
+		if r.res.Status != "Cancelled" {
+			t.Fatalf("want status Cancelled, got %q", r.res.Status)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("running scrape did not return after Shutdown")
@@ -170,5 +180,168 @@ func TestBaseContextCancelStopsRuns(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("run did not stop within 1s after the base context was cancelled")
+	}
+}
+
+// stubbornProcessor ignores ctx and blocks until release is closed, like a call that
+// does not honour cancellation.
+type stubbornProcessor struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (p *stubbornProcessor) Process(_ context.Context, job models.Job) (models.Job, error) {
+	select {
+	case p.started <- struct{}{}:
+	default:
+	}
+	<-p.release
+	return job, nil
+}
+
+func TestShutdownTimesOutOnRunIgnoringContext(t *testing.T) {
+	before := runtime.NumGoroutine()
+
+	proc := &stubbornProcessor{started: make(chan struct{}, 1), release: make(chan struct{})}
+	svc := NewScraperService(context.Background(), &fakeStorage{}, proc)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.ExecuteScraping(context.Background(), &fakePageScraper{perPage: 500}, 3)
+		done <- err
+	}()
+	<-proc.started
+
+	const timeout = 100 * time.Millisecond
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	start := time.Now()
+	shutdownErr := make(chan error, 1)
+	go func() { shutdownErr <- svc.Shutdown(shutdownCtx) }()
+
+	select {
+	case err := <-shutdownErr:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("want context.DeadlineExceeded, got %v", err)
+		}
+		if d := time.Since(start); d > timeout+time.Second {
+			t.Fatalf("Shutdown took %v with a %v timeout", d, timeout)
+		}
+	case <-time.After(timeout + 2*time.Second):
+		t.Fatal("Shutdown hung past its timeout")
+	}
+
+	// The run is still blocked; once released it ends as cancelled by shutdown.
+	select {
+	case err := <-done:
+		t.Fatalf("run returned before release: %v", err)
+	default:
+	}
+	close(proc.release)
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrShuttingDown) {
+			t.Fatalf("want ErrShuttingDown, got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run did not return after release")
+	}
+	waitForGoroutines(t, before)
+}
+
+// quickProcessor returns after a short pause or when ctx ends.
+type quickProcessor struct{}
+
+func (quickProcessor) Process(ctx context.Context, job models.Job) (models.Job, error) {
+	select {
+	case <-time.After(time.Millisecond):
+		return job, nil
+	case <-ctx.Done():
+		return job, ctx.Err()
+	}
+}
+
+func TestConcurrentRunsAndShutdown(t *testing.T) {
+	before := runtime.NumGoroutine()
+
+	svc := NewScraperService(context.Background(), &fakeStorage{}, quickProcessor{})
+
+	const runs = 50
+	errs := make(chan error, runs)
+	startGate := make(chan struct{})
+	for i := 0; i < runs; i++ {
+		go func() {
+			<-startGate
+			res, err := svc.ExecuteScraping(context.Background(), &fakePageScraper{perPage: 20}, 5)
+			if err == nil && res.Status != "Completed" {
+				err = fmt.Errorf("nil error with status %q", res.Status)
+			}
+			errs <- err
+		}()
+	}
+
+	close(startGate)
+	time.Sleep(5 * time.Millisecond)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := svc.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+
+	timeout := time.After(5 * time.Second)
+	for i := 0; i < runs; i++ {
+		select {
+		case err := <-errs:
+			// A run either completed before Shutdown, was rejected, or was cancelled by it.
+			if err != nil && !errors.Is(err, ErrShuttingDown) {
+				t.Errorf("unexpected run error: %v", err)
+			}
+		case <-timeout:
+			t.Fatalf("only %d of %d runs returned", i, runs)
+		}
+	}
+	waitForGoroutines(t, before)
+}
+
+// fakeLegacyScraper has no ScrapePage, so ExecuteScraping takes the fallback path.
+type fakeLegacyScraper struct{ n int }
+
+func (f *fakeLegacyScraper) Name() string { return "legacy" }
+func (f *fakeLegacyScraper) Scrape(context.Context) ([]models.Job, error) {
+	jobs := make([]models.Job, f.n)
+	for i := range jobs {
+		jobs[i] = models.Job{URL: fmt.Sprintf("https://example.test/legacy/%d", i)}
+	}
+	return jobs, nil
+}
+
+func TestFallbackPathReportsCancelled(t *testing.T) {
+	svc, proc := newTestService(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	type runResult struct {
+		res *ScrapingResult
+		err error
+	}
+	done := make(chan runResult, 1)
+	go func() {
+		res, err := svc.ExecuteScraping(ctx, &fakeLegacyScraper{n: 10}, 0)
+		done <- runResult{res, err}
+	}()
+	<-proc.started
+	cancel()
+
+	select {
+	case r := <-done:
+		if !errors.Is(r.err, context.Canceled) {
+			t.Fatalf("want context.Canceled, got %v", r.err)
+		}
+		if r.res.Status != "Cancelled" {
+			t.Fatalf("want status Cancelled, got %q", r.res.Status)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("fallback run did not return within 1s after cancel")
 	}
 }
