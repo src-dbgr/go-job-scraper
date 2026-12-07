@@ -8,7 +8,8 @@ import (
 
 type Job struct {
 	ID                primitive.ObjectID `bson:"_id,omitempty" json:"id,omitempty"`
-	URL               string             `bson:"url" json:"url"`
+	URL               string             `bson:"url" json:"url"`                       // source API URL; unique, the dedup key
+	Link              string             `bson:"link,omitempty" json:"link,omitempty"` // public posting page on the portal
 	Title             string             `bson:"title" json:"title"`
 	SourceTitle       string             `bson:"sourceTitle,omitempty" json:"sourceTitle,omitempty"` // title as published on the portal
 	Description       string             `bson:"description" json:"description,omitempty"`           // omitted by GET /jobs (projection)
