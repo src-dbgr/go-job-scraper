@@ -76,7 +76,7 @@ type concurrencyLimiter interface {
 // source data does not hold.
 var keptFields = map[string]bool{
 	"_id": true, "url": true, "link": true,
-	"source": true, "firstSeen": true, "lastSeen": true,
+	"source": true, "firstSeen": true, "lastSeen": true, "lastSeenPage": true,
 }
 
 // reprocessedFields are the job fields Reprocess writes: everything the processor

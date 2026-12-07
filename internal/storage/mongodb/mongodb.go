@@ -217,22 +217,37 @@ func (c *Client) SaveJobSource(ctx context.Context, src models.JobSource) error 
 	return nil
 }
 
-// markSeenUpdate returns filter and update of MarkJobsSeen: $max keeps lastSeen
-// monotonic (an older time never overwrites a newer one) and sets it if it is missing;
-// firstSeen is left alone.
-func markSeenUpdate(urls []string, at time.Time) (filter, update bson.D) {
+// markSeenUpdate returns filter and pipeline update of MarkJobsSeen. lastSeen becomes
+// the later of the stored value and at ($max: never moves back, set if missing);
+// lastSeenPage follows only if at is not older than the stored lastSeen, so both always
+// describe the same sighting (page 0 = unknown removes it). Both expressions read the
+// document as it was before the update. firstSeen is left alone.
+func markSeenUpdate(urls []string, at time.Time, page int) (filter bson.D, update mongo.Pipeline) {
+	at = at.UTC()
+	var pageValue interface{} = page
+	if page <= 0 {
+		pageValue = "$$REMOVE"
+	}
 	filter = bson.D{{Key: "url", Value: bson.D{{Key: "$in", Value: urls}}}}
-	update = bson.D{{Key: "$max", Value: bson.D{{Key: "lastSeen", Value: at.UTC()}}}}
+	update = mongo.Pipeline{{{Key: "$set", Value: bson.D{
+		{Key: "lastSeenPage", Value: bson.D{{Key: "$cond", Value: bson.A{
+			// A missing lastSeen sorts before any date, so the first sighting wins too.
+			bson.D{{Key: "$gte", Value: bson.A{at, "$lastSeen"}}},
+			pageValue,
+			"$lastSeenPage",
+		}}}},
+		{Key: "lastSeen", Value: bson.D{{Key: "$max", Value: bson.A{"$lastSeen", at}}}},
+	}}}}
 	return filter, update
 }
 
-// MarkJobsSeen sets lastSeen of the jobs stored under urls to at (see
+// MarkJobsSeen sets lastSeen and lastSeenPage of the jobs stored under urls (see
 // storage.SeenStore) with one UpdateMany, served by the unique url index.
-func (c *Client) MarkJobsSeen(ctx context.Context, urls []string, at time.Time) (int64, error) {
+func (c *Client) MarkJobsSeen(ctx context.Context, urls []string, at time.Time, page int) (int64, error) {
 	if len(urls) == 0 {
 		return 0, nil
 	}
-	filter, update := markSeenUpdate(urls, at)
+	filter, update := markSeenUpdate(urls, at, page)
 	res, err := c.db.Collection(jobsCollection).UpdateMany(ctx, filter, update)
 	if err != nil {
 		return 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to mark jobs as seen", err)

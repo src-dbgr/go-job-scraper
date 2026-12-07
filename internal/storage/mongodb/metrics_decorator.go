@@ -177,13 +177,13 @@ func (d *MetricsDecorator) SaveJobSource(ctx context.Context, src models.JobSour
 
 // MarkJobsSeen forwards to the wrapped storage if it records seen jobs (see
 // storage.SeenStore); otherwise it does nothing.
-func (d *MetricsDecorator) MarkJobsSeen(ctx context.Context, urls []string, at time.Time) (int64, error) {
+func (d *MetricsDecorator) MarkJobsSeen(ctx context.Context, urls []string, at time.Time, page int) (int64, error) {
 	store, ok := d.storage.(storage.SeenStore)
 	if !ok {
 		return 0, nil
 	}
 	start := time.Now()
-	n, err := store.MarkJobsSeen(ctx, urls, at)
+	n, err := store.MarkJobsSeen(ctx, urls, at, page)
 	observeOp("mark_jobs_seen", start, err)
 	return n, err
 }

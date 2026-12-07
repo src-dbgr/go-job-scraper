@@ -92,7 +92,7 @@ func TestJobSchema_CoversJobFields(t *testing.T) {
 	props := schemaJSON(t)["properties"].(map[string]interface{})
 	notFromLLM := map[string]bool{
 		"id": true, "url": true, "link": true, "sourceTitle": true,
-		"source": true, "firstSeen": true, "lastSeen": true, // set by the scrape run
+		"source": true, "firstSeen": true, "lastSeen": true, "lastSeenPage": true, // set by the scrape run
 	}
 
 	jobType := reflect.TypeOf(models.Job{})

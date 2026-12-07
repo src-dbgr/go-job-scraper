@@ -651,8 +651,37 @@ func TestJobScraper(t *testing.T) {
 			assert.Equal(t, *prev.FirstSeen, *job.FirstSeen, "%s: firstSeen stays", job.URL)
 			assert.True(t, job.LastSeen.After(*prev.LastSeen), "%s: lastSeen %v not after %v", job.URL, job.LastSeen, prev.LastSeen)
 			assert.False(t, job.LastSeen.Before(started.Truncate(time.Millisecond)), "%s: lastSeen %v before the second run", job.URL, job.LastSeen)
+			assert.Equal(t, 1, job.LastSeenPage, "%s: found on search page 1", job.URL)
 		}
 		assert.Empty(t, upstream.unexpectedRequests())
+
+		// Directly on MongoDB: an older sighting (a delayed write) changes neither
+		// lastSeen nor lastSeenPage; a newer one moves both, page 0 removes the page.
+		store, err := mongodb.NewClient(ctx, mongoURI, "jobsdb_test")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close(context.Background()) })
+		job := second[0]
+		n, err := store.MarkJobsSeen(ctx, []string{job.URL, upstream.URL + "/not-stored"}, job.LastSeen.Add(-time.Hour), 4)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), n)
+		got, err := store.GetJobByURL(ctx, job.URL)
+		require.NoError(t, err)
+		assert.True(t, got.LastSeen.Equal(*job.LastSeen))
+		assert.Equal(t, 1, got.LastSeenPage, "an older sighting keeps the page")
+		later := job.LastSeen.Add(time.Second)
+		_, err = store.MarkJobsSeen(ctx, []string{job.URL}, later, 3)
+		require.NoError(t, err)
+		got, err = store.GetJobByURL(ctx, job.URL)
+		require.NoError(t, err)
+		assert.True(t, got.LastSeen.Equal(later))
+		assert.Equal(t, 3, got.LastSeenPage)
+		_, err = store.MarkJobsSeen(ctx, []string{job.URL}, later.Add(time.Second), 0)
+		require.NoError(t, err)
+		got, err = store.GetJobByURL(ctx, job.URL)
+		require.NoError(t, err)
+		assert.Equal(t, 0, got.LastSeenPage, "page 0 removes lastSeenPage")
+		_, err = store.MarkJobsSeen(ctx, []string{job.URL}, later.Add(2*time.Second), 1)
+		require.NoError(t, err)
 	})
 
 	t.Run("Job Sources", func(t *testing.T) {
