@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"time"
 
 	"job-scraper/internal/app"
 	"job-scraper/internal/maintenance"
@@ -26,10 +27,13 @@ const usageText = `Usage:
   job-scraper                 start the server (API, scheduler, metrics)
   job-scraper normalize [--dry-run] [--limit N]
                               apply the current normalization rules to stored jobs
+  job-scraper reprocess [--dry-run] [--limit N] [--since DATE] [--scraper NAME]
+                              run the stored source data through the LLM again
   job-scraper help            show this help
 
 All commands read the same configuration as the server (configs/config.yaml and
-environment). Back up the database (mongodump) before normalize without --dry-run.
+environment). Back up the database (mongodump) before normalize or reprocess without
+--dry-run. reprocess keeps the LLM busy for about jobs x 30 s with a local Ollama.
 Run "job-scraper <command> -h" for the flags of a command.
 `
 
@@ -37,12 +41,14 @@ Run "job-scraper <command> -h" for the flags of a command.
 type runners struct {
 	server    func(ctx context.Context) int
 	normalize func(ctx context.Context, opts maintenance.NormalizeOptions, out io.Writer) error
+	reprocess func(ctx context.Context, opts maintenance.ReprocessOptions, out io.Writer) error
 }
 
 func defaultRunners(stop context.CancelFunc) runners {
 	return runners{
 		server:    func(ctx context.Context) int { return runServer(ctx, stop) },
 		normalize: app.RunNormalize,
+		reprocess: app.RunReprocess,
 	}
 }
 
@@ -59,6 +65,12 @@ func dispatch(ctx context.Context, args []string, r runners, stdout, stderr io.W
 			return flagExit(err)
 		}
 		return commandExit(ctx, r.normalize(ctx, opts, stdout), stderr)
+	case "reprocess":
+		opts, err := parseReprocessFlags(args[1:], stderr)
+		if err != nil {
+			return flagExit(err)
+		}
+		return commandExit(ctx, r.reprocess(ctx, opts, stdout), stderr)
 	case "help", "-h", "-help", "--help":
 		_, _ = fmt.Fprint(stdout, usageText)
 		return exitOK
@@ -80,6 +92,41 @@ func parseNormalizeFlags(args []string, stderr io.Writer) (maintenance.Normalize
 		return maintenance.NormalizeOptions{}, usageError(fs, "--limit must not be negative")
 	}
 	return maintenance.NormalizeOptions{DryRun: *dryRun, Limit: *limit, Examples: normalizeExamples}, nil
+}
+
+func parseReprocessFlags(args []string, stderr io.Writer) (maintenance.ReprocessOptions, error) {
+	fs := flag.NewFlagSet("reprocess", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dryRun := fs.Bool("dry-run", false, "only count the selected jobs; no LLM call, nothing written")
+	limit := fs.Int64("limit", 0, "process at most N jobs, newest source data first (0 = all)")
+	since := fs.String("since", "", "only source data fetched on or after DATE (YYYY-MM-DD in UTC, or RFC 3339)")
+	scraper := fs.String("scraper", "", "only jobs of this scraper key from the config (e.g. jobsch)")
+	if err := parseFlags(fs, args); err != nil {
+		return maintenance.ReprocessOptions{}, err
+	}
+	if *limit < 0 {
+		return maintenance.ReprocessOptions{}, usageError(fs, "--limit must not be negative")
+	}
+	opts := maintenance.ReprocessOptions{DryRun: *dryRun, Limit: *limit, Scraper: *scraper}
+	if *since != "" {
+		t, err := parseSince(*since)
+		if err != nil {
+			return maintenance.ReprocessOptions{}, usageError(fs, err.Error())
+		}
+		opts.Since = t
+	}
+	return opts, nil
+}
+
+// parseSince reads a date (YYYY-MM-DD, midnight UTC) or an RFC 3339 time.
+func parseSince(s string) (time.Time, error) {
+	if t, err := time.Parse(time.DateOnly, s); err == nil {
+		return t, nil
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UTC(), nil
+	}
+	return time.Time{}, fmt.Errorf("--since %q is neither YYYY-MM-DD nor RFC 3339", s)
 }
 
 // parseFlags parses args into fs and rejects positional arguments.

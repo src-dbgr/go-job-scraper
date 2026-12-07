@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -186,6 +187,31 @@ type fakeUpstream struct {
 
 	mu         sync.Mutex
 	unexpected []string
+	// replies replaces the LLM answer for a company (see setLLMReply).
+	replies map[string]string
+
+	portalRequests atomic.Int64 // search and detail requests
+	llmRequests    atomic.Int64
+}
+
+// setLLMReply makes the fake LLM answer reply for postings of company from now on, as a
+// new model or prompt would.
+func (f *fakeUpstream) setLLMReply(company, reply string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.replies == nil {
+		f.replies = map[string]string{}
+	}
+	f.replies[company] = reply
+}
+
+func (f *fakeUpstream) llmReply(j fakeJob) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r, ok := f.replies[j.company]; ok {
+		return r
+	}
+	return j.llmReply
 }
 
 func (f *fakeUpstream) recordUnexpected(r *http.Request) {
@@ -207,6 +233,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 
 	// Search: page 1 lists all fake jobs, later pages are empty (end of results).
 	mux.HandleFunc("/api/v1/public/search", func(w http.ResponseWriter, r *http.Request) {
+		f.portalRequests.Add(1)
 		docs := []map[string]interface{}{}
 		if r.URL.Query().Get("page") == "1" {
 			for _, j := range portalJobs() {
@@ -218,6 +245,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 
 	// Job detail by ID.
 	mux.HandleFunc("/api/v1/public/search/job/", func(w http.ResponseWriter, r *http.Request) {
+		f.portalRequests.Add(1)
 		id := path.Base(r.URL.Path)
 		for _, j := range portalJobs() {
 			if j.id == id {
@@ -231,6 +259,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 
 	// OpenAI-compatible chat completions; the answer is chosen by the company in the prompt.
 	mux.HandleFunc("/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		f.llmRequests.Add(1)
 		var body struct {
 			Messages []struct {
 				Content string `json:"content"`
@@ -250,7 +279,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 			if strings.Contains(prompt, j.company) {
 				writeJSON(w, map[string]interface{}{
 					"choices": []map[string]interface{}{
-						{"message": map[string]interface{}{"content": j.llmReply}},
+						{"message": map[string]interface{}{"content": f.llmReply(j)}},
 					},
 				})
 				return
@@ -745,5 +774,71 @@ func TestJobScraper(t *testing.T) {
 			assert.Equal(t, "unknown", m["direction"], "empty early window: %v", m)
 			assert.Equal(t, true, m["lowConfidence"])
 		}
+	})
+	t.Run("Reprocess Command", func(t *testing.T) {
+		// Last subtest: it changes the skills of a stored job.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		jobs := mc.Database("jobsdb_test").Collection("jobs")
+		var before models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"company": "Tech Corp"}).Decode(&before))
+
+		var out strings.Builder
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{DryRun: true}, &out))
+		assert.Contains(t, out.String(), fmt.Sprintf(": %d jobs", len(fakeJobs)), "dry run counts the jobs with source data")
+		out.Reset()
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{DryRun: true, Scraper: "jobup"}, &out))
+		assert.Contains(t, out.String(), ": 0 jobs")
+
+		// A new model answers differently for Tech Corp.
+		upstream.setLLMReply("Tech Corp", `{
+			"title": "Staff Software Engineer",
+			"company": "Tech Corp",
+			"description": "Reprocessed description",
+			"location": "Zürich",
+			"employmentType": "Vollzeit",
+			"isActive": true,
+			"jobCategories": ["SOFTWARE_DEVELOPER"],
+			"mustSkills": ["Rust", "golang"],
+			"optionalSkills": [],
+			"yearsOfExperience": 8,
+			"benefits": [],
+			"companySize": 0,
+			"workModel": "Hybrid",
+			"languages": ["English"]
+		}`)
+		portalBefore, llmBefore := upstream.portalRequests.Load(), upstream.llmRequests.Load()
+
+		out.Reset()
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{Since: time.Now().Add(time.Hour)}, &out))
+		assert.Contains(t, out.String(), "0 selected", "--since in the future selects nothing")
+		assert.Equal(t, llmBefore, upstream.llmRequests.Load())
+
+		out.Reset()
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{Limit: 1}, &out))
+		assert.Contains(t, out.String(), "1 selected, 1 updated")
+		assert.Equal(t, llmBefore+1, upstream.llmRequests.Load(), "--limit 1 sends one job to the LLM")
+
+		out.Reset()
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{Scraper: "jobsch"}, &out))
+		assert.Contains(t, out.String(), fmt.Sprintf("%d selected, %d updated, 0 skipped, 0 failed", len(fakeJobs), len(fakeJobs)))
+		assert.Equal(t, portalBefore, upstream.portalRequests.Load(), "reprocess does not contact the portal")
+
+		var after models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": before.ID}).Decode(&after))
+		assert.Equal(t, before.URL, after.URL)
+		assert.Equal(t, before.Link, after.Link)
+		assert.Equal(t, "Staff Software Engineer", after.Title)
+		assert.Equal(t, "Reprocessed description", after.Description)
+		assert.Equal(t, []string{"Rust", "Go"}, after.MustSkills, "the new result is normalized")
+		assert.Equal(t, "full-time", after.EmploymentType)
+		assert.Equal(t, "hybrid", after.WorkModel)
+		assert.Equal(t, 8, after.YearsOfExperience)
+		assert.Equal(t, "Software Engineer", after.SourceTitle, "source facts come from the stored detail data")
+		n, err := jobs.CountDocuments(ctx, bson.M{"url": before.URL})
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), n, "the job is updated, not duplicated")
+		assert.Empty(t, upstream.unexpectedRequests())
 	})
 }

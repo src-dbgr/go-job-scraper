@@ -6,6 +6,7 @@ import (
 
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
+	"job-scraper/internal/storage"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -74,4 +75,58 @@ func (c *Client) GetJobByURL(ctx context.Context, url string) (*models.Job, erro
 		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to read job", err)
 	}
 	return &job, nil
+}
+
+// sourceQuery returns the filter and find options of ListJobSourceURLs: newest first
+// (url as tie-breaker), only the url read.
+func sourceQuery(f storage.SourceFilter) (bson.D, *options.FindOptions) {
+	filter := bson.D{}
+	if f.Source != "" {
+		filter = append(filter, bson.E{Key: "source", Value: f.Source})
+	}
+	if !f.Since.IsZero() {
+		filter = append(filter, bson.E{Key: "fetchedAt", Value: bson.D{{Key: "$gte", Value: f.Since}}})
+	}
+	opts := options.Find().
+		SetSort(bson.D{{Key: "fetchedAt", Value: -1}, {Key: "url", Value: 1}}).
+		SetProjection(bson.D{{Key: "_id", Value: 0}, {Key: "url", Value: 1}})
+	if f.Limit > 0 {
+		opts.SetLimit(f.Limit)
+	}
+	return filter, opts
+}
+
+// ListJobSourceURLs returns the URLs of the stored job sources that match f. Only URLs
+// are returned, so that no cursor stays open while each source is processed.
+func (c *Client) ListJobSourceURLs(ctx context.Context, f storage.SourceFilter) ([]string, error) {
+	filter, opts := sourceQuery(f)
+	cursor, err := c.db.Collection(sourcesCollection).Find(ctx, filter, opts)
+	if err != nil {
+		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to read job sources", err)
+	}
+	defer closeCursor(ctx, cursor)
+	var docs []struct {
+		URL string `bson:"url"`
+	}
+	if err := cursor.All(ctx, &docs); err != nil {
+		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to decode job sources", err)
+	}
+	urls := make([]string, len(docs))
+	for i, d := range docs {
+		urls[i] = d.URL
+	}
+	return urls, nil
+}
+
+// GetJobSource returns the source stored under url, or nil if there is none.
+func (c *Client) GetJobSource(ctx context.Context, url string) (*models.JobSource, error) {
+	var src models.JobSource
+	err := c.db.Collection(sourcesCollection).FindOne(ctx, bson.D{{Key: "url", Value: url}}).Decode(&src)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to read job source", err)
+	}
+	return &src, nil
 }
