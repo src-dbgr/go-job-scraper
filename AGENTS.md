@@ -26,6 +26,8 @@ Grafana dashboards. Entry point `cmd/scraper`, wiring in `internal/app`.
 - **One place for defaults** (`configs/config.yaml`): no hardcoded fallbacks in code for model
   name, query or page size.
 - **Outgoing HTTP clients** need a timeout and a User-Agent; no bare `&http.Client{}`.
+- Grafana dashboard JSON under `configs/` contains `\uXXXX` escapes: edit with exact text
+  replacements, never by re-serialising the file.
 - Kubernetes ConfigMaps are generated from `configs/` and `prompts/`: render with
   `make k8s-manifests`, never `kubectl apply -k`; K8s-only overrides live as env in
   `deployments/kubernetes/configmap.yaml`.
