@@ -93,10 +93,11 @@ func TestJobSchema_CoversJobFields(t *testing.T) {
 	notFromLLM := map[string]bool{
 		"id": true, "url": true, "link": true, "sourceTitle": true,
 		"source": true, "firstSeen": true, "lastSeen": true, "lastSeenPage": true, // set by the scrape run
-		// derived in Go (parser.AnnualSalary, parser.ParseSalary), not read by the LLM
+		// derived in Go from salaryAmountMin/Max (parser.AnnualSalary) or the salary text
 		"salaryMin": true, "salaryMax": true, "salarySource": true,
-		"salaryCurrency": true, "salaryPeriod": true,
 	}
+	// LLM-only properties: the salary amounts as stated, before the conversion to a year.
+	llmOnly := map[string]bool{"relevant": true, "salaryAmountMin": true, "salaryAmountMax": true}
 
 	jobType := reflect.TypeOf(models.Job{})
 	covered := map[string]bool{}
@@ -118,7 +119,7 @@ func TestJobSchema_CoversJobFields(t *testing.T) {
 		assert.Equal(t, want, prop["type"], name)
 	}
 	for name := range props {
-		assert.True(t, covered[name] || name == "relevant", "schema property %q is no models.Job field", name)
+		assert.True(t, covered[name] || llmOnly[name], "schema property %q is no models.Job field", name)
 	}
 }
 
@@ -135,6 +136,13 @@ func TestJobSchema_Enums(t *testing.T) {
 	assert.Equal(t, []string{"onsite", "hybrid", "remote", ""}, enum(props["workModel"].(map[string]interface{})))
 	items := props["jobCategories"].(map[string]interface{})["items"].(map[string]interface{})
 	assert.Equal(t, models.ValidJobCategories, enum(items))
+	assert.Equal(t, []string{"CHF", "EUR", "USD", "GBP", ""}, enum(props["salaryCurrency"].(map[string]interface{})))
+	assert.Equal(t, []string{"year", "month", "day", "hour", ""}, enum(props["salaryPeriod"].(map[string]interface{})))
+	for _, name := range []string{"salaryAmountMin", "salaryAmountMax"} {
+		assert.Equal(t, "number", props[name].(map[string]interface{})["type"], name)
+	}
+	assert.Subset(t, schemaJSON(t)["required"], []interface{}{"salaryAmountMin", "salaryAmountMax", "salaryCurrency", "salaryPeriod"},
+		"strict mode: every property is required")
 }
 
 // relevant comes first in the wire format: a grammar-constrained model writes the
@@ -331,4 +339,20 @@ func TestProcess_SchemaFallbackIsRaceFree(t *testing.T) {
 	}
 	wg.Wait()
 	assert.True(t, p.schemaRejected.Load())
+}
+
+// The structured salary goes from the LLM's stated amounts to gross per year.
+func TestProcess_StructuredSalary(t *testing.T) {
+	ts, _ := captureLLM(t, `{"relevant":true,"title":"Go Dev","salary":"CHF 9'000 pro Monat, 13 Monatslöhne",
+		"salaryAmountMin":9000,"salaryAmountMax":9000,"salaryCurrency":"CHF","salaryPeriod":"month"}`)
+	p, err := NewProcessor(Config{APIURL: ts.URL, Timeout: 5 * time.Second, StructuredOutput: true},
+		&countingPromptRepo{prompt: "%s"})
+	require.NoError(t, err)
+	job, err := p.Process(context.Background(), models.Job{Description: jobCloudJSON})
+	require.NoError(t, err)
+	assert.Equal(t, 117000, job.SalaryMin)
+	assert.Equal(t, 117000, job.SalaryMax)
+	assert.Equal(t, "CHF", job.SalaryCurrency)
+	assert.Equal(t, "month", job.SalaryPeriod)
+	assert.Equal(t, "llm", job.SalarySource)
 }

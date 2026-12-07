@@ -154,3 +154,49 @@ func TestParseJob_ActiveWords(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, job.IsActive)
 }
+
+func TestParseJobStructuredSalary(t *testing.T) {
+	const posting = "Senior Go Engineer, Zürich. Lohn: CHF 8'500 bis 9'000 pro Monat, 13. Monatslohn. Ab CHF 100'000 im Jahr für Leads."
+	cases := []struct {
+		name   string
+		in     string
+		source string
+		want   SalaryRange
+		src    string
+	}{
+		{"LLM amounts written in the posting win", `{"salary": "CHF 8'500 - 9'000 monthly", "salaryAmountMin": 8500, "salaryAmountMax": 9000,
+			"salaryCurrency": "CHF", "salaryPeriod": "month", "benefits": ["13. Monatslohn"]}`, posting,
+			SalaryRange{110500, 117000, "CHF", "month"}, SalarySourceLLM},
+		{"LLM amounts as strings, an open range", `{"salary": "ab CHF 100'000", "salaryAmountMin": "100'000", "salaryAmountMax": "",
+			"salaryCurrency": "chf", "salaryPeriod": "Year"}`, posting,
+			SalaryRange{100000, 0, "CHF", "year"}, SalarySourceLLM},
+		{"LLM amount not written anywhere: the text is parsed", `{"salary": "CHF 8'500 pro Monat", "salaryAmountMin": 8500, "salaryAmountMax": 9500,
+			"salaryCurrency": "CHF", "salaryPeriod": "month"}`, "",
+			SalaryRange{102000, 102000, "CHF", "month"}, SalarySourceParsed},
+		{"LLM and text differ by more than 10 %: the text wins", `{"salary": "CHF 100'000 - 120'000", "salaryAmountMin": 80000, "salaryAmountMax": 120000,
+			"salaryCurrency": "CHF", "salaryPeriod": "year"}`, "Lohn CHF 80'000 Einstieg, CHF 100'000 - 120'000 mit Erfahrung",
+			SalaryRange{100000, 120000, "CHF", "year"}, SalarySourceParsed},
+		{"implausible LLM values: the text is parsed", `{"salary": "CHF 110'000 - 130'000", "salaryAmountMin": 110000, "salaryAmountMax": 130000,
+			"salaryCurrency": "CHF", "salaryPeriod": "month"}`, "",
+			SalaryRange{110000, 130000, "CHF", "year"}, SalarySourceParsed},
+		{"LLM numbers without a stated amount are a guess", `{"salary": "Competitive", "salaryAmountMin": 120000, "salaryAmountMax": 140000,
+			"salaryCurrency": "CHF", "salaryPeriod": "year"}`, "We pay a competitive salary.",
+			SalaryRange{}, ""},
+		{"a net salary text: no structured salary at all", `{"salary": "Nettolohn CHF 7'000 pro Monat", "salaryAmountMin": 7000, "salaryAmountMax": 7000,
+			"salaryCurrency": "CHF", "salaryPeriod": "month"}`, "Nettolohn CHF 7'000 pro Monat",
+			SalaryRange{}, ""},
+		{"no LLM values: the text is parsed", `{"salary": "120000-160000 CHF", "salaryAmountMin": 0, "salaryAmountMax": 0, "salaryCurrency": "", "salaryPeriod": ""}`, "",
+			SalaryRange{120000, 160000, "CHF", "year"}, SalarySourceParsed},
+		{"older result without the fields", `{"salary": "nach Vereinbarung"}`, "", SalaryRange{}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			job, err := NewJobParser().ParseJobFrom([]byte(tc.in), tc.source)
+			if !assert.NoError(t, err) {
+				return
+			}
+			assert.Equal(t, tc.want, SalaryRange{job.SalaryMin, job.SalaryMax, job.SalaryCurrency, job.SalaryPeriod})
+			assert.Equal(t, tc.src, job.SalarySource)
+		})
+	}
+}
