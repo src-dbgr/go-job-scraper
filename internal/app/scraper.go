@@ -13,11 +13,10 @@ func initScrapers(cfg *config.Config) map[string]scraper.Scraper {
 	client := &http.Client{}
 	scrapers := make(map[string]scraper.Scraper)
 
-	// IT/software-focused query fills Dev/Architect-relevant ads faster than an empty (all-jobs) search.
-	if s := buildJobCloudScraper(client, cfg, scraper.JobsChScraperName, "Jobs.ch", "software"); s != nil {
+	if s := buildJobCloudScraper(client, cfg, scraper.JobsChScraperName, "Jobs.ch"); s != nil {
 		scrapers[scraper.JobsChScraperName] = s
 	}
-	if s := buildJobCloudScraper(client, cfg, scraper.JobUpScraperName, "Jobup.ch", "software"); s != nil {
+	if s := buildJobCloudScraper(client, cfg, scraper.JobUpScraperName, "Jobup.ch"); s != nil {
 		scrapers[scraper.JobUpScraperName] = s
 	}
 
@@ -33,7 +32,6 @@ func buildJobCloudScraper(
 	cfg *config.Config,
 	key string,
 	displayName string,
-	defaultQuery string,
 ) scraper.PaginatedScraper {
 	scraperCfg := cfg.Scrapers[key]
 	if scraperCfg == nil {
@@ -47,8 +45,8 @@ func buildJobCloudScraper(
 	jobsChConfig := jobsch.Config{
 		BaseURL:     baseURL,
 		MaxPages:    scraperCfg.MaxPages,
-		PageSize:    20,
-		Query:       defaultQuery,
+		PageSize:    scraperCfg.PageSize,
+		Query:       scraperCfg.Query,
 		DisplayName: displayName,
 		JobFetcher:  fetcher,
 	}
