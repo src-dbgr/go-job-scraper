@@ -79,6 +79,10 @@ Read these before you update an existing installation.
 - Command `job-scraper backfill-seen [--dry-run] [--limit N]`: fills `firstSeen` and
   `source` of jobs stored before they existed (ObjectID time, base URL; `lastSeen` stays
   unknown); no LLM, idempotent. `reprocess` never writes the lifecycle fields.
+- OpenAPI 3.1 description of the REST API in `docs/openapi.yaml`: every route with its
+  parameters (types, bounds, defaults), response schemas, error format, status codes,
+  `X-Total-Count`, `Retry-After` and the optional bearer token. A unit test fails when a
+  route and the spec drift apart.
 - The source data of every job a scrape inserts (the JobCloud detail JSON as fetched) is
   kept in the new collection `job_sources` (unique `url`, `source`, `fetchedAt`, `hash`),
   so jobs can be processed again without the portal. Job documents and `/jobs` are
