@@ -141,6 +141,46 @@ func goldenCases() []goldenCase {
 			return s.Jobs.CountJobsByLocation(ctx, []string{"Zürich", "a.b"})
 		}},
 
+		{"salary-bands", salaryBandsResult, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+			return s.Jobs.GetSalaryBands(ctx, SalaryBandFilter{
+				Category: "SOFTWARE_DEVELOPER", ExperienceMin: 3, Locations: []string{"Zürich", "a.b"},
+			})
+		}},
+		{"salary-bands-unfiltered", salaryBandsResult, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+			return s.Jobs.GetSalaryBands(ctx, SalaryBandFilter{})
+		}},
+		// Fewer than MinSalaryGroupSize jobs: counted, but no percentiles.
+		{"salary-bands-small", [][]bson.M{{{
+			"total":               bson.A{bson.M{"_id": 100000.0, "n": int32(4)}},
+			"companies":           bson.A{bson.M{"n": int32(4)}},
+			"byCategory":          bson.A{bson.M{"_id": bson.M{"category": "QA_ENGINEER", "bucket": 100000.0}, "n": int32(4)}},
+			"byCategoryCompanies": bson.A{bson.M{"_id": "QA_ENGINEER", "n": int32(4)}},
+		}}}, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+			return s.Jobs.GetSalaryBands(ctx, SalaryBandFilter{ExperienceMin: 10})
+		}},
+		// Six jobs of two companies: fewer than MinSalaryGroupCompanies, no percentiles.
+		{"salary-bands-few-companies", [][]bson.M{{{
+			"total":               bson.A{bson.M{"_id": 100000.0, "n": int32(6)}},
+			"companies":           bson.A{bson.M{"n": int32(2)}},
+			"byCategory":          bson.A{bson.M{"_id": bson.M{"category": "QA_ENGINEER", "bucket": 100000.0}, "n": int32(6)}},
+			"byCategoryCompanies": bson.A{bson.M{"_id": "QA_ENGINEER", "n": int32(2)}},
+		}}}, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+			return s.Jobs.GetSalaryBands(ctx, SalaryBandFilter{Locations: []string{"Lugano"}})
+		}},
+		{"salary-coverage", [][]bson.M{{{
+			"total": bson.A{bson.M{"_id": nil, "total": int32(40), "withSalary": int32(9), "withText": int32(14), "withRate": int32(2)}},
+			"byCategory": bson.A{
+				bson.M{"_id": "DEVOPS_ENGINEER", "total": int32(10), "withSalary": int32(1), "withText": int32(2), "withRate": int32(0)},
+				bson.M{"_id": "SOFTWARE_DEVELOPER", "total": int64(30), "withSalary": int32(8), "withText": int32(12), "withRate": int32(2)},
+			},
+			"byMonth": bson.A{
+				bson.M{"_id": "2026-12", "total": int32(15), "withSalary": int32(5), "withText": int32(6), "withRate": int32(1)},
+				bson.M{"_id": "2026-11", "total": int32(25), "withSalary": int32(4), "withText": int32(8), "withRate": int32(1)},
+			},
+		}}}, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+			return s.Jobs.GetSalaryCoverage(ctx)
+		}},
+
 		{"new-postings-per-day", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
 			return s.Listing.GetNewPostingsPerDay(ctx)
 		}},
@@ -286,6 +326,32 @@ func goldenCases() []goldenCase {
 	}
 	return cases
 }
+
+// salaryBandsResult: midpoints 90k, 100k (2x), 110k, 120k (2x), 150k overall of five
+// companies; six SOFTWARE_DEVELOPER jobs of four companies and two DEVOPS_ENGINEER jobs
+// (hidden: fewer than five).
+var salaryBandsResult = [][]bson.M{{{
+	"total": bson.A{
+		bson.M{"_id": 100000.0, "n": int32(2)},
+		bson.M{"_id": int32(90000), "n": int32(1)},
+		bson.M{"_id": 120000.0, "n": int64(2)},
+		bson.M{"_id": 110000.0, "n": int32(1)},
+		bson.M{"_id": 150000.0, "n": int32(1)},
+	},
+	"companies": bson.A{bson.M{"n": int32(5)}},
+	"byCategoryCompanies": bson.A{
+		bson.M{"_id": "SOFTWARE_DEVELOPER", "n": int32(4)},
+		bson.M{"_id": "DEVOPS_ENGINEER", "n": int64(2)},
+	},
+	"byCategory": bson.A{
+		bson.M{"_id": bson.M{"category": "SOFTWARE_DEVELOPER", "bucket": 100000.0}, "n": int32(2)},
+		bson.M{"_id": bson.M{"category": "SOFTWARE_DEVELOPER", "bucket": 120000.0}, "n": int32(2)},
+		bson.M{"_id": bson.M{"category": "SOFTWARE_DEVELOPER", "bucket": 110000.0}, "n": int32(1)},
+		bson.M{"_id": bson.M{"category": "SOFTWARE_DEVELOPER", "bucket": 150000.0}, "n": int32(1)},
+		bson.M{"_id": bson.M{"category": "DEVOPS_ENGINEER", "bucket": 90000.0}, "n": int32(1)},
+		bson.M{"_id": bson.M{"category": "DEVOPS_ENGINEER", "bucket": 120000.0}, "n": int32(1)},
+	},
+}}}
 
 var skillShareResult = [][]bson.M{{{
 	"totals": bson.A{bson.M{"_id": "2024-01", "totalJobs": int32(10)}, bson.M{"_id": "2024-02", "totalJobs": int32(3)}},
