@@ -1,0 +1,59 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "optionalSkills": {
+              "$regex": {
+                "$regularExpression": {
+                  "pattern": "^go$",
+                  "options": "i"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": {
+              "$dateToString": {
+                "format": "%Y-%m-%d",
+                "date": "$postingDate"
+              }
+            },
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$project": {
+            "_id": {
+              "$numberInt": "0"
+            },
+            "day": "$_id",
+            "count": {
+              "$numberInt": "1"
+            }
+          }
+        },
+        {
+          "$sort": {
+            "day": {
+              "$numberInt": "1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

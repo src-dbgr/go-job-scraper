@@ -1,0 +1,31 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$employmentType",
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "count": {
+              "$numberInt": "-1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

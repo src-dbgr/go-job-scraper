@@ -1,0 +1,47 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$group": {
+            "_id": {
+              "$dateToString": {
+                "format": "%Y-%m",
+                "date": "$postingDate"
+              }
+            },
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$project": {
+            "month": "$_id",
+            "count": {
+              "$numberInt": "1"
+            },
+            "_id": {
+              "$numberInt": "0"
+            }
+          }
+        },
+        {
+          "$sort": {
+            "month": {
+              "$numberInt": "1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}
