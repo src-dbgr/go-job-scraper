@@ -58,71 +58,85 @@
         "y": 4
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-skill-movers"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-skill-movers"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].skill",
-              "name": "Skill"
+              "selector": "skill",
+              "text": "Skill",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].shareEarly",
-              "name": "Share early %",
+              "selector": "shareEarly",
+              "text": "Share early %",
               "type": "number"
             },
             {
-              "jsonPath": "$[*].shareLate",
-              "name": "Share late %",
+              "selector": "shareLate",
+              "text": "Share late %",
               "type": "number"
             },
             {
-              "jsonPath": "$[*].deltaPp",
-              "name": "\u0394 pp",
+              "selector": "deltaPp",
+              "text": "\u0394 pp",
               "type": "number"
             },
             {
-              "jsonPath": "$[*].direction",
-              "name": "Direction"
+              "selector": "direction",
+              "text": "Direction",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].countEarly",
-              "name": "n early",
+              "selector": "countEarly",
+              "text": "n early",
               "type": "number"
             },
             {
-              "jsonPath": "$[*].countLate",
-              "name": "n late",
+              "selector": "countLate",
+              "text": "n late",
               "type": "number"
             },
             {
-              "jsonPath": "$[*].windowEarly",
-              "name": "Window early"
+              "selector": "windowEarly",
+              "text": "Window early",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].windowLate",
-              "name": "Window late"
+              "selector": "windowLate",
+              "text": "Window late",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].lowConfidence",
-              "name": "lowConfidence"
+              "selector": "lowConfidence",
+              "text": "lowConfidence",
+              "type": "boolean"
             },
             {
-              "jsonPath": "$[*].note",
-              "name": "note"
+              "selector": "note",
+              "text": "note",
+              "type": "string"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/skill-movers",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -160,7 +174,29 @@
             "displayName": "\u0394 pp"
           }
         ]
-      }
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "Skill": 0,
+              "Share early %": 1,
+              "Share late %": 2,
+              "\u0394 pp": 3,
+              "Direction": 4,
+              "n early": 5,
+              "n late": 6,
+              "Window early": 7,
+              "Window late": 8,
+              "lowConfidence": 9,
+              "note": 10
+            },
+            "renameByName": {}
+          }
+        }
+      ]
     },
     {
       "id": 3,
@@ -173,239 +209,329 @@
         "y": 15
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-skill-share"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-skill-share"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Time",
-              "type": "time"
+              "selector": "month",
+              "text": "Time",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].sharePct",
-              "name": "java",
+              "selector": "sharePct",
+              "text": "java",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "java",
-          "urlPath": "/java"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/skill-share/java",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-skill-share"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Time",
-              "type": "time"
+              "selector": "month",
+              "text": "Time",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].sharePct",
-              "name": "c#",
+              "selector": "sharePct",
+              "text": "c#",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "c#",
-          "urlPath": "/c%23"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/skill-share/c%23",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-skill-share"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Time",
-              "type": "time"
+              "selector": "month",
+              "text": "Time",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].sharePct",
-              "name": "python",
+              "selector": "sharePct",
+              "text": "python",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "python",
-          "urlPath": "/python"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/skill-share/python",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-skill-share"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Time",
-              "type": "time"
+              "selector": "month",
+              "text": "Time",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].sharePct",
-              "name": "typescript",
+              "selector": "sharePct",
+              "text": "typescript",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "typescript",
-          "urlPath": "/typescript"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/skill-share/typescript",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-skill-share"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Time",
-              "type": "time"
+              "selector": "month",
+              "text": "Time",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].sharePct",
-              "name": "angular",
+              "selector": "sharePct",
+              "text": "angular",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "angular",
-          "urlPath": "/angular"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/skill-share/angular",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-skill-share"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Time",
-              "type": "time"
+              "selector": "month",
+              "text": "Time",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].sharePct",
-              "name": "react",
+              "selector": "sharePct",
+              "text": "react",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "react",
-          "urlPath": "/react"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/skill-share/react",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-skill-share"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Time",
-              "type": "time"
+              "selector": "month",
+              "text": "Time",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].sharePct",
-              "name": "docker",
+              "selector": "sharePct",
+              "text": "docker",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "docker",
-          "urlPath": "/docker"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/skill-share/docker",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-skill-share"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Time",
-              "type": "time"
+              "selector": "month",
+              "text": "Time",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].sharePct",
-              "name": "kubernetes",
+              "selector": "sharePct",
+              "text": "kubernetes",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "kubernetes",
-          "urlPath": "/kubernetes"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/skill-share/kubernetes",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-skill-share"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Time",
-              "type": "time"
+              "selector": "month",
+              "text": "Time",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].sharePct",
-              "name": "spring",
+              "selector": "sharePct",
+              "text": "spring",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "spring",
-          "urlPath": "/spring"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/skill-share/spring",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-skill-share"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Time",
-              "type": "time"
+              "selector": "month",
+              "text": "Time",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].sharePct",
-              "name": ".net",
+              "selector": "sharePct",
+              "text": ".net",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": ".net",
-          "urlPath": "/.net"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/skill-share/.net",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -465,32 +591,41 @@
         "y": 25
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-remote-share-by-month"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-remote-share-by-month"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Time",
-              "type": "time"
+              "selector": "month",
+              "text": "Time",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].remotePct",
-              "name": "Remote %",
+              "selector": "remotePct",
+              "text": "Remote %",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/remote-share-by-month",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -550,32 +685,41 @@
         "y": 25
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-contract-share-by-month"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-contract-share-by-month"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Time",
-              "type": "time"
+              "selector": "month",
+              "text": "Time",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].contractPct",
-              "name": "Contract %",
+              "selector": "contractPct",
+              "text": "Contract %",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/contract-share-by-month",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -635,40 +779,50 @@
         "y": 33
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-role-share-by-month"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-role-share-by-month"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Month"
+              "selector": "month",
+              "text": "Month",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].category",
-              "name": "Role"
+              "selector": "category",
+              "text": "Role",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "name": "Count",
+              "selector": "count",
+              "text": "Count",
               "type": "number"
             },
             {
-              "jsonPath": "$[*].sharePct",
-              "name": "Share %",
+              "selector": "sharePct",
+              "text": "Share %",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/role-share-by-month",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -706,7 +860,22 @@
             "displayName": "Month"
           }
         ]
-      }
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "Month": 0,
+              "Role": 1,
+              "Count": 2,
+              "Share %": 3
+            },
+            "renameByName": {}
+          }
+        }
+      ]
     },
     {
       "id": 7,
@@ -734,31 +903,40 @@
         "y": 44
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-cohort-architect"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-cohort-architect"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].metric",
-              "name": "Metric"
+              "selector": "metric",
+              "text": "Metric",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].value",
-              "name": "Value",
+              "selector": "value",
+              "text": "Value",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/summary"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/cohort/architect/summary",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -804,31 +982,40 @@
         "y": 44
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-cohort-senior"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-cohort-senior"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].metric",
-              "name": "Metric"
+              "selector": "metric",
+              "text": "Metric",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].value",
-              "name": "Value",
+              "selector": "value",
+              "text": "Value",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/summary"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/cohort/senior/summary",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -874,31 +1061,40 @@
         "y": 50
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-cohort-architect"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-cohort-architect"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].skill",
-              "name": "Skill"
+              "selector": "skill",
+              "text": "Skill",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "name": "Count",
+              "selector": "count",
+              "text": "Count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/top-skills"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/cohort/architect/top-skills",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -944,31 +1140,40 @@
         "y": 50
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-cohort-senior"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-cohort-senior"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].skill",
-              "name": "Skill"
+              "selector": "skill",
+              "text": "Skill",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "name": "Count",
+              "selector": "count",
+              "text": "Count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/top-skills"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/cohort/senior/top-skills",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -1014,31 +1219,40 @@
         "y": 59
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-cohort-architect"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-cohort-architect"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].workType",
-              "name": "Type"
+              "selector": "workType",
+              "text": "Type",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "name": "Count",
+              "selector": "count",
+              "text": "Count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/remote"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/cohort/architect/remote",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -1090,31 +1304,40 @@
         "y": 59
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-cohort-senior"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-cohort-senior"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].workType",
-              "name": "Type"
+              "selector": "workType",
+              "text": "Type",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "name": "Count",
+              "selector": "count",
+              "text": "Count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/remote"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/cohort/senior/remote",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -1166,31 +1389,40 @@
         "y": 59
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-cohort-architect"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-cohort-architect"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].language",
-              "name": "Lang"
+              "selector": "language",
+              "text": "Lang",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "name": "Count",
+              "selector": "count",
+              "text": "Count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/languages"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/cohort/architect/languages",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -1239,31 +1471,40 @@
         "y": 59
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-cohort-senior"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-cohort-senior"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].language",
-              "name": "Lang"
+              "selector": "language",
+              "text": "Lang",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "name": "Count",
+              "selector": "count",
+              "text": "Count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/languages"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/cohort/senior/languages",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -1312,31 +1553,40 @@
         "y": 67
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-cohort-architect"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-cohort-architect"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].metro",
-              "name": "Metro"
+              "selector": "metro",
+              "text": "Metro",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "name": "Count",
+              "selector": "count",
+              "text": "Count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/metros"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/cohort/architect/metros",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -1385,31 +1635,40 @@
         "y": 67
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-cohort-senior"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-cohort-senior"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].metro",
-              "name": "Metro"
+              "selector": "metro",
+              "text": "Metro",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "name": "Count",
+              "selector": "count",
+              "text": "Count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/metros"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/cohort/senior/metros",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -1458,31 +1717,40 @@
         "y": 67
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-cohort-architect"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-cohort-architect"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].bucket",
-              "name": "Years"
+              "selector": "bucket",
+              "text": "Years",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "name": "Count",
+              "selector": "count",
+              "text": "Count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/experience"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/cohort/architect/experience",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -1531,36 +1799,45 @@
         "y": 75
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-cohort-architect"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-cohort-architect"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].companyName",
-              "name": "Company"
+              "selector": "companyName",
+              "text": "Company",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].numberOfPostings",
-              "name": "# Posts",
+              "selector": "numberOfPostings",
+              "text": "# Posts",
               "type": "number"
             },
             {
-              "jsonPath": "$[*].mostRecentPost",
-              "name": "Latest",
-              "type": "time"
+              "selector": "mostRecentPost",
+              "text": "Latest",
+              "type": "timestamp"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/employers"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/cohort/architect/employers",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -1598,7 +1875,21 @@
             "displayName": "# Posts"
           }
         ]
-      }
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "Company": 0,
+              "# Posts": 1,
+              "Latest": 2
+            },
+            "renameByName": {}
+          }
+        }
+      ]
     },
     {
       "id": 20,
@@ -1611,36 +1902,45 @@
         "y": 75
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-cohort-senior"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-cohort-senior"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].companyName",
-              "name": "Company"
+              "selector": "companyName",
+              "text": "Company",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].numberOfPostings",
-              "name": "# Posts",
+              "selector": "numberOfPostings",
+              "text": "# Posts",
               "type": "number"
             },
             {
-              "jsonPath": "$[*].mostRecentPost",
-              "name": "Latest",
-              "type": "time"
+              "selector": "mostRecentPost",
+              "text": "Latest",
+              "type": "timestamp"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/employers"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/cohort/senior/employers",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -1678,7 +1978,21 @@
             "displayName": "# Posts"
           }
         ]
-      }
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "Company": 0,
+              "# Posts": 1,
+              "Latest": 2
+            },
+            "renameByName": {}
+          }
+        }
+      ]
     },
     {
       "id": 21,
@@ -1706,31 +2020,40 @@
         "y": 87
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-role-mix"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-role-mix"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].category",
-              "name": "Role"
+              "selector": "category",
+              "text": "Role",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "name": "Count",
+              "selector": "count",
+              "text": "Count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/role-mix",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -1779,31 +2102,40 @@
         "y": 87
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-by-metro"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-by-metro"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].metro",
-              "name": "Metro"
+              "selector": "metro",
+              "text": "Metro",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "name": "Count",
+              "selector": "count",
+              "text": "Count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/by-metro",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -1852,32 +2184,41 @@
         "y": 96
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-postings-per-month"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-postings-per-month"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Month",
-              "type": "time"
+              "selector": "month",
+              "text": "Month",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].count",
-              "name": "Count",
+              "selector": "count",
+              "text": "Count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/postings-per-month",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -1941,35 +2282,45 @@
         "y": 96
       },
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-dev-skills-by-metro"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "targets": [
         {
-          "cacheDurationSeconds": 60,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-dev-skills-by-metro"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].metro",
-              "name": "Metro"
+              "selector": "metro",
+              "text": "Metro",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].skill",
-              "name": "Skill"
+              "selector": "skill",
+              "text": "Skill",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "name": "Count",
+              "selector": "count",
+              "text": "Count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/dev/skills-by-metro",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "fieldConfig": {
@@ -2007,7 +2358,21 @@
             "displayName": "Count"
           }
         ]
-      }
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "Metro": 0,
+              "Skill": 1,
+              "Count": 2
+            },
+            "renameByName": {}
+          }
+        }
+      ]
     }
   ],
   "refresh": "5m",
