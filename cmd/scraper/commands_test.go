@@ -18,6 +18,7 @@ type fakeRunners struct {
 	ran       []string
 	normalize maintenance.NormalizeOptions
 	reprocess maintenance.ReprocessOptions
+	backfill  maintenance.BackfillSeenOptions
 	err       error
 }
 
@@ -33,6 +34,11 @@ func (f *fakeRunners) runners() runners {
 		reprocess: func(_ context.Context, opts maintenance.ReprocessOptions, _ io.Writer) error {
 			f.ran = append(f.ran, "reprocess")
 			f.reprocess = opts
+			return f.err
+		},
+		backfill: func(_ context.Context, opts maintenance.BackfillSeenOptions, _ io.Writer) error {
+			f.ran = append(f.ran, "backfill-seen")
+			f.backfill = opts
 			return f.err
 		},
 	}
@@ -104,6 +110,8 @@ func TestDispatchBadFlags(t *testing.T) {
 		{"reprocess", "--limit", "-5"},
 		{"reprocess", "--scraper"},
 		{"reprocess", "--dry-run", "--preview"},
+		{"backfill-seen", "--limit", "-1"},
+		{"backfill-seen", "extra"},
 	} {
 		f := &fakeRunners{}
 		code, _, stderr := runDispatch(t, context.Background(), f, args...)
@@ -169,5 +177,18 @@ func TestDispatchReprocessPreview(t *testing.T) {
 	want := maintenance.ReprocessOptions{Preview: true, AllowEmpty: true, Limit: 3}
 	if code != exitOK || f.reprocess != want {
 		t.Fatalf("code %d, options %+v, want %+v", code, f.reprocess, want)
+	}
+}
+
+func TestDispatchBackfillSeen(t *testing.T) {
+	f := &fakeRunners{}
+	code, _, _ := runDispatch(t, context.Background(), f, "backfill-seen", "--dry-run", "--limit", "7")
+	if code != exitOK || len(f.ran) != 1 || f.ran[0] != "backfill-seen" ||
+		!f.backfill.DryRun || f.backfill.Limit != 7 {
+		t.Fatalf("code %d, ran %v, options %+v", code, f.ran, f.backfill)
+	}
+	f = &fakeRunners{}
+	if code, _, _ := runDispatch(t, context.Background(), f, "backfill-seen"); code != exitOK || f.backfill.DryRun || f.backfill.Limit != 0 {
+		t.Errorf("defaults: code %d, options %+v", code, f.backfill)
 	}
 }
