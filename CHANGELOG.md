@@ -63,6 +63,19 @@ Read these before you update an existing installation.
 
 ### Added
 
+- Listing lifecycle: every job records `source` (scraper key), `firstSeen` and `lastSeen`
+  (UTC; first and last time a scrape run found it among its search hits). Known hits only
+  get a new `lastSeen`, one bulk update per search page, without detail request or LLM
+  call. New config key `listing_stale_after` (default `7d`, env `LISTING_STALE_AFTER`):
+  a job unseen for longer counts as no longer listed, derived at query time.
+- `GET /api/v1/jobs` accepts `active=true|false` and `sort` by `[-]lastSeen` and
+  `[-]firstSeen`; new indexes `last_seen_id` and `first_seen_id`.
+- `GET /api/v1/stats/new-postings-per-day` (by `firstSeen`) and
+  `GET /api/v1/stats/listing-duration` (median, p75, p90 of the listing duration of
+  delisted jobs, overall and per category).
+- Command `job-scraper backfill-seen [--dry-run] [--limit N]`: fills `firstSeen`,
+  `lastSeen` and `source` of jobs stored before they existed (ObjectID time, base URL); no
+  LLM, idempotent. `reprocess` never writes these fields.
 - The source data of every job a scrape inserts (the JobCloud detail JSON as fetched) is
   kept in the new collection `job_sources` (unique `url`, `source`, `fetchedAt`, `hash`),
   so jobs can be processed again without the portal. Job documents and `/jobs` are
