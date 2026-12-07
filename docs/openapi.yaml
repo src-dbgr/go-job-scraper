@@ -1,0 +1,2027 @@
+openapi: 3.1.0
+info:
+  title: job-scraper API
+  version: v1
+  summary: Scrape runs, stored jobs and statistics of the job-scraper service.
+  description: |
+    REST API of [go-job-scraper](https://github.com/src-dbgr/go-job-scraper). Behaviour,
+    examples and the meaning of the statistics: [docs/api.md](https://github.com/src-dbgr/go-job-scraper/blob/main/docs/api.md).
+
+    - Responses are JSON. An empty result is `[]` (or `{}`), never `null`.
+    - Every error is `{"error": "...", "code": "..."}` with `Content-Type: application/json`,
+      also for unknown routes (404 `NOT_FOUND`) and wrong methods (405 `METHOD_NOT_ALLOWED`).
+      A 500 never carries details; they are logged.
+    - Responses under `/api/v1` carry the header `API-Version: v1`.
+    - With `api.token` / `API_TOKEN` set, every state-changing request (anything but GET, HEAD
+      and OPTIONS) needs `Authorization: Bearer <token>`, else 401. GET endpoints are always
+      open.
+    - `/stats/dev/*` covers the Dev/Architect role family and a whitelist of technical skills.
+
+    This file is checked against the registered routes by `TestOpenAPISpecMatchesRoutes`
+    (`internal/api/openapi_test.go`): every route must appear here and vice versa.
+  license:
+    name: GPL-3.0-only
+    identifier: GPL-3.0-only
+# No authentication by default; state-changing operations add the optional bearerAuth.
+security:
+  - {}
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local instance (docker compose binds to loopback)
+tags:
+  - name: Health
+    description: Liveness
+  - name: Scrape runs
+    description: Start runs and watch their counts
+  - name: Jobs
+    description: Stored job postings
+  - name: Statistics
+    description: Aggregates over all jobs
+  - name: Dev statistics
+    description: Snapshots over Dev jobs (role family, whitelisted skills)
+  - name: Dev trends
+    description: Monthly shares, skill movers and cohort views over Dev jobs
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      tags: [Health]
+      summary: Liveness check
+      description: Answers without touching MongoDB. The route accepts any method; GET is the documented one.
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+  /api/v1/scrape/{scraper}:
+    post:
+      operationId: startScrape
+      tags: [Scrape runs]
+      summary: Start a run of one scraper in the background
+      description: |
+        At most one run per scraper (scheduled or API-triggered) runs at a time; other
+        scrapers may run in parallel. Every run is cancelled after `scrape_run_timeout`.
+        Watch it with `GET /api/v1/scrapers/status`.
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ScraperName'
+        - $ref: '#/components/parameters/Pages'
+      responses:
+        '202':
+          description: Run accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScrapeAccepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ShuttingDown'
+
+  /api/v1/scrapers/status:
+    get:
+      operationId: getScrapersStatus
+      tags: [Scrape runs]
+      summary: Current or last run of every scraper
+      description: The counts grow while a run is going on. Once a run has ended, `total_jobs = saved + skipped_known + skipped_non_it + failed`.
+      responses:
+        '200':
+          description: One entry per scraper that has run since the start of the process
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RunStatus'
+
+  /api/v1/jobs:
+    get:
+      operationId: listJobs
+      tags: [Jobs]
+      summary: One page of jobs, without `description`
+      description: |
+        Ties are ordered by `_id`. Invalid or repeated parameters return 400. Use
+        `GET /api/v1/jobs/{id}` for the full document.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Skip'
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/JobSort'
+      responses:
+        '200':
+          description: Page of jobs (the field `description` is left out)
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/X-Total-Count'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/jobs/urls:
+    get:
+      operationId: getJobUrls
+      tags: [Jobs]
+      summary: URLs of all stored jobs
+      responses:
+        '200':
+          description: Object with every stored job URL (the portal API URL) as key and `true` as value
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobUrlSet'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/jobs/{id}:
+    get:
+      operationId: getJobById
+      tags: [Jobs]
+      summary: Full job document
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: The job including `description`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # --- Statistics over all jobs -------------------------------------------------------
+
+  /api/v1/stats/top-job-categories:
+    get:
+      operationId: getTopJobCategories
+      tags: [Statistics]
+      summary: Ten most frequent job categories
+      responses:
+        '200':
+          $ref: '#/components/responses/IdCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/avg-experience-by-category:
+    get:
+      operationId: getAvgExperienceByCategory
+      tags: [Statistics]
+      summary: Average known years of experience per category
+      description: Jobs without a known `yearsOfExperience` (0 or missing) are left out.
+      responses:
+        '200':
+          description: Categories, highest average first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AvgExperienceByCategory'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/remote-vs-onsite:
+    get:
+      operationId: getRemoteVsOnsite
+      tags: [Statistics]
+      summary: Remote vs on-site counts
+      responses:
+        '200':
+          description: One row per value of `remote`
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RemoteVsOnsite'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/top-skills:
+    get:
+      operationId: getTopSkills
+      tags: [Statistics]
+      summary: 100 most frequent must-have skills
+      responses:
+        '200':
+          $ref: '#/components/responses/IdCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/top-optional-skills:
+    get:
+      operationId: getTopOptionalSkills
+      tags: [Statistics]
+      summary: 100 most frequent optional skills
+      responses:
+        '200':
+          $ref: '#/components/responses/IdCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/benefits-by-company-size:
+    get:
+      operationId: getBenefitsByCompanySize
+      tags: [Statistics]
+      summary: Benefits per company size bucket
+      description: Jobs without a known `companySize` are left out.
+      responses:
+        '200':
+          description: Most frequent first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BenefitBySizeCount'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/avg-salary-by-education:
+    get:
+      operationId: getAvgSalaryByEducation
+      tags: [Statistics]
+      summary: Average numeric salary per education level
+      description: Only salaries that are a plain positive number count; ranges and free text are left out.
+      responses:
+        '200':
+          description: Highest average first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AvgSalaryByEducation'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/job-postings-trend:
+    get:
+      operationId: getJobPostingsTrend
+      tags: [Statistics]
+      summary: Postings per month
+      description: '`_id` is the month `YYYY-MM` (null for jobs without posting date); oldest first.'
+      responses:
+        '200':
+          $ref: '#/components/responses/IdCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/languages-by-location:
+    get:
+      operationId: getLanguagesByLocation
+      tags: [Statistics]
+      summary: Required languages per location
+      responses:
+        '200':
+          description: Most frequent first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/LanguageByLocationCount'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/employment-types:
+    get:
+      operationId: getEmploymentTypes
+      tags: [Statistics]
+      summary: Employment type counts
+      description: '`_id` is the lower-cased employment type.'
+      responses:
+        '200':
+          $ref: '#/components/responses/IdCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/remote-work-by-category:
+    get:
+      operationId: getRemoteWorkByCategory
+      tags: [Statistics]
+      summary: Remote and on-site counts per category
+      responses:
+        '200':
+          description: Most frequent first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RemoteByCategoryCount'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/technology-trends:
+    get:
+      operationId: getTechnologyTrends
+      tags: [Statistics]
+      summary: Must-have skill counts per month
+      responses:
+        '200':
+          description: Oldest month first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SkillByMonthCount'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/job-requirements-by-location:
+    get:
+      operationId: getJobRequirementsByLocation
+      tags: [Statistics]
+      summary: Must-have skills per location
+      responses:
+        '200':
+          description: Most frequent first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SkillByLocationCount'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/remote-vs-onsite-by-industry:
+    get:
+      operationId: getRemoteVsOnsiteByIndustry
+      tags: [Statistics]
+      summary: Remote vs on-site per category
+      responses:
+        '200':
+          description: Most frequent first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RemoteVsOnsiteByIndustry'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/job-categories-by-company-size:
+    get:
+      operationId: getJobCategoriesByCompanySize
+      tags: [Statistics]
+      summary: Categories per company size bucket
+      description: Jobs without a known `companySize` are left out.
+      responses:
+        '200':
+          description: Most frequent first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CategoryBySizeCount'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/skills-by-experience-level:
+    get:
+      operationId: getSkillsByExperienceLevel
+      tags: [Statistics]
+      summary: Must-have skills per experience level
+      description: Junior up to 2 years, Mid-Level up to 5, Senior above; jobs without known experience are left out.
+      responses:
+        '200':
+          description: Most frequent first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SkillByExperienceCount'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/companies-by-size:
+    get:
+      operationId: getCompaniesBySize
+      tags: [Statistics]
+      summary: Companies with their largest known size
+      responses:
+        '200':
+          description: Largest size first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CompanyBySize'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/companies-by-size/{sizeType}:
+    get:
+      operationId: getCompaniesBySizeType
+      tags: [Statistics]
+      summary: Companies of one size bucket with their locations
+      parameters:
+        - $ref: '#/components/parameters/SizeType'
+      responses:
+        '200':
+          description: Largest size first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CompanyOfSize'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/company-size-distribution:
+    get:
+      operationId: getCompanySizeDistribution
+      tags: [Statistics]
+      summary: Jobs per size bucket, including `Unknown`
+      responses:
+        '200':
+          description: Buckets sorted by name; percentages add up to 1
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CompanySizeShare'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/job-postings-per-day:
+    get:
+      operationId: getJobPostingsPerDay
+      tags: [Statistics]
+      summary: Postings per day
+      responses:
+        '200':
+          $ref: '#/components/responses/DayCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/job-postings-per-month:
+    get:
+      operationId: getJobPostingsPerMonth
+      tags: [Statistics]
+      summary: Postings per month
+      responses:
+        '200':
+          $ref: '#/components/responses/MonthCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/job-postings-per-company:
+    get:
+      operationId: getJobPostingsPerCompany
+      tags: [Statistics]
+      summary: Postings per company with dates and URLs
+      responses:
+        '200':
+          description: Most postings first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CompanyPostings'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/mustskills/{skill}:
+    get:
+      operationId: getMustSkillFrequencyPerDay
+      tags: [Statistics]
+      summary: Daily count of jobs with a must-have skill
+      parameters:
+        - $ref: '#/components/parameters/Skill'
+      responses:
+        '200':
+          $ref: '#/components/responses/DayCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/optionalskills/{skill}:
+    get:
+      operationId: getOptionalSkillFrequencyPerDay
+      tags: [Statistics]
+      summary: Daily count of jobs with an optional skill
+      parameters:
+        - $ref: '#/components/parameters/Skill'
+      responses:
+        '200':
+          $ref: '#/components/responses/DayCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/job-categories-counts:
+    get:
+      operationId: getJobCategoryCounts
+      tags: [Statistics]
+      summary: Jobs per category
+      responses:
+        '200':
+          $ref: '#/components/responses/IdCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/location-count:
+    get:
+      operationId: getLocationCount
+      tags: [Statistics]
+      summary: Number of jobs whose location contains any term
+      description: Case-insensitive, literal substring match; terms are trimmed.
+      parameters:
+        - $ref: '#/components/parameters/LocationTerms'
+      responses:
+        '200':
+          description: Job count
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocationCount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # --- Dev statistics -----------------------------------------------------------------
+
+  /api/v1/stats/dev/role-mix:
+    get:
+      operationId: getDevRoleMix
+      tags: [Dev statistics]
+      summary: Dev/Architect role mix
+      responses:
+        '200':
+          $ref: '#/components/responses/CategoryCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/top-skills:
+    get:
+      operationId: getDevTopSkills
+      tags: [Dev statistics]
+      summary: 30 most frequent whitelisted must-have skills of Dev jobs
+      responses:
+        '200':
+          $ref: '#/components/responses/SkillCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/top-optional-skills:
+    get:
+      operationId: getDevTopOptionalSkills
+      tags: [Dev statistics]
+      summary: 30 most frequent whitelisted optional skills of Dev jobs
+      responses:
+        '200':
+          $ref: '#/components/responses/SkillCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/remote-vs-onsite:
+    get:
+      operationId: getDevRemoteVsOnsite
+      tags: [Dev statistics]
+      summary: Remote vs on-site for Dev jobs
+      responses:
+        '200':
+          $ref: '#/components/responses/WorkTypeCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/remote-by-role:
+    get:
+      operationId: getDevRemoteByRole
+      tags: [Dev statistics]
+      summary: Remote vs on-site per Dev role
+      responses:
+        '200':
+          description: Most frequent first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CategoryWorkTypeCount'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/postings-per-month:
+    get:
+      operationId: getDevPostingsPerMonth
+      tags: [Dev statistics]
+      summary: Dev postings per month
+      responses:
+        '200':
+          $ref: '#/components/responses/MonthCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/postings-per-day:
+    get:
+      operationId: getDevPostingsPerDay
+      tags: [Dev statistics]
+      summary: Dev postings per day
+      responses:
+        '200':
+          $ref: '#/components/responses/DayCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/employers:
+    get:
+      operationId: getDevEmployers
+      tags: [Dev statistics]
+      summary: 50 employers with the most Dev postings
+      responses:
+        '200':
+          $ref: '#/components/responses/EmployerPostingsList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/by-metro:
+    get:
+      operationId: getDevJobsByMetro
+      tags: [Dev statistics]
+      summary: Dev jobs per metro area
+      responses:
+        '200':
+          $ref: '#/components/responses/MetroCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/languages-by-metro:
+    get:
+      operationId: getDevLanguagesByMetro
+      tags: [Dev statistics]
+      summary: Required languages per metro area (top 100, without `Other`)
+      responses:
+        '200':
+          description: Most frequent first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MetroLanguageCount'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/skills-by-metro:
+    get:
+      operationId: getDevSkillsByMetro
+      tags: [Dev statistics]
+      summary: Whitelisted must-have skills per metro area (top 150, without `Other`)
+      responses:
+        '200':
+          description: Most frequent first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MetroSkillCount'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/mustskills/{skill}:
+    get:
+      operationId: getDevMustSkillFrequencyPerDay
+      tags: [Dev statistics]
+      summary: Daily count of Dev jobs with a must-have skill
+      parameters:
+        - $ref: '#/components/parameters/Skill'
+      responses:
+        '200':
+          $ref: '#/components/responses/DayCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # --- Dev trends ---------------------------------------------------------------------
+
+  /api/v1/stats/dev/skill-movers:
+    get:
+      operationId: getDevSkillMovers
+      tags: [Dev trends]
+      summary: Whitelisted skill shares of Dev jobs, late window vs early window
+      description: |
+        Either `months` (the last N months up to today, UTC, vs the N months before) or all
+        four of `fromA`, `toA`, `fromB`, `toB` (`to` exclusive, `from` before `to`), not both.
+        Giving only some of the four dates returns 400.
+      parameters:
+        - $ref: '#/components/parameters/Months'
+        - $ref: '#/components/parameters/FromA'
+        - $ref: '#/components/parameters/ToA'
+        - $ref: '#/components/parameters/FromB'
+        - $ref: '#/components/parameters/ToB'
+      responses:
+        '200':
+          description: Largest `deltaPp` first; rows without a delta last
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SkillMover'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/skill-share-by-month:
+    get:
+      operationId: getDevSkillShareByMonth
+      tags: [Dev trends]
+      summary: Monthly whitelisted skill shares among Dev jobs
+      responses:
+        '200':
+          description: Sorted by month, then skill
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SkillShareByMonth'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/skill-share/{skill}:
+    get:
+      operationId: getDevSkillShareForSkill
+      tags: [Dev trends]
+      summary: Monthly share of one whitelisted skill
+      description: The skill is trimmed and lower-cased and must equal a whitelisted skill; no synonyms.
+      parameters:
+        - $ref: '#/components/parameters/Skill'
+      responses:
+        '200':
+          description: Oldest month first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SkillShare'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/role-share-by-month:
+    get:
+      operationId: getDevRoleShareByMonth
+      tags: [Dev trends]
+      summary: Monthly role shares
+      responses:
+        '200':
+          description: Sorted by month, then category
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RoleShareByMonth'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/remote-share-by-month:
+    get:
+      operationId: getDevRemoteShareByMonth
+      tags: [Dev trends]
+      summary: Monthly remote share of Dev jobs
+      responses:
+        '200':
+          description: Oldest month first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RemoteShareByMonth'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/contract-share-by-month:
+    get:
+      operationId: getDevContractShareByMonth
+      tags: [Dev trends]
+      summary: Monthly contract share of Dev jobs
+      responses:
+        '200':
+          description: Oldest month first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ContractShareByMonth'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/cohort/{cohort}/summary:
+    get:
+      operationId: getDevCohortSummary
+      tags: [Dev trends]
+      summary: Key figures of a cohort
+      parameters:
+        - $ref: '#/components/parameters/Cohort'
+      responses:
+        '200':
+          description: Five rows in the order jobs, remotePct, contractPct, avgExperienceYears, experienceSampleSize
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CohortMetric'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/cohort/{cohort}/top-skills:
+    get:
+      operationId: getDevCohortTopSkills
+      tags: [Dev trends]
+      summary: 25 most frequent whitelisted must-have skills of a cohort
+      parameters:
+        - $ref: '#/components/parameters/Cohort'
+      responses:
+        '200':
+          $ref: '#/components/responses/SkillCountList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/cohort/{cohort}/remote:
+    get:
+      operationId: getDevCohortRemote
+      tags: [Dev trends]
+      summary: Remote vs on-site of a cohort
+      parameters:
+        - $ref: '#/components/parameters/Cohort'
+      responses:
+        '200':
+          $ref: '#/components/responses/WorkTypeCountList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/cohort/{cohort}/languages:
+    get:
+      operationId: getDevCohortLanguages
+      tags: [Dev trends]
+      summary: 20 most frequent required languages of a cohort
+      parameters:
+        - $ref: '#/components/parameters/Cohort'
+      responses:
+        '200':
+          description: Most frequent first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/LanguageCount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/cohort/{cohort}/metros:
+    get:
+      operationId: getDevCohortMetros
+      tags: [Dev trends]
+      summary: Jobs of a cohort per metro area
+      parameters:
+        - $ref: '#/components/parameters/Cohort'
+      responses:
+        '200':
+          $ref: '#/components/responses/MetroCountList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/cohort/{cohort}/employers:
+    get:
+      operationId: getDevCohortEmployers
+      tags: [Dev trends]
+      summary: 30 employers with the most postings of a cohort
+      parameters:
+        - $ref: '#/components/parameters/Cohort'
+      responses:
+        '200':
+          $ref: '#/components/responses/EmployerPostingsList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/cohort/{cohort}/employment-types:
+    get:
+      operationId: getDevCohortEmploymentTypes
+      tags: [Dev trends]
+      summary: 15 most frequent employment types of a cohort
+      parameters:
+        - $ref: '#/components/parameters/Cohort'
+      responses:
+        '200':
+          description: Most frequent first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EmploymentTypeCount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/dev/cohort/{cohort}/experience:
+    get:
+      operationId: getDevCohortExperience
+      tags: [Dev trends]
+      summary: Known years of experience of a cohort in buckets
+      parameters:
+        - $ref: '#/components/parameters/Cohort'
+      responses:
+        '200':
+          description: One row per bucket that has jobs; order not guaranteed
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ExperienceBucketCount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Required for state-changing requests only when the server has `api.token` /
+        `API_TOKEN` set; without a configured token the API is open. The scheme name is
+        case-insensitive; the comparison is constant-time.
+
+  headers:
+    X-Total-Count:
+      description: Number of all stored jobs (not only this page)
+      schema:
+        type: integer
+        minimum: 0
+    Retry-After:
+      description: Seconds after which a restarted instance should accept runs again
+      schema:
+        type: integer
+        minimum: 0
+        examples: [30]
+    WWW-Authenticate:
+      description: Always `Bearer realm="job-scraper"`
+      schema:
+        type: string
+        examples: ['Bearer realm="job-scraper"']
+
+  parameters:
+    ScraperName:
+      name: scraper
+      in: path
+      required: true
+      description: Name of a configured scraper (`jobsch` or `jobup` by default); unknown names return 404.
+      schema:
+        type: string
+        examples: [jobsch, jobup]
+    Pages:
+      name: pages
+      in: query
+      required: false
+      description: Search result pages to scrape, 1 to the scraper's `max_pages` (default config 20). Without it the run scrapes `default_pages` (default config 5).
+      schema:
+        type: integer
+        minimum: 1
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size; at most once.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 50
+    Skip:
+      name: skip
+      in: query
+      required: false
+      description: Jobs to skip; at most once, not together with `offset`.
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    Offset:
+      name: offset
+      in: query
+      required: false
+      description: Alias of `skip`; at most once, not together with `skip`.
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    JobSort:
+      name: sort
+      in: query
+      required: false
+      description: '`-postingDate` = newest first, `postingDate` = oldest first; at most once.'
+      schema:
+        type: string
+        enum: [-postingDate, postingDate]
+        default: -postingDate
+    JobId:
+      name: id
+      in: path
+      required: true
+      description: MongoDB ObjectID of the job
+      schema:
+        type: string
+        pattern: '^[0-9a-fA-F]{24}$'
+        examples: [675490a1c2f5e1a2b3c4d5e6]
+    SizeType:
+      name: sizeType
+      in: path
+      required: true
+      description: Small = 1..50, medium = 51..250, large = more than 250 employees (case-sensitive).
+      schema:
+        type: string
+        enum: [small, medium, large]
+    Skill:
+      name: skill
+      in: path
+      required: true
+      description: |
+        Matched literally and case-insensitively; URL-encode special characters (`C%2B%2B`,
+        `C%23`). The frequency endpoints also find synonyms (`golang` = `Go`).
+      schema:
+        type: string
+        minLength: 1
+        examples: [Go, C++, .NET]
+    Cohort:
+      name: cohort
+      in: path
+      required: true
+      description: '`dev` (alias `all`): all Dev jobs; `architect`: architect categories; `senior`: Dev jobs with a senior/lead/principal/staff/architect title or at least 5 years of experience. Case-insensitive; anything else returns 400.'
+      schema:
+        type: string
+        enum: [dev, all, architect, senior]
+    LocationTerms:
+      name: q
+      in: query
+      required: true
+      description: 1 to 10 terms of 1 to 100 bytes each (after trimming).
+      style: form
+      explode: true
+      schema:
+        type: array
+        minItems: 1
+        maxItems: 10
+        items:
+          type: string
+          minLength: 1
+          maxLength: 100
+      examples:
+        zurich:
+          value: [zurich, zürich]
+    Months:
+      name: months
+      in: query
+      required: false
+      description: Window length in months; not together with the four dates.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 36
+        default: 6
+    FromA:
+      name: fromA
+      in: query
+      required: false
+      description: Start of the early window (inclusive)
+      schema:
+        type: string
+        format: date
+    ToA:
+      name: toA
+      in: query
+      required: false
+      description: End of the early window (exclusive)
+      schema:
+        type: string
+        format: date
+    FromB:
+      name: fromB
+      in: query
+      required: false
+      description: Start of the late window (inclusive)
+      schema:
+        type: string
+        format: date
+    ToB:
+      name: toB
+      in: query
+      required: false
+      description: End of the late window (exclusive)
+      schema:
+        type: string
+        format: date
+
+  responses:
+    BadRequest:
+      description: Invalid parameter (`VALIDATION_ERROR`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: limit must be between 1 and 500
+            code: VALIDATION_ERROR
+    Unauthorized:
+      description: A token is configured and the request has none or a wrong one (`UNAUTHORIZED`)
+      headers:
+        WWW-Authenticate:
+          $ref: '#/components/headers/WWW-Authenticate'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: missing or invalid bearer token
+            code: UNAUTHORIZED
+    NotFound:
+      description: Unknown resource (`NOT_FOUND`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: not found
+            code: NOT_FOUND
+    Conflict:
+      description: The scraper is already running, or a maintenance command (`job-scraper reprocess`) holds the maintenance lock (`CONFLICT`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: scraper "jobsch" is already running
+            code: CONFLICT
+    ShuttingDown:
+      description: The service is shutting down (`SERVICE_UNAVAILABLE`)
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/Retry-After'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: service is shutting down
+            code: SERVICE_UNAVAILABLE
+    InternalError:
+      description: Unexpected error; details are only logged (`INTERNAL_ERROR`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Internal server error
+            code: INTERNAL_ERROR
+    IdCountList:
+      description: Groups with their count (`_id` is the grouped value), most frequent first unless stated otherwise
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/IdCount'
+    DayCountList:
+      description: Jobs per day, oldest first
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/DayCount'
+    MonthCountList:
+      description: Jobs per month, oldest first
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/MonthCount'
+    CategoryCountList:
+      description: Jobs per category, most frequent first
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/CategoryCount'
+    SkillCountList:
+      description: Jobs per lower-cased whitelisted skill, most frequent first
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/SkillCount'
+    WorkTypeCountList:
+      description: Remote and on-site counts
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/WorkTypeCount'
+    MetroCountList:
+      description: Jobs per metro area, most frequent first
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/MetroCount'
+    EmployerPostingsList:
+      description: Employers, most postings first
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/EmployerPostings'
+
+  schemas:
+    Error:
+      type: object
+      description: Body of every error response.
+      required: [error, code]
+      properties:
+        error:
+          type: string
+          description: Human-readable message
+        code:
+          type: string
+          description: |
+            Machine-readable code: `VALIDATION_ERROR` (400), `UNAUTHORIZED` (401),
+            `NOT_FOUND` (404), `METHOD_NOT_ALLOWED` (405), `CONFLICT` (409),
+            `INTERNAL_ERROR` (500), `SERVICE_UNAVAILABLE` (503).
+          examples: [VALIDATION_ERROR]
+
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: healthy
+
+    ScrapeAccepted:
+      type: object
+      required: [message, scraper, pages]
+      properties:
+        message:
+          type: string
+          const: Scraping job started
+        scraper:
+          type: string
+          examples: [jobsch]
+        pages:
+          type: string
+          description: Pages of the run as a decimal string
+          pattern: '^[0-9]+$'
+          examples: ['2']
+
+    RunStatus:
+      type: object
+      description: Current or last run of one scraper.
+      required: [name, status, pages, jobs, total_jobs, saved, skipped_known, skipped_non_it, failed, started_at]
+      properties:
+        name:
+          type: string
+          examples: [jobsch]
+        status:
+          type: string
+          enum: [Running, Completed, CompletedWithErrors, Failed, Cancelled]
+        pages:
+          type: integer
+          minimum: 0
+        jobs:
+          type: integer
+          minimum: 0
+          description: Same as `saved`; kept for compatibility
+          deprecated: true
+        total_jobs:
+          type: integer
+          minimum: 0
+          description: Jobs found (search hits with a job ID); grows during the run
+        saved:
+          type: integer
+          minimum: 0
+          description: Processed and saved
+        skipped_known:
+          type: integer
+          minimum: 0
+          description: Already in the database, not fetched or processed again
+        skipped_non_it:
+          type: integer
+          minimum: 0
+          description: The LLM judged the posting not relevant (non-IT, apprenticeship, internship)
+        failed:
+          type: integer
+          minimum: 0
+          description: Lost to a failed detail fetch, an LLM or storage error, or a panic
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+          description: Missing while the run is going on
+        error:
+          type: string
+          description: Category only; details are logged. Missing if the run had no error.
+          enum: [storage error, scrape failed, partial failure, all jobs failed, cancelled, 'cancelled: shutdown', timeout]
+
+    Job:
+      type: object
+      description: |
+        A stored job posting. `GET /api/v1/jobs` leaves out `description`. `companySize` and
+        `yearsOfExperience` are 0 when the posting does not state them.
+      required:
+        - url
+        - title
+        - company
+        - location
+        - employmentType
+        - postingDate
+        - expirationDate
+        - isActive
+        - jobCategories
+        - mustSkills
+        - optionalSkills
+        - salary
+        - yearsOfExperience
+        - educationLevel
+        - benefits
+        - companySize
+        - workCulture
+        - remote
+        - languages
+      properties:
+        id:
+          type: string
+          pattern: '^[0-9a-f]{24}$'
+          description: MongoDB ObjectID
+        url:
+          type: string
+          description: Portal API URL of the posting; unique key
+        link:
+          type: string
+          description: Public posting page on jobs.ch or jobup.ch
+        title:
+          type: string
+        sourceTitle:
+          type: string
+          description: Title as published on the portal
+        description:
+          type: string
+          description: Only in `GET /api/v1/jobs/{id}`
+        company:
+          type: string
+        location:
+          type: string
+        employmentType:
+          type: string
+          description: Normalised to `full-time`, `part-time`, `contract`, `internship` or `temporary`; unrecognised text is kept
+          examples: [full-time]
+        postingDate:
+          type: string
+          format: date-time
+        expirationDate:
+          type: string
+          format: date-time
+        isActive:
+          type: boolean
+        jobCategories:
+          type: array
+          items:
+            type: string
+          examples: [[SOFTWARE_DEVELOPER, BACKEND_DEVELOPER]]
+        mustSkills:
+          type: array
+          items:
+            type: string
+        optionalSkills:
+          type: array
+          items:
+            type: string
+        salary:
+          type: string
+          description: Free text as stated in the posting
+        yearsOfExperience:
+          type: integer
+          description: 0 = not stated
+        educationLevel:
+          type: string
+        benefits:
+          type: array
+          items:
+            type: string
+        companySize:
+          type: integer
+          description: Employees; 0 = not stated
+        workCulture:
+          type: string
+        remote:
+          type: boolean
+          description: Remote work possible (true for `hybrid` and `remote`)
+        workModel:
+          type: string
+          enum: [onsite, hybrid, remote]
+          description: Missing for jobs processed before the field existed
+        languages:
+          type: array
+          description: Spoken languages, English names
+          items:
+            type: string
+
+    JobUrlSet:
+      type: object
+      description: Every stored job URL as key, always `true`
+      additionalProperties:
+        type: boolean
+        const: true
+
+    LocationCount:
+      type: object
+      required: [count]
+      properties:
+        count:
+          type: integer
+          minimum: 0
+
+    Count:
+      type: integer
+      minimum: 0
+      description: Number of jobs (or skill/benefit/language mentions) in the group
+
+    IdCount:
+      type: object
+      required: [_id, count]
+      properties:
+        _id:
+          type: [string, 'null']
+          description: The grouped value (category, skill, month `YYYY-MM`, employment type); null for jobs without it
+        count:
+          $ref: '#/components/schemas/Count'
+
+    DayCount:
+      type: object
+      required: [day, count]
+      properties:
+        day:
+          type: string
+          format: date
+        count:
+          $ref: '#/components/schemas/Count'
+
+    MonthCount:
+      type: object
+      required: [month, count]
+      properties:
+        month:
+          $ref: '#/components/schemas/Month'
+        count:
+          $ref: '#/components/schemas/Count'
+
+    Month:
+      type: string
+      pattern: '^[0-9]{4}-[0-9]{2}$'
+      description: Month of the posting date, `YYYY-MM`
+      examples: ['2026-11']
+
+    WorkType:
+      type: string
+      enum: [Remote, On-site]
+      description: '`Remote` if `remote` is true, else `On-site`'
+
+    CompanySizeBucket:
+      type: string
+      enum: [Small, Medium, Large]
+      description: Small = 1..50, Medium = 51..250, Large = more than 250 employees
+
+    RemoteVsOnsite:
+      type: object
+      required: [_id, workType, count]
+      properties:
+        _id:
+          type: [boolean, 'null']
+          description: Value of `remote`; null for jobs without it
+        workType:
+          $ref: '#/components/schemas/WorkType'
+        count:
+          $ref: '#/components/schemas/Count'
+
+    WorkTypeCount:
+      type: object
+      required: [workType, count]
+      properties:
+        workType:
+          $ref: '#/components/schemas/WorkType'
+        count:
+          $ref: '#/components/schemas/Count'
+
+    CategoryWorkTypeCount:
+      type: object
+      required: [category, workType, count]
+      properties:
+        category:
+          type: string
+        workType:
+          $ref: '#/components/schemas/WorkType'
+        count:
+          $ref: '#/components/schemas/Count'
+
+    RemoteVsOnsiteByIndustry:
+      allOf:
+        - $ref: '#/components/schemas/CategoryWorkTypeCount'
+        - type: object
+          required: [_id]
+          properties:
+            _id:
+              type: object
+              properties:
+                category:
+                  type: string
+                remote:
+                  type: [boolean, 'null']
+
+    AvgExperienceByCategory:
+      type: object
+      required: [_id, avgExperience]
+      properties:
+        _id:
+          type: string
+          description: Category
+        avgExperience:
+          type: number
+
+    AvgSalaryByEducation:
+      type: object
+      required: [_id, avgSalary]
+      properties:
+        _id:
+          type: [string, 'null']
+          description: Education level
+        avgSalary:
+          type: number
+
+    BenefitBySizeCount:
+      type: object
+      required: [_id, count]
+      properties:
+        _id:
+          type: object
+          required: [companySize, benefit]
+          properties:
+            companySize:
+              $ref: '#/components/schemas/CompanySizeBucket'
+            benefit:
+              type: string
+        count:
+          $ref: '#/components/schemas/Count'
+
+    CategoryBySizeCount:
+      type: object
+      required: [_id, count]
+      properties:
+        _id:
+          type: object
+          required: [companySize, category]
+          properties:
+            companySize:
+              $ref: '#/components/schemas/CompanySizeBucket'
+            category:
+              type: string
+        count:
+          $ref: '#/components/schemas/Count'
+
+    LanguageByLocationCount:
+      type: object
+      required: [_id, count]
+      properties:
+        _id:
+          type: object
+          properties:
+            location:
+              type: [string, 'null']
+            language:
+              type: string
+        count:
+          $ref: '#/components/schemas/Count'
+
+    SkillByLocationCount:
+      type: object
+      required: [_id, count]
+      properties:
+        _id:
+          type: object
+          properties:
+            location:
+              type: [string, 'null']
+            skill:
+              type: string
+        count:
+          $ref: '#/components/schemas/Count'
+
+    RemoteByCategoryCount:
+      type: object
+      required: [_id, count]
+      properties:
+        _id:
+          type: object
+          properties:
+            category:
+              type: string
+            remote:
+              type: [boolean, 'null']
+        count:
+          $ref: '#/components/schemas/Count'
+
+    SkillByMonthCount:
+      type: object
+      required: [_id, count]
+      properties:
+        _id:
+          type: object
+          properties:
+            monthYear:
+              type: [string, 'null']
+              pattern: '^[0-9]{4}-[0-9]{2}$'
+            skill:
+              type: string
+        count:
+          $ref: '#/components/schemas/Count'
+
+    SkillByExperienceCount:
+      type: object
+      required: [_id, count]
+      properties:
+        _id:
+          type: object
+          required: [experienceLevel, skill]
+          properties:
+            experienceLevel:
+              type: string
+              enum: [Junior, Mid-Level, Senior]
+            skill:
+              type: string
+        count:
+          $ref: '#/components/schemas/Count'
+
+    CompanyBySize:
+      type: object
+      required: [company, companySize, jobCount]
+      properties:
+        company:
+          type: [string, 'null']
+        companySize:
+          type: [integer, 'null']
+          description: Largest known size of the company's postings; null if none states one
+        jobCount:
+          $ref: '#/components/schemas/Count'
+
+    CompanyOfSize:
+      type: object
+      required: [company, companySize, location, totalJobs]
+      properties:
+        company:
+          type: [string, 'null']
+        companySize:
+          type: integer
+          minimum: 1
+        location:
+          type: array
+          description: Locations of the company's postings, most postings first
+          items:
+            type: [string, 'null']
+        totalJobs:
+          $ref: '#/components/schemas/Count'
+
+    CompanySizeShare:
+      type: object
+      required: [sizeCategory, count, percentage]
+      properties:
+        sizeCategory:
+          type: string
+          enum: [Small, Medium, Large, Unknown]
+        count:
+          $ref: '#/components/schemas/Count'
+        percentage:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Share of all jobs (0..1)
+
+    CompanyPostings:
+      type: object
+      required: [companyName, numberOfPostings, postingDates, postingUrls, mostRecentPost]
+      properties:
+        companyName:
+          type: [string, 'null']
+        numberOfPostings:
+          $ref: '#/components/schemas/Count'
+        postingDates:
+          type: array
+          items:
+            type: string
+            format: date-time
+        postingUrls:
+          type: array
+          items:
+            type: string
+        mostRecentPost:
+          type: [string, 'null']
+          format: date-time
+
+    EmployerPostings:
+      type: object
+      required: [companyName, numberOfPostings, mostRecentPost]
+      properties:
+        companyName:
+          type: [string, 'null']
+        numberOfPostings:
+          $ref: '#/components/schemas/Count'
+        mostRecentPost:
+          type: [string, 'null']
+          format: date-time
+
+    CategoryCount:
+      type: object
+      required: [category, count]
+      properties:
+        category:
+          type: string
+          examples: [SOFTWARE_DEVELOPER]
+        count:
+          $ref: '#/components/schemas/Count'
+
+    SkillCount:
+      type: object
+      required: [skill, count]
+      properties:
+        skill:
+          type: string
+          description: Lower-cased whitelisted skill
+          examples: [java]
+        count:
+          $ref: '#/components/schemas/Count'
+
+    Metro:
+      type: string
+      enum: [Zürich, Basel, Bern, Genève, Zug, Lausanne, Winterthur, Other]
+      description: Metro area derived from the free-text location
+
+    MetroCount:
+      type: object
+      required: [metro, count]
+      properties:
+        metro:
+          $ref: '#/components/schemas/Metro'
+        count:
+          $ref: '#/components/schemas/Count'
+
+    MetroLanguageCount:
+      type: object
+      required: [metro, language, count]
+      properties:
+        metro:
+          $ref: '#/components/schemas/Metro'
+        language:
+          type: string
+        count:
+          $ref: '#/components/schemas/Count'
+
+    MetroSkillCount:
+      type: object
+      required: [metro, skill, count]
+      properties:
+        metro:
+          $ref: '#/components/schemas/Metro'
+        skill:
+          type: string
+          description: Lower-cased whitelisted skill
+        count:
+          $ref: '#/components/schemas/Count'
+
+    LanguageCount:
+      type: object
+      required: [language, count]
+      properties:
+        language:
+          type: string
+        count:
+          $ref: '#/components/schemas/Count'
+
+    EmploymentTypeCount:
+      type: object
+      required: [employmentType, count]
+      properties:
+        employmentType:
+          type: [string, 'null']
+        count:
+          $ref: '#/components/schemas/Count'
+
+    ExperienceBucketCount:
+      type: object
+      required: [bucket, count]
+      properties:
+        bucket:
+          type: string
+          enum: [1-2y, 3-4y, 5-7y, 8-10y, 11y+]
+        count:
+          $ref: '#/components/schemas/Count'
+
+    Percent:
+      type: number
+      minimum: 0
+      maximum: 100
+      description: Percentage, rounded to one decimal; 0 if the base is empty
+
+    SkillMover:
+      type: object
+      required: [skill, shareEarly, shareLate, deltaPp, direction, countEarly, countLate, totalEarly, totalLate, lowConfidence, note, windowEarly, windowLate]
+      properties:
+        skill:
+          type: string
+          description: Lower-cased whitelisted skill
+        shareEarly:
+          description: Share of Dev jobs in the early window naming the skill, in percent; null if the window has no Dev job
+          oneOf:
+            - $ref: '#/components/schemas/Percent'
+            - type: 'null'
+        shareLate:
+          description: Same for the late window
+          oneOf:
+            - $ref: '#/components/schemas/Percent'
+            - type: 'null'
+        deltaPp:
+          type: [number, 'null']
+          description: shareLate - shareEarly in percentage points; null if either window has no Dev job
+        direction:
+          type: string
+          enum: [rising, falling, flat, unknown]
+          description: rising/falling from ±0.5 pp; unknown if either window has no Dev job
+        countEarly:
+          $ref: '#/components/schemas/Count'
+        countLate:
+          $ref: '#/components/schemas/Count'
+        totalEarly:
+          type: integer
+          minimum: 0
+          description: Dev jobs in the early window
+        totalLate:
+          type: integer
+          minimum: 0
+          description: Dev jobs in the late window
+        lowConfidence:
+          type: boolean
+          description: True if either window has fewer than 80 Dev jobs
+        note:
+          type: string
+          description: Why the result has low confidence; empty otherwise
+        windowEarly:
+          $ref: '#/components/schemas/WindowLabel'
+        windowLate:
+          $ref: '#/components/schemas/WindowLabel'
+
+    WindowLabel:
+      type: string
+      description: First and last day of the window, `YYYY-MM-DD..YYYY-MM-DD`
+      pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}\.\.[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+      examples: ['2026-06-08..2026-12-07']
+
+    SkillShare:
+      type: object
+      required: [month, sharePct, count, totalJobs]
+      properties:
+        month:
+          $ref: '#/components/schemas/Month'
+        sharePct:
+          $ref: '#/components/schemas/Percent'
+        count:
+          $ref: '#/components/schemas/Count'
+        totalJobs:
+          type: integer
+          minimum: 0
+          description: Dev jobs posted in the month
+
+    SkillShareByMonth:
+      allOf:
+        - $ref: '#/components/schemas/SkillShare'
+        - type: object
+          required: [skill]
+          properties:
+            skill:
+              type: string
+              description: Lower-cased whitelisted skill
+
+    RoleShareByMonth:
+      type: object
+      required: [month, category, count, sharePct]
+      properties:
+        month:
+          $ref: '#/components/schemas/Month'
+        category:
+          type: string
+        count:
+          $ref: '#/components/schemas/Count'
+        sharePct:
+          $ref: '#/components/schemas/Percent'
+
+    RemoteShareByMonth:
+      type: object
+      required: [month, remote, onsite, total, remotePct]
+      properties:
+        month:
+          $ref: '#/components/schemas/Month'
+        remote:
+          $ref: '#/components/schemas/Count'
+        onsite:
+          $ref: '#/components/schemas/Count'
+        total:
+          $ref: '#/components/schemas/Count'
+        remotePct:
+          $ref: '#/components/schemas/Percent'
+
+    ContractShareByMonth:
+      type: object
+      required: [month, total, contract, contractPct]
+      properties:
+        month:
+          $ref: '#/components/schemas/Month'
+        total:
+          $ref: '#/components/schemas/Count'
+        contract:
+          $ref: '#/components/schemas/Count'
+        contractPct:
+          $ref: '#/components/schemas/Percent'
+
+    CohortMetric:
+      type: object
+      required: [metric, value]
+      properties:
+        metric:
+          type: string
+          enum: [jobs, remotePct, contractPct, avgExperienceYears, experienceSampleSize]
+        value:
+          type: [number, 'null']
+          description: Count for `jobs` and `experienceSampleSize`, percent for the shares, years for `avgExperienceYears` (null without known values)
