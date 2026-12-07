@@ -1,0 +1,144 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "jobCategories": {
+              "$in": [
+                "SOFTWARE_DEVELOPER",
+                "SOFTWARE_ARCHITECT",
+                "FULLSTACK_DEVELOPER",
+                "BACKEND_DEVELOPER",
+                "FRONTEND_DEVELOPER",
+                "DEVOPS_ENGINEER",
+                "DATA_ENGINEER",
+                "DATA_SCIENTIST",
+                "MACHINE_LEARNING_ENGINEER",
+                "EMBEDDED_SYSTEMS_DEVELOPER",
+                "MOBILE_DEVELOPER",
+                "CLOUD_ENGINEER",
+                "CLOUD_SOLUTIONS_ARCHITECT",
+                "SITE_RELIABILITY_ENGINEER",
+                "QA_ENGINEER",
+                "SOFTWARE_TEST_ENGINEER",
+                "AUTOMATION_TESTER",
+                "DEVSECOPS_ENGINEER",
+                "BLOCKCHAIN_DEVELOPER",
+                "GAME_DEVELOPER"
+              ]
+            },
+            "$or": [
+              {
+                "title": {
+                  "$regularExpression": {
+                    "pattern": "senior|lead|principal|staff|architect",
+                    "options": "i"
+                  }
+                }
+              },
+              {
+                "yearsOfExperience": {
+                  "$gte": {
+                    "$numberInt": "5"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "$match": {
+            "yearsOfExperience": {
+              "$gt": {
+                "$numberInt": "0"
+              }
+            }
+          }
+        },
+        {
+          "$project": {
+            "bucket": {
+              "$switch": {
+                "branches": [
+                  {
+                    "case": {
+                      "$lte": [
+                        "$yearsOfExperience",
+                        {
+                          "$numberInt": "2"
+                        }
+                      ]
+                    },
+                    "then": "1-2y"
+                  },
+                  {
+                    "case": {
+                      "$lte": [
+                        "$yearsOfExperience",
+                        {
+                          "$numberInt": "4"
+                        }
+                      ]
+                    },
+                    "then": "3-4y"
+                  },
+                  {
+                    "case": {
+                      "$lte": [
+                        "$yearsOfExperience",
+                        {
+                          "$numberInt": "7"
+                        }
+                      ]
+                    },
+                    "then": "5-7y"
+                  },
+                  {
+                    "case": {
+                      "$lte": [
+                        "$yearsOfExperience",
+                        {
+                          "$numberInt": "10"
+                        }
+                      ]
+                    },
+                    "then": "8-10y"
+                  }
+                ],
+                "default": "11y+"
+              }
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": "$bucket",
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$project": {
+            "bucket": "$_id",
+            "count": {
+              "$numberInt": "1"
+            },
+            "_id": {
+              "$numberInt": "0"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

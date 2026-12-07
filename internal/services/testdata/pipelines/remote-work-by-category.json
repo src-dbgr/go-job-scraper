@@ -1,0 +1,37 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$unwind": "$jobCategories"
+        },
+        {
+          "$group": {
+            "_id": {
+              "category": "$jobCategories",
+              "remote": "$remote"
+            },
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "count": {
+              "$numberInt": "-1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

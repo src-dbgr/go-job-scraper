@@ -1,0 +1,43 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$remote",
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$project": {
+            "workType": {
+              "$cond": {
+                "if": {
+                  "$eq": [
+                    "$_id",
+                    true
+                  ]
+                },
+                "then": "Remote",
+                "else": "On-site"
+              }
+            },
+            "count": {
+              "$numberInt": "1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

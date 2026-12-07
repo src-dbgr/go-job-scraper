@@ -1,0 +1,80 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "yearsOfExperience": {
+              "$gt": {
+                "$numberInt": "0"
+              }
+            }
+          }
+        },
+        {
+          "$unwind": "$mustSkills"
+        },
+        {
+          "$project": {
+            "experienceLevel": {
+              "$switch": {
+                "branches": [
+                  {
+                    "case": {
+                      "$lte": [
+                        "$yearsOfExperience",
+                        {
+                          "$numberInt": "2"
+                        }
+                      ]
+                    },
+                    "then": "Junior"
+                  },
+                  {
+                    "case": {
+                      "$lte": [
+                        "$yearsOfExperience",
+                        {
+                          "$numberInt": "5"
+                        }
+                      ]
+                    },
+                    "then": "Mid-Level"
+                  }
+                ],
+                "default": "Senior"
+              }
+            },
+            "skill": "$mustSkills"
+          }
+        },
+        {
+          "$group": {
+            "_id": {
+              "experienceLevel": "$experienceLevel",
+              "skill": "$skill"
+            },
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "count": {
+              "$numberInt": "-1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

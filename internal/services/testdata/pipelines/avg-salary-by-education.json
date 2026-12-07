@@ -1,0 +1,50 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$addFields": {
+            "salaryValue": {
+              "$convert": {
+                "input": "$salary",
+                "to": "double",
+                "onError": null,
+                "onNull": null
+              }
+            }
+          }
+        },
+        {
+          "$match": {
+            "salaryValue": {
+              "$gt": {
+                "$numberInt": "0"
+              }
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": "$educationLevel",
+            "avgSalary": {
+              "$avg": "$salaryValue"
+            }
+          }
+        },
+        {
+          "$sort": {
+            "avgSalary": {
+              "$numberInt": "-1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

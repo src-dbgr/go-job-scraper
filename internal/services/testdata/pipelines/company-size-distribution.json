@@ -1,0 +1,131 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$facet": {
+            "sizes": [
+              {
+                "$bucket": {
+                  "groupBy": "$companySize",
+                  "boundaries": [
+                    {
+                      "$numberInt": "1"
+                    },
+                    {
+                      "$numberInt": "51"
+                    },
+                    {
+                      "$numberInt": "251"
+                    },
+                    {
+                      "$numberLong": "9223372036854775807"
+                    }
+                  ],
+                  "default": "Unknown",
+                  "output": {
+                    "count": {
+                      "$sum": {
+                        "$numberInt": "1"
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            "total": [
+              {
+                "$count": "count"
+              }
+            ]
+          }
+        },
+        {
+          "$project": {
+            "sizes": {
+              "$map": {
+                "input": "$sizes",
+                "as": "size",
+                "in": {
+                  "sizeCategory": {
+                    "$switch": {
+                      "branches": [
+                        {
+                          "case": {
+                            "$eq": [
+                              "$$size._id",
+                              "Unknown"
+                            ]
+                          },
+                          "then": "Unknown"
+                        },
+                        {
+                          "case": {
+                            "$lte": [
+                              "$$size._id",
+                              {
+                                "$numberInt": "50"
+                              }
+                            ]
+                          },
+                          "then": "Small"
+                        },
+                        {
+                          "case": {
+                            "$lte": [
+                              "$$size._id",
+                              {
+                                "$numberInt": "250"
+                              }
+                            ]
+                          },
+                          "then": "Medium"
+                        }
+                      ],
+                      "default": "Large"
+                    }
+                  },
+                  "count": "$$size.count",
+                  "percentage": {
+                    "$divide": [
+                      "$$size.count",
+                      {
+                        "$arrayElemAt": [
+                          "$total.count",
+                          {
+                            "$numberInt": "0"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "$unwind": "$sizes"
+        },
+        {
+          "$replaceRoot": {
+            "newRoot": "$sizes"
+          }
+        },
+        {
+          "$sort": {
+            "sizeCategory": {
+              "$numberInt": "1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}
