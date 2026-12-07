@@ -12,6 +12,7 @@ import (
 	"job-scraper/internal/services"
 
 	"github.com/gorilla/mux"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
@@ -81,15 +82,29 @@ func parsePages(raw string, cfg *config.ScraperConfig) (int, error) {
 // keeps it as the scraper's last status.
 func logResult(name string, wait func() (*services.ScrapingResult, error)) {
 	result, err := wait()
-	event := log.Info()
-	if err != nil {
-		event = log.Error().Err(err)
-	}
-	event.Str("scraper", name).
+	level, msg := runResultLog(result.Status, err)
+	log.WithLevel(level).Err(err).
+		Str("scraper", name).
 		Str("status", result.Status).
 		Int("total_jobs", result.TotalJobs).
 		Int("processed_jobs", result.ProcessedJobs).
-		Msg("API-triggered scraping finished")
+		Int("failed_jobs", result.FailedJobs).
+		Msg(msg)
+}
+
+// runResultLog returns level and message of the line that ends an API-triggered run
+// with status and err: error only for a failed run; warn for a run that lost too many
+// jobs or was cancelled (timeout); info for a completed run or a shutdown.
+func runResultLog(status string, err error) (zerolog.Level, string) {
+	switch {
+	case err == nil, errors.Is(err, services.ErrShuttingDown):
+		return zerolog.InfoLevel, "API-triggered scraping finished"
+	case status == services.StatusCompletedWithErrors:
+		return zerolog.WarnLevel, "API-triggered scraping completed with errors"
+	case status == services.StatusCancelled:
+		return zerolog.WarnLevel, "API-triggered scraping finished"
+	}
+	return zerolog.ErrorLevel, "API-triggered scraping finished"
 }
 
 // handleScrapersStatus lists the last run of every scraper, scheduled or API-triggered.
