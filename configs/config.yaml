@@ -44,12 +44,12 @@ openai:
   presence_penalty: 0
 
 # Used when processor.type is ollama (OpenAI-compatible local API)
-# qwen2.5:7b — fast structured JSON for batch scraping (generic LLM path)
-# qwen2.5:14b — higher quality, slower; gemma4:26b — quality but reasoning overhead
+# qwen3.8:27b — structured JSON for batch scraping (generic LLM path)
+# gemma4:26b — higher quality, slower (reasoning overhead)
 ollama:
   api_key: ${OLLAMA_API_KEY}
   api_url: ${OLLAMA_API_URL}
-  model: qwen2.5:7b
+  model: qwen3.8:27b
   timeout: 120s
   temperature: 0
   max_tokens: 2048
