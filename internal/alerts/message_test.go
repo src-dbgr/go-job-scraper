@@ -76,6 +76,11 @@ func TestIdempotencyKeyDependsOnProfileAndJobs(t *testing.T) {
 	if a == BuildMessage("q", jobsN(3), 10).IdempotencyKey() || a == BuildMessage("p", jobsN(2), 10).IdempotencyKey() {
 		t.Error("other profile or jobs: same key")
 	}
+	test := BuildMessage("p", jobsN(3), 10)
+	test.Test = true
+	if a == test.IdempotencyKey() {
+		t.Error("test message: same key as the real one")
+	}
 }
 
 func TestFormatSalary(t *testing.T) {

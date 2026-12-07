@@ -16,7 +16,7 @@ func alertsOption(cfg *config.Config, store storage.Storage) services.Option {
 	if len(a.Profiles) == 0 {
 		return nil
 	}
-	channels := alerts.NewChannels(a, alerts.NewHTTPClient(cfg))
+	channels := alerts.NewChannels(cfg)
 	if len(channels) == 0 {
 		log.Warn().Int("profiles", len(a.Profiles)).
 			Msg("Alert profiles are configured but no channel (alerts.ntfy.topic, alerts.webhook.url); no alert is sent")

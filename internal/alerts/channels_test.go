@@ -55,20 +55,25 @@ func (f *fakeReceiver) got() []recorded {
 	return append([]recorded(nil), f.requests...)
 }
 
-// testClient is the alert client with fast retries.
-func testClient() *httpx.Client {
+// testConfig has fast retries.
+func testConfig(timeout time.Duration) *config.Config {
 	cfg := &config.Config{}
-	cfg.Alerts.Timeout = 2 * time.Second
+	cfg.Alerts.Timeout = timeout
 	cfg.Alerts.MaxAttempts = 3
 	cfg.HTTPClient.UserAgent = "job-scraper-test/1.0"
 	cfg.HTTPClient.BackoffBase = time.Millisecond
 	cfg.HTTPClient.MaxRetryAfter = time.Second
-	return NewHTTPClient(cfg)
+	return cfg
+}
+
+// testClient is the alert client of channel with fast retries.
+func testClient(channel string) *httpx.Client {
+	return NewHTTPClient(testConfig(2*time.Second), channel)
 }
 
 func TestNtfyPublishesJSONWithBearerToken(t *testing.T) {
 	rcv := newFakeReceiver(t)
-	ch := &Ntfy{URL: rcv.URL, Topic: "jobs-x7Kq2", Token: "tk_test", Client: testClient()}
+	ch := &Ntfy{URL: rcv.URL, Topic: "jobs-x7Kq2", Token: "tk_test", Client: testClient(ChannelNtfy)}
 	msg := BuildMessage("go-zurich", jobsN(1), 10)
 	if err := ch.Send(context.Background(), msg); err != nil {
 		t.Fatalf("Send: %v", err)
@@ -103,7 +108,7 @@ func TestNtfyPublishesJSONWithBearerToken(t *testing.T) {
 
 func TestNtfyWithoutTokenSendsNoAuthorization(t *testing.T) {
 	rcv := newFakeReceiver(t)
-	ch := &Ntfy{URL: rcv.URL, Topic: "t", Client: testClient()}
+	ch := &Ntfy{URL: rcv.URL, Topic: "t", Client: testClient(ChannelNtfy)}
 	if err := ch.Send(context.Background(), BuildMessage("p", jobsN(2), 10)); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +125,7 @@ func TestNtfyWithoutTokenSendsNoAuthorization(t *testing.T) {
 
 func TestWebhookPostsJSONWithSecretHeader(t *testing.T) {
 	rcv := newFakeReceiver(t)
-	ch := &Webhook{URL: rcv.URL + "/hook", SecretHeader: "X-Job-Scraper-Secret", Secret: "s3cr3t-test", Client: testClient()}
+	ch := &Webhook{URL: rcv.URL + "/hook", SecretHeader: "X-Job-Scraper-Secret", Secret: "s3cr3t-test", Client: testClient(ChannelNtfy)}
 	msg := BuildMessage("go-zurich", jobsN(3), 2)
 	if err := ch.Send(context.Background(), msg); err != nil {
 		t.Fatalf("Send: %v", err)
@@ -142,7 +147,7 @@ func TestWebhookPostsJSONWithSecretHeader(t *testing.T) {
 
 func TestWebhookWithoutSecretSendsNoSecretHeader(t *testing.T) {
 	rcv := newFakeReceiver(t)
-	ch := &Webhook{URL: rcv.URL, SecretHeader: "X-Job-Scraper-Secret", Client: testClient()}
+	ch := &Webhook{URL: rcv.URL, SecretHeader: "X-Job-Scraper-Secret", Client: testClient(ChannelNtfy)}
 	if err := ch.Send(context.Background(), BuildMessage("p", nil, 10)); err != nil {
 		t.Fatal(err)
 	}
@@ -155,41 +160,129 @@ func TestWebhookWithoutSecretSendsNoSecretHeader(t *testing.T) {
 	}
 }
 
-func TestChannelsRetry5xx(t *testing.T) {
-	for _, status := range []int{http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable} {
-		for _, ch := range channelsFor(t, status, status) {
-			if err := ch.channel.Send(context.Background(), BuildMessage("p", jobsN(1), 10)); err != nil {
-				t.Errorf("%s after two %d: %v, want success on the third attempt", ch.channel.Name(), status, err)
-			}
-			if n := len(ch.rcv.got()); n != 3 {
-				t.Errorf("%s: %d attempts for %d, want 3", ch.channel.Name(), n, status)
-			}
-		}
+func TestChannelRetries(t *testing.T) {
+	tests := []struct {
+		channel  string
+		statuses []int
+		attempts int
+		ok       bool
+		errText  string
+	}{
+		{ChannelWebhook, []int{500, 500}, 3, true, ""},
+		{ChannelWebhook, []int{502, 503}, 3, true, ""},
+		{ChannelWebhook, []int{429}, 2, true, ""},
+		{ChannelWebhook, []int{500, 500, 500, 500}, 3, false, "status 500 after 3 attempts"},
+		{ChannelNtfy, []int{503, 503}, 3, true, ""},
+		{ChannelNtfy, []int{429}, 2, true, ""},
+		{ChannelNtfy, []int{503, 503, 503, 503}, 3, false, "status 503 after 3 attempts"},
+		// ntfy may have published already: no retry, no double push.
+		{ChannelNtfy, []int{500}, 1, false, "status 500"},
+		{ChannelNtfy, []int{502}, 1, false, "status 502"},
+		{ChannelNtfy, []int{504}, 1, false, "status 504"},
 	}
-}
-
-func TestChannelsGiveUpAfterMaxAttempts(t *testing.T) {
-	for _, ch := range channelsFor(t, 500, 500, 500, 500) {
-		err := ch.channel.Send(context.Background(), BuildMessage("p", jobsN(1), 10))
-		if err == nil || !strings.Contains(err.Error(), "status 500 after 3 attempts") {
-			t.Errorf("%s: err = %v", ch.channel.Name(), err)
+	for _, tt := range tests {
+		ch, rcv := channelFor(t, tt.channel, testClient(tt.channel), tt.statuses...)
+		err := ch.Send(context.Background(), BuildMessage("p", jobsN(1), 10))
+		if (err == nil) != tt.ok || (err != nil && !strings.Contains(err.Error(), tt.errText)) {
+			t.Errorf("%s %v: err = %v, want ok=%v %q", tt.channel, tt.statuses, err, tt.ok, tt.errText)
 		}
-		if strings.Contains(err.Error(), ch.rcv.URL) {
-			t.Errorf("%s: error contains the URL: %v", ch.channel.Name(), err)
+		if n := len(rcv.got()); n != tt.attempts {
+			t.Errorf("%s %v: %d attempts, want %d", tt.channel, tt.statuses, n, tt.attempts)
+		}
+		if err != nil && strings.Contains(err.Error(), rcv.URL) {
+			t.Errorf("%s: error contains the URL: %v", tt.channel, err)
 		}
 	}
 }
 
 func TestChannelsDoNotRetry4xx(t *testing.T) {
 	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound} {
-		for _, ch := range channelsFor(t, status) {
-			err := ch.channel.Send(context.Background(), BuildMessage("p", jobsN(1), 10))
+		for _, name := range []string{ChannelNtfy, ChannelWebhook} {
+			ch, rcv := channelFor(t, name, testClient(name), status)
+			err := ch.Send(context.Background(), BuildMessage("p", jobsN(1), 10))
 			if err == nil || !strings.Contains(err.Error(), "status") {
-				t.Errorf("%s on %d: err = %v, want a status error", ch.channel.Name(), status, err)
+				t.Errorf("%s on %d: err = %v, want a status error", name, status, err)
 			}
-			if n := len(ch.rcv.got()); n != 1 {
-				t.Errorf("%s: %d attempts for %d, want 1", ch.channel.Name(), n, status)
+			if n := len(rcv.got()); n != 1 {
+				t.Errorf("%s: %d attempts for %d, want 1", name, n, status)
 			}
+		}
+	}
+}
+
+func TestTimeoutAfterSendingIsRetriedForWebhookOnly(t *testing.T) {
+	for _, tt := range []struct {
+		channel  string
+		attempts int
+	}{{ChannelNtfy, 1}, {ChannelWebhook, 3}} {
+		var mu sync.Mutex
+		calls := 0
+		release := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			calls++
+			mu.Unlock()
+			select { // answer only after the client gave up
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}))
+		ch, _ := channelFor(t, tt.channel, NewHTTPClient(testConfig(100*time.Millisecond), tt.channel))
+		setURL(ch, srv.URL)
+		err := ch.Send(context.Background(), BuildMessage("p", jobsN(1), 10))
+		close(release)
+		srv.Close()
+		mu.Lock()
+		got := calls
+		mu.Unlock()
+		if err == nil || got != tt.attempts {
+			t.Errorf("%s: err %v after %d attempts, want an error after %d", tt.channel, err, got, tt.attempts)
+		}
+	}
+}
+
+func TestRedirectIsNotFollowed(t *testing.T) {
+	for _, name := range []string{ChannelNtfy, ChannelWebhook} {
+		var hits int
+		var mu sync.Mutex
+		dst := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			hits++
+			mu.Unlock()
+		}))
+		src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, dst.URL+"/elsewhere", http.StatusTemporaryRedirect)
+		}))
+		ch, _ := channelFor(t, name, testClient(name))
+		setURL(ch, src.URL)
+		err := ch.Send(context.Background(), BuildMessage("p", jobsN(1), 10))
+		src.Close()
+		dst.Close()
+		if err == nil || !strings.Contains(err.Error(), "redirect not followed") || strings.Contains(err.Error(), dst.URL) {
+			t.Errorf("%s: err = %v; want a redirect error without the target", name, err)
+		}
+		if hits != 0 {
+			t.Errorf("%s: redirect target was called", name)
+		}
+	}
+}
+
+func TestNtfyClickOnlyForWebLinks(t *testing.T) {
+	for link, want := range map[string]bool{
+		"https://portal.example/job/1": true, "http://portal.example/job/1": true,
+		"javascript:alert(1)": false, "file:///etc/passwd": false, "/relative": false,
+	} {
+		rcv := newFakeReceiver(t)
+		ch := &Ntfy{URL: rcv.URL, Topic: "t", Client: testClient(ChannelNtfy)}
+		jobs := jobsN(1)
+		jobs[0].Link = link
+		if err := ch.Send(context.Background(), BuildMessage("p", jobs, 10)); err != nil {
+			t.Fatal(err)
+		}
+		var body ntfyPublish
+		_ = json.Unmarshal(rcv.got()[0].body, &body)
+		if (body.Click != "") != want {
+			t.Errorf("link %q: click %q, want set=%v", link, body.Click, want)
 		}
 	}
 }
@@ -198,37 +291,41 @@ func TestNetworkErrorDoesNotLeakURL(t *testing.T) {
 	rcv := newFakeReceiver(t)
 	target := rcv.URL + "/secret-path-token"
 	rcv.Close()
-	ch := &Webhook{URL: target, Client: testClient()}
+	ch := &Webhook{URL: target, Client: testClient(ChannelNtfy)}
 	err := ch.Send(context.Background(), BuildMessage("p", nil, 10))
 	if err == nil || strings.Contains(err.Error(), "secret-path-token") {
 		t.Errorf("err = %v; want an error without the URL", err)
 	}
 }
 
-type channelUnderTest struct {
-	channel Channel
-	rcv     *fakeReceiver
+// channelFor returns a channel of the given kind with client, sending to a new
+// receiver that answers statuses.
+func channelFor(t *testing.T, name string, client doer, statuses ...int) (Channel, *fakeReceiver) {
+	t.Helper()
+	rcv := newFakeReceiver(t, statuses...)
+	if name == ChannelNtfy {
+		return &Ntfy{URL: rcv.URL, Topic: "t", Client: client}, rcv
+	}
+	return &Webhook{URL: rcv.URL, Client: client}, rcv
 }
 
-// channelsFor returns an ntfy and a webhook channel, each with its own receiver
-// answering statuses.
-func channelsFor(t *testing.T, statuses ...int) []channelUnderTest {
-	t.Helper()
-	n, w := newFakeReceiver(t, statuses...), newFakeReceiver(t, statuses...)
-	return []channelUnderTest{
-		{&Ntfy{URL: n.URL, Topic: "t", Client: testClient()}, n},
-		{&Webhook{URL: w.URL, Client: testClient()}, w},
+func setURL(ch Channel, u string) {
+	switch c := ch.(type) {
+	case *Ntfy:
+		c.URL = u
+	case *Webhook:
+		c.URL = u
 	}
 }
 
 func TestNewChannelsFromConfig(t *testing.T) {
-	var a config.AlertsConfig
-	if got := NewChannels(a, testClient()); len(got) != 0 {
+	cfg := testConfig(time.Second)
+	if got := NewChannels(cfg); len(got) != 0 {
 		t.Errorf("no channel configured, got %d", len(got))
 	}
-	a.Ntfy = config.NtfyConfig{URL: "https://ntfy.example", Topic: "t"}
-	a.Webhook = config.WebhookConfig{URL: "https://hooks.example/x"}
-	got := NewChannels(a, testClient())
+	cfg.Alerts.Ntfy = config.NtfyConfig{URL: "https://ntfy.example", Topic: "t"}
+	cfg.Alerts.Webhook = config.WebhookConfig{URL: "https://hooks.example/x"}
+	got := NewChannels(cfg)
 	if len(got) != 2 || got[0].Name() != ChannelNtfy || got[1].Name() != ChannelWebhook {
 		t.Errorf("channels = %v", got)
 	}
