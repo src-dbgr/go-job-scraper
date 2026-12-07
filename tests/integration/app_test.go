@@ -722,20 +722,28 @@ func TestJobScraper(t *testing.T) {
 			"postingDate":    time.Date(2024, 10, 22, 0, 0, 0, 0, time.UTC),
 		})
 		require.NoError(t, err)
+		// Without languages: the update condition must match a missing field.
+		noLangs, err := jobs.InsertOne(ctx, bson.M{
+			"title":       "Legacy Analyst",
+			"url":         upstream.URL + "/legacy-2",
+			"mustSkills":  []string{"SQL", "Deutsch"},
+			"postingDate": time.Date(2024, 10, 22, 0, 0, 0, 0, time.UTC),
+		})
+		require.NoError(t, err)
 		before := bson.M{}
 		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": res.InsertedID}).Decode(&before))
 
 		var out strings.Builder
 		require.NoError(t, app.RunNormalize(ctx, maintenance.NormalizeOptions{DryRun: true, Examples: 5}, &out))
 		t.Logf("dry run:\n%s", out.String())
-		assert.Contains(t, out.String(), "1 would change")
+		assert.Contains(t, out.String(), "2 would change")
 		after := bson.M{}
 		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": res.InsertedID}).Decode(&after))
 		assert.Equal(t, before, after, "a dry run writes nothing")
 
 		out.Reset()
 		require.NoError(t, app.RunNormalize(ctx, maintenance.NormalizeOptions{}, &out))
-		assert.Contains(t, out.String(), "1 changed, 1 updated, 0 failed")
+		assert.Contains(t, out.String(), "2 changed, 2 updated, 0 changed concurrently, 0 failed")
 		var got models.Job
 		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": res.InsertedID}).Decode(&got))
 		assert.Equal(t, []string{"Go"}, got.MustSkills)
@@ -748,11 +756,16 @@ func TestJobScraper(t *testing.T) {
 		assert.Empty(t, got.WorkModel, "workModel is not guessed")
 		assert.True(t, got.Remote)
 
+		var analyst models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": noLangs.InsertedID}).Decode(&analyst))
+		assert.Equal(t, []string{"SQL"}, analyst.MustSkills)
+		assert.Equal(t, []string{"German"}, analyst.Languages)
+
 		out.Reset()
 		require.NoError(t, app.RunNormalize(ctx, maintenance.NormalizeOptions{}, &out))
 		assert.Contains(t, out.String(), "0 changed", "normalize is idempotent")
 
-		_, err = jobs.DeleteOne(ctx, bson.M{"_id": res.InsertedID})
+		_, err = jobs.DeleteMany(ctx, bson.M{"_id": bson.M{"$in": bson.A{res.InsertedID, noLangs.InsertedID}}})
 		require.NoError(t, err)
 	})
 
