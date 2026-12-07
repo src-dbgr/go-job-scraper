@@ -30,7 +30,7 @@ in seconds and needs no Docker. `make test-integration` runs the testcontainers 
 - **A new `models.Job` field must be classified** for `reprocess`: add its BSON name to
   `reprocessedFields` (derived from the source data) or `keptFields` (identity) in
   `internal/maintenance/reprocess.go`; `TestEveryJobFieldIsClassified` fails otherwise.
-  Fields the scrape run sets (`source`, `firstSeen`, `lastSeen`) are kept.
+  Fields the scrape run sets (`source`, `firstSeen`, `lastSeen`, `lastSeenPage`) are kept.
 - **Defaults live only in `configs/config.yaml`.** No hardcoded fallbacks for model, query or
   page size in code. A new key needs a row in the README configuration table.
 - **Route order:** gorilla/mux takes the first match, so register fixed segments such as
