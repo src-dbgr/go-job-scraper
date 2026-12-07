@@ -1,6 +1,8 @@
 services:
   app:
     build: .
+    # Graceful shutdown needs up to 25 s (see internal/app/app.go); Docker's default is 10 s.
+    stop_grace_period: 30s
     ports:
       - "8080:8080"  # API Port
       - "2112:2112"  # Prometheus metrics port
