@@ -22,5 +22,6 @@ Fields to extract:
 - **remote**: Whether the job allows remote work (yes/no)
 - **languages**: Languages required (e.g., English, German)
 
-If the job is not in the IT field, or it is an apprenticeship or internship, skip it: return exactly {"relevant": false} and nothing else.
+Every role that fits a category of the list above counts as IT, including product and project managers, business analysts, UX/UI designers, technical writers, ERP, SAP and CRM specialists, e-commerce, data privacy and digital transformation roles, IT auditors and telecom, robotics or bioinformatics engineers. Extract such jobs even if the posting does not call itself IT.
+Only if the job is clearly outside these roles (e.g. cook, nurse, sales clerk, driver, accountant without IT systems), or it is an apprenticeship or internship, skip it: return exactly {"relevant": false} and nothing else. When in doubt, extract the job.
 Provide the extracted information in valid JSON format. Do not add anything else to the response. If a job category does not perfectly match, select the closest relevant category.

@@ -141,6 +141,17 @@ func (p *Processor) Process(ctx context.Context, job models.Job) (models.Job, er
 	if errors.As(err, &skip) {
 		// A deliberate skip, not a failure: the caller counts and logs it.
 		skip.SourceTitle = posting.Title
+		if updatedJob != nil && (strings.TrimSpace(updatedJob.Title) != "" || len(updatedJob.JobCategories) > 0) {
+			// The prompt asks for nothing but the flag; a filled result hints at a model
+			// that skips IT jobs it has understood.
+			log.Warn().
+				Str("provider", p.config.Provider).
+				Str("job_url", job.URL).
+				Str("source_title", posting.Title).
+				Str("llm_title", updatedJob.Title).
+				Strs("job_categories", updatedJob.JobCategories).
+				Msg("LLM marked a job as not relevant but filled in title or categories")
+		}
 		return job, skip
 	}
 	if err != nil {
@@ -250,16 +261,17 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 		return nil, apperrors.NewProcessingError("", "Failed to parse job information", err)
 	}
 	if markedNotRelevant(raw) {
-		p.countError(errKindNotRelevant)
-		return nil, &processor.SkipError{Reason: "LLM marked the job as not relevant"}
+		// A deliberate skip, not an error: it is counted by the caller (job results), not
+		// in the processor error metric. The parsed job goes along for a plausibility check.
+		return job, &processor.SkipError{Reason: "LLM marked the job as not relevant"}
 	}
 	if strings.TrimSpace(job.Title) == "" {
+		// Only the explicit flag is a skip: a result without a title is unusable, and a
+		// broken model must show up as failed jobs.
 		p.countError(errKindNoTitle)
-		// The prompt asks the LLM to skip non-IT jobs; older prompts and models signal
-		// that with an empty title, so a result without a title counts as skipped.
-		err := &processor.SkipError{Reason: "LLM result has no title (not an IT job, or unusable)"}
+		err := fmt.Errorf("LLM result has no title")
 		p.logUnusableResponse(err, content)
-		return nil, err
+		return nil, apperrors.NewProcessingError("", "Failed to parse job information", err)
 	}
 
 	return job, nil
@@ -289,11 +301,8 @@ const (
 	errKindOther      = "other"
 	errKindEmpty      = "empty"
 	errKindParse      = "parse"
-	errKindNoTitle    = "no_title" // the prompt skipped the job (mostly non-IT postings)
-	// errKindNotRelevant: the LLM answered {"relevant": false} (non-IT posting,
-	// apprenticeship, internship).
-	errKindNotRelevant = "not_relevant"
-	errKindCancelled   = "cancelled"
+	errKindNoTitle    = "no_title" // a result without a title (unusable)
+	errKindCancelled  = "cancelled"
 )
 
 func (p *Processor) countError(kind string) {
