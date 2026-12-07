@@ -21,6 +21,26 @@ func NewJobStatisticsService(storage storage.Storage) *JobStatisticsService {
 	return &JobStatisticsService{storage: storage}
 }
 
+// knownPositive matches documents whose numeric field holds a known value. The LLM
+// writes 0 when a posting does not state companySize or yearsOfExperience, so 0,
+// negative values, null and a missing field all count as unknown and stay out of
+// buckets, averages and min/max.
+func knownPositive(field string) bson.D {
+	return bson.D{{Key: field, Value: bson.D{{Key: "$gt", Value: 0}}}}
+}
+
+// companySizeBucket maps a known companySize to Small (1-50), Medium (51-250) or
+// Large (> 250). Use it only after a knownPositive("companySize") match.
+func companySizeBucket() bson.D {
+	return bson.D{{Key: "$switch", Value: bson.D{
+		{Key: "branches", Value: bson.A{
+			bson.D{{Key: "case", Value: bson.D{{Key: "$lte", Value: bson.A{"$companySize", 50}}}}, {Key: "then", Value: "Small"}},
+			bson.D{{Key: "case", Value: bson.D{{Key: "$lte", Value: bson.A{"$companySize", 250}}}}, {Key: "then", Value: "Medium"}},
+		}},
+		{Key: "default", Value: "Large"},
+	}}}
+}
+
 func (s *JobStatisticsService) GetTopJobCategories() ([]bson.M, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -43,8 +63,8 @@ func (s *JobStatisticsService) GetAvgExperienceByCategory() ([]bson.M, error) {
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
+		{{Key: "$match", Value: knownPositive("yearsOfExperience")}},
 		{{Key: "$unwind", Value: "$jobCategories"}},
-		{{Key: "$match", Value: bson.D{{Key: "yearsOfExperience", Value: bson.D{{Key: "$gt", Value: 0}}}}}},
 		{{Key: "$group", Value: bson.D{
 			{Key: "_id", Value: "$jobCategories"},
 			{Key: "avgExperience", Value: bson.D{{Key: "$avg", Value: "$yearsOfExperience"}}},
@@ -116,15 +136,10 @@ func (s *JobStatisticsService) GetBenefitsByCompanySize() ([]bson.M, error) {
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
+		{{Key: "$match", Value: knownPositive("companySize")}},
 		{{Key: "$unwind", Value: "$benefits"}},
 		{{Key: "$project", Value: bson.D{
-			{Key: "companySize", Value: bson.D{{Key: "$switch", Value: bson.D{
-				{Key: "branches", Value: bson.A{
-					bson.D{{Key: "case", Value: bson.D{{Key: "$lte", Value: bson.A{"$companySize", 50}}}}, {Key: "then", Value: "Small"}},
-					bson.D{{Key: "case", Value: bson.D{{Key: "$lte", Value: bson.A{"$companySize", 250}}}}, {Key: "then", Value: "Medium"}},
-				}},
-				{Key: "default", Value: "Large"},
-			}}}},
+			{Key: "companySize", Value: companySizeBucket()},
 			{Key: "benefit", Value: "$benefits"},
 		}}},
 		{{Key: "$group", Value: bson.D{
@@ -141,17 +156,21 @@ func (s *JobStatisticsService) GetAvgSalaryByEducation() ([]bson.M, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	// salary is free text. Only values that convert to a positive number count; ranges
+	// such as "100000-120000 CHF", "", null and 0 are unknown.
 	pipeline := mongo.Pipeline{
-		{{Key: "$match", Value: bson.D{
-			{Key: "salary", Value: bson.D{
-				{Key: "$ne", Value: nil},
-				{Key: "$ne", Value: ""},
-				{Key: "$gt", Value: 0},
-			}},
+		{{Key: "$addFields", Value: bson.D{
+			{Key: "salaryValue", Value: bson.D{{Key: "$convert", Value: bson.D{
+				{Key: "input", Value: "$salary"},
+				{Key: "to", Value: "double"},
+				{Key: "onError", Value: nil},
+				{Key: "onNull", Value: nil},
+			}}}},
 		}}},
+		{{Key: "$match", Value: knownPositive("salaryValue")}},
 		{{Key: "$group", Value: bson.D{
 			{Key: "_id", Value: "$educationLevel"},
-			{Key: "avgSalary", Value: bson.D{{Key: "$avg", Value: "$salary"}}},
+			{Key: "avgSalary", Value: bson.D{{Key: "$avg", Value: "$salaryValue"}}},
 		}}},
 		{{Key: "$sort", Value: bson.D{{Key: "avgSalary", Value: -1}}}},
 	}
@@ -296,15 +315,10 @@ func (s *JobStatisticsService) GetJobCategoriesByCompanySize() ([]bson.M, error)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
+		{{Key: "$match", Value: knownPositive("companySize")}},
 		{{Key: "$unwind", Value: "$jobCategories"}},
 		{{Key: "$project", Value: bson.D{
-			{Key: "companySize", Value: bson.D{{Key: "$switch", Value: bson.D{
-				{Key: "branches", Value: bson.A{
-					bson.D{{Key: "case", Value: bson.D{{Key: "$lte", Value: bson.A{"$companySize", 50}}}}, {Key: "then", Value: "Small"}},
-					bson.D{{Key: "case", Value: bson.D{{Key: "$lte", Value: bson.A{"$companySize", 250}}}}, {Key: "then", Value: "Medium"}},
-				}},
-				{Key: "default", Value: "Large"},
-			}}}},
+			{Key: "companySize", Value: companySizeBucket()},
 			{Key: "category", Value: "$jobCategories"},
 		}}},
 		{{Key: "$group", Value: bson.D{
@@ -322,6 +336,7 @@ func (s *JobStatisticsService) GetSkillsByExperienceLevel() ([]bson.M, error) {
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
+		{{Key: "$match", Value: knownPositive("yearsOfExperience")}},
 		{{Key: "$unwind", Value: "$mustSkills"}},
 		{{Key: "$project", Value: bson.D{
 			{Key: "experienceLevel", Value: bson.D{{Key: "$switch", Value: bson.D{
@@ -347,10 +362,14 @@ func (s *JobStatisticsService) GetCompaniesBySize() ([]bson.M, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	// A company with only unknown sizes (0) gets companySize null; a known size of
+	// another posting wins over an unknown one.
 	pipeline := mongo.Pipeline{
 		{{Key: "$group", Value: bson.D{
 			{Key: "_id", Value: "$company"},
-			{Key: "companySize", Value: bson.D{{Key: "$first", Value: "$companySize"}}},
+			{Key: "companySize", Value: bson.D{{Key: "$max", Value: bson.D{{Key: "$cond", Value: bson.A{
+				bson.D{{Key: "$gt", Value: bson.A{"$companySize", 0}}}, "$companySize", nil,
+			}}}}}},
 			{Key: "jobCount", Value: bson.D{{Key: "$sum", Value: 1}}},
 		}}},
 		{{Key: "$sort", Value: bson.D{{Key: "companySize", Value: -1}}}},
@@ -372,7 +391,8 @@ func (s *JobStatisticsService) GetCompaniesBySizeAndType(sizeType string) ([]bso
 	var sizeCriteria bson.D
 	switch sizeType {
 	case "small":
-		sizeCriteria = bson.D{{Key: "$lte", Value: 50}}
+		// 0 means unknown, not small.
+		sizeCriteria = bson.D{{Key: "$gt", Value: 0}, {Key: "$lte", Value: 50}}
 	case "medium":
 		sizeCriteria = bson.D{{Key: "$gt", Value: 50}, {Key: "$lte", Value: 250}}
 	case "large":
@@ -412,12 +432,15 @@ func (s *JobStatisticsService) GetCompanySizeDistribution() ([]bson.M, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	// Buckets start at 1: 0 (the LLM's "not stated"), negative, null, missing and
+	// non-numeric sizes fall into the default bucket "Unknown". percentage stays the share
+	// of all jobs, so the categories add up to 1.
 	pipeline := mongo.Pipeline{
 		{{Key: "$facet", Value: bson.D{
 			{Key: "sizes", Value: bson.A{
 				bson.D{{Key: "$bucket", Value: bson.D{
 					{Key: "groupBy", Value: "$companySize"},
-					{Key: "boundaries", Value: bson.A{0, 51, 251, math.MaxInt64}},
+					{Key: "boundaries", Value: bson.A{1, 51, 251, math.MaxInt64}},
 					{Key: "default", Value: "Unknown"},
 					{Key: "output", Value: bson.D{
 						{Key: "count", Value: bson.D{{Key: "$sum", Value: 1}}},

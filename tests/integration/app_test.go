@@ -28,6 +28,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 // fakeJob describes one posting served by the fake portal and the LLM answer for it.
@@ -476,6 +479,63 @@ func TestJobScraper(t *testing.T) {
 		}
 		for _, j := range fakeJobs {
 			assert.Equal(t, float64(1), counts[j.category], "count for category %s", j.category)
+		}
+	})
+
+	t.Run("Unknown Company Size", func(t *testing.T) {
+		// The LLM writes 0 when a posting does not state the size; such a job must count
+		// as Unknown, not as Small. Inserted directly to keep the scrape fixtures unchanged.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		_, err = mc.Database("jobsdb_test").Collection("jobs").InsertOne(ctx, bson.M{
+			"title":             "Unknown Size Engineer",
+			"company":           "Mystery AG",
+			"url":               upstream.URL + "/unknown-size",
+			"companySize":       0,
+			"yearsOfExperience": 0,
+			"jobCategories":     []string{"SOFTWARE_DEVELOPER"},
+			"postingDate":       time.Date(2024, 10, 22, 0, 0, 0, 0, time.UTC),
+		})
+		require.NoError(t, err)
+
+		var dist []struct {
+			SizeCategory string  `json:"sizeCategory"`
+			Count        int     `json:"count"`
+			Percentage   float64 `json:"percentage"`
+		}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/company-size-distribution", &dist))
+		t.Logf("company size distribution: %+v", dist)
+		got := map[string]int{}
+		for _, d := range dist {
+			got[d.SizeCategory] = d.Count
+		}
+		// fakeJobs: 500 (Large), 200 and 100 (Medium); the inserted job is Unknown.
+		assert.Equal(t, map[string]int{"Large": 1, "Medium": 2, "Unknown": 1}, got)
+
+		var small []map[string]interface{}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/companies-by-size/small", &small))
+		assert.Empty(t, small, "companySize 0 must not count as a small company")
+
+		var companies []map[string]interface{}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/companies-by-size", &companies))
+		for _, c := range companies {
+			if c["company"] == "Mystery AG" {
+				assert.Nil(t, c["companySize"], "unknown size is reported as null")
+			}
+		}
+
+		// The other pipelines that drop unknown values must still run on MongoDB.
+		for _, path := range []string{
+			"avg-experience-by-category",
+			"skills-by-experience-level",
+			"benefits-by-company-size",
+			"job-categories-by-company-size",
+			"avg-salary-by-education",
+			"dev/cohort/senior/summary",
+			"dev/cohort/dev/experience",
+		} {
+			assert.NoError(t, getJSON(client, baseURL+"/api/v1/stats/"+path, nil), path)
 		}
 	})
 }
