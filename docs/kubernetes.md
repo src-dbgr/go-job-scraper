@@ -64,6 +64,10 @@ Grafana is not part of the Kubernetes setup; use docker compose for the dashboar
    `kubectl apply -n job-scraper -f deployments/kubernetes/secrets.yaml`.
 
    - `API_TOKEN` is **required**: the pod does not start without it.
+   - Job alerts are optional: add `ALERTS_NTFY_TOPIC` (and `ALERTS_NTFY_TOKEN`) and/or
+     `ALERTS_WEBHOOK_URL` (and `ALERTS_WEBHOOK_SECRET`) to `app-secrets`, e.g.
+     `--from-literal=ALERTS_NTFY_TOPIC="jobs-$(openssl rand -hex 12)"`. Missing keys keep
+     the channel off. The profiles live in `configs/config.yaml` (see the README).
    - `CONNECTION_STRING` points at the Service `mongodb` of the single MongoDB pod
      (`mongodb-0.mongodb:27017` is equivalent). The root credentials authenticate against
      the `admin` database; URL-encode special characters in the password.

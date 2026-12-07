@@ -197,8 +197,8 @@ startup with a message naming the key.
 | `openai.presence_penalty` | `OPENAI_PRESENCE_PENALTY` | `0` | Sent only if not 0 |
 | `alerts.profiles` | (file only) | `[]` | Saved searches; empty = no alerts. See [Job alerts](#job-alerts) |
 | `alerts.max_items` | `ALERTS_MAX_ITEMS` | `10` | Jobs listed per message (1..50); more are summed up as "and N more" |
-| `alerts.timeout` | `ALERTS_TIMEOUT` | `10s` | Per HTTP attempt of a channel, >= `1s` |
-| `alerts.max_attempts` | `ALERTS_MAX_ATTEMPTS` | `3` | 1..10 attempts per message and channel; network errors, 429 and 5xx are retried, other 4xx not |
+| `alerts.timeout` | `ALERTS_TIMEOUT` | `5s` | Per HTTP attempt of a channel, >= `1s`; `timeout × max_attempts` must not exceed 30 s |
+| `alerts.max_attempts` | `ALERTS_MAX_ATTEMPTS` | `3` | 1..10 attempts per message and channel; what is retried depends on the channel (see [Job alerts](#job-alerts)) |
 | `alerts.ntfy.url` | `ALERTS_NTFY_URL` | `https://ntfy.sh` | ntfy server (ntfy.sh or self-hosted) |
 | `alerts.ntfy.topic` | `ALERTS_NTFY_TOPIC` | empty | ntfy topic (1-64 of `A-Za-z0-9_-`); empty = ntfy off |
 | — | `ALERTS_NTFY_TOKEN` | unset | ntfy access token, sent as `Authorization: Bearer`; **env only**, a key in the file is rejected |
@@ -284,7 +284,7 @@ alerts:
       categories: [BACKEND_DEVELOPER, SOFTWARE_DEVELOPER]
       mustSkills: [golang]             # all required
       anySkills: [Kubernetes, AWS]     # at least one
-      locations: [Zurich, Winterthur]  # substring of the location
+      locations: [Zurich, Winterthur]  # whole words of the location
       workModel: [hybrid, remote]      # onsite, hybrid, remote
       salaryMinCHF: 120000             # yearly, structured CHF salary
       includeWithoutSalary: true       # also jobs without a structured CHF salary
@@ -303,9 +303,12 @@ a job must pass every key that is set. Within a list one entry suffices, except
 - Skills are compared by their canonical name from the skill taxonomy, against the job's
   `mustSkills` and `optionalSkills`: `golang` finds `Go`, `k8s` finds `Kubernetes`,
   `Java 17` finds `Java`; case is ignored.
-- `locations` and `keywords` are plain substrings (no regular expression, every character
-  is literal), case and common accents ignored: `Zurich` finds `Zürich`, `geneve` finds
-  `Genève`. `keywords` look at the title and the title as published on the portal.
+- `locations` and `keywords` are plain text (no regular expression, every character is
+  literal); case and common accents are ignored and Unicode is normalised (NFC):
+  `Zurich` finds `Zürich`, `geneve` finds `Genève`. `locations` must match whole words
+  (`Bern` finds `3018 Bern-Bümpliz`, not `Bernex`; `St. Gallen` works), `keywords` any
+  part of the title or of the title as published on the portal (`engineer` finds
+  `Engineering Manager`).
 - `workModel`: jobs processed before `workModel` existed count as `remote` if their
   `remote` flag is set, otherwise as unknown (no match).
 - `salaryMinCHF` compares with the upper bound of the structured salary (`salaryMax`, else
@@ -317,7 +320,7 @@ a job must pass every key that is set. Within a list one entry suffices, except
 
 - **ntfy** ([ntfy.sh](https://ntfy.sh) or a self-hosted server): set `ALERTS_NTFY_TOPIC`
   (and `ALERTS_NTFY_URL` for your own server). The app publishes with ntfy's JSON API; for a
-  single job, tapping the notification opens the posting. Subscribe to the topic in the
+  single job with an http(s) link, tapping the notification opens the posting. Subscribe to the topic in the
   ntfy app or at `https://ntfy.sh/<topic>`.
   **Topics without access control are public:** anyone who knows or guesses the name can
   read your alerts. Use a long random topic name (e.g.
@@ -336,8 +339,10 @@ a job must pass every key that is set. Within a list one entry suffices, except
              "link": "https://www.jobs.ch/de/stellenangebote/detail/.../"}]}
   ```
 
-Every request carries an `Idempotency-Key` header (the same for the same profile and jobs),
-so a receiver can drop a message delivered twice. Secrets are read from the environment
+Every webhook request carries an `Idempotency-Key` header (the same for the same profile,
+jobs and test flag), so a receiver can drop a message delivered twice after a retry. ntfy
+ignores the header; ntfy requests are therefore retried only where nothing was published
+(see below). Secrets are read from the environment
 only; a `token` or `secret` key in `config.yaml` is rejected. Example ntfy message (invented
 jobs):
 
@@ -353,19 +358,35 @@ jobs):
 
 With more than `alerts.max_items` matches the list ends with "… and N more".
 
-**Delivery and failures.** The channels use their own HTTP client (`alerts.timeout` per
-attempt, `alerts.max_attempts`, the User-Agent and backoff of `http_client`): network
-errors, 429 and every 5xx are retried, other 4xx are not. A message that still fails is
-logged and counted (`jobscraper_alerts_sent_total{result="error"}`); the run itself is not
-affected and keeps its status. A failed message is not sent again later. The alerts of a
-run get at most 30 s (10 s once a shutdown has begun).
+**Delivery and failures.** Each channel has its own HTTP client (`alerts.timeout` per
+attempt, `alerts.max_attempts`, the User-Agent and backoff of `http_client`). Redirects
+are not followed: a 3xx is an error ("redirect not followed; configure the final URL").
+Logs and errors show only scheme and host of a channel URL, never path or query.
 
-**Each job is reported once per profile.** Reported jobs are recorded in the MongoDB
-collection `alerts_sent` (`profile`, `url`, `sentAt`; unique per profile and URL, removed
-by a TTL index after 90 days), so restarts, a second instance or a job saved again (e.g.
-after it was deleted) do not alert twice. If no channel could send a message, its records
-are removed again. Jobs updated by `normalize` or `reprocess` are not new and never
-alerted.
+- Webhook: network errors (also timeouts), 429 and every 5xx are retried; other 4xx not.
+- ntfy: only connection errors before anything was sent, 429 and 503 are retried. A timeout
+  or another 5xx after the request reached the server is not retried, so that a message
+  is never pushed twice.
+
+A message that still fails is logged and counted
+(`jobscraper_alerts_sent_total{result="error"}`); the run itself is not affected and keeps
+its status. The alerts of a run may take 30 s in all: every profile with matches gets an
+equal share of what is left, at least 5 s, and its channels are sent to in parallel, so a
+hanging channel cannot starve the other profiles. `alerts.timeout × alerts.max_attempts`
+must fit in the 30 s (checked at startup). Once a shutdown has begun, alerts still running
+end at the latest 10 s after it began.
+
+**Each job is reported at most once per profile and channel.** Reported jobs are recorded
+in the MongoDB collection `alerts_sent` (`profile`, `channel`, `url`, `sentAt`; unique per
+profile, channel and URL, removed by a TTL index after 90 days), so restarts, a second
+instance or a job saved again (e.g. after it was deleted) do not alert twice. The records
+are written before sending; if a channel fails, its records are removed again, the others
+stay. **Nothing is delivered later:** a message that failed on a channel is lost for that
+channel (only the log and the metric tell), unless the same jobs are saved as new again.
+If MongoDB does not answer within 3 s, the message is sent without records (a rare
+duplicate is preferred to a lost alert). Jobs updated by `normalize` or `reprocess` are not
+new and never alerted. The unique index of the first version (`uniq_profile_url`, without
+channel) is dropped at startup.
 
 **Trying out a profile.** `job-scraper alerts test --profile NAME [--dry-run] [--days N]`
 checks the stored jobs first seen in the last N days (default 7) against the profile and

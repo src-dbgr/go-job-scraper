@@ -57,6 +57,32 @@ spec:
             secretKeyRef:
               name: app-secrets
               key: API_TOKEN
+        # Job alerts (optional): a missing key leaves the variable unset, which keeps
+        # the channel off. Topic and webhook URL may act as secrets, so they live here too.
+        - name: ALERTS_NTFY_TOPIC
+          valueFrom:
+            secretKeyRef:
+              name: app-secrets
+              key: ALERTS_NTFY_TOPIC
+              optional: true
+        - name: ALERTS_NTFY_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: app-secrets
+              key: ALERTS_NTFY_TOKEN
+              optional: true
+        - name: ALERTS_WEBHOOK_URL
+          valueFrom:
+            secretKeyRef:
+              name: app-secrets
+              key: ALERTS_WEBHOOK_URL
+              optional: true
+        - name: ALERTS_WEBHOOK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: app-secrets
+              key: ALERTS_WEBHOOK_SECRET
+              optional: true
         envFrom:
         - configMapRef:
             name: app-config
