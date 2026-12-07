@@ -97,6 +97,8 @@ type ScraperService struct {
 	// locks holds a lease per running scrape and tells whether a maintenance command
 	// holds its lock (nil = no locks); see WithLocks.
 	locks storage.Locker
+	// newJobs gets the jobs each run saved (nil = nobody); see WithNewJobsHandler.
+	newJobs NewJobsHandler
 
 	// base is the app-wide context; every run is cancelled when it ends or Shutdown is called.
 	base       context.Context

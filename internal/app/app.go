@@ -75,6 +75,9 @@ func New(ctx context.Context) (*App, error) {
 	if locks, ok := store.(storage.Locker); ok {
 		serviceOpts = append(serviceOpts, services.WithLocks(locks))
 	}
+	if opt := alertsOption(cfg, store); opt != nil {
+		serviceOpts = append(serviceOpts, opt)
+	}
 	scraperService := services.NewScraperService(ctx, store, processor, cfg.ScrapeRunTimeout, serviceOpts...)
 
 	sched, err := initScheduler(ctx, scraperService, scrapers, cfg)

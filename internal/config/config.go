@@ -229,7 +229,7 @@ func LoadConfig() (*Config, error) {
 		config.Scrapers[name] = cfg
 	}
 
-	if config.Alerts.Profiles, err = loadAlertProfiles(v, config.Scrapers); err != nil {
+	if config.Alerts, err = loadAlerts(v, config.Scrapers); err != nil {
 		return nil, err
 	}
 

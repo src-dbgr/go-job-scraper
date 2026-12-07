@@ -64,6 +64,8 @@ type runCounters struct {
 	panics       atomic.Int64 // jobs whose processing panicked
 
 	seen seenURLs // stored jobs found again, whose lastSeen is still to be updated
+
+	savedList savedJobs // jobs saved, for the new-jobs handler
 }
 
 // count adds one job with outcome result to n and to the job results metric.

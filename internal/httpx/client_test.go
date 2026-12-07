@@ -197,6 +197,33 @@ func TestDoDoesNotRetry404(t *testing.T) {
 	}
 }
 
+func TestRetryServerErrorsRetries500(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) == 1 {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		}))
+		opts := fastOptions()
+		opts.RetryServerErrors = all
+		resp, err := get(t, context.Background(), New(opts), srv.URL)
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeBody(t, resp)
+		want, wantCalls := http.StatusInternalServerError, int32(1)
+		if all {
+			want, wantCalls = http.StatusOK, 2
+		}
+		if resp.StatusCode != want || calls.Load() != wantCalls {
+			t.Errorf("RetryServerErrors=%v: status %d after %d calls, want %d after %d",
+				all, resp.StatusCode, calls.Load(), want, wantCalls)
+		}
+	}
+}
+
 func TestDoRetriesNetworkErrors(t *testing.T) {
 	var calls atomic.Int32
 	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {

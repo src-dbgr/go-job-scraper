@@ -102,9 +102,10 @@ func (c *Client) ensureIndexes(ctx context.Context) error {
 	// prevent the other indexes.
 	var errs []error
 	for coll, indexes := range map[string][]mongo.IndexModel{
-		jobsCollection:    jobIndexes(),
-		sourcesCollection: sourceIndexes(),
-		locksCollection:   lockIndexes(),
+		jobsCollection:       jobIndexes(),
+		sourcesCollection:    sourceIndexes(),
+		locksCollection:      lockIndexes(),
+		alertsSentCollection: alertsSentIndexes(),
 	} {
 		for _, model := range indexes {
 			name, err := c.db.Collection(coll).Indexes().CreateOne(ctx, model)
