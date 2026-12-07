@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"job-scraper/internal/alerts"
 	"job-scraper/internal/app"
 
 	"github.com/stretchr/testify/assert"
@@ -183,6 +184,24 @@ func TestJobAlerts(t *testing.T) {
 	assert.Equal(t, int64(4), sent, "go-dev: 1 job, it-all: 3 jobs")
 	assertTTLIndex(ctx, t, db)
 
+	// The CLI: a dry run lists the stored matches and sends nothing; without it, one
+	// test message goes to each channel and nothing is recorded.
+	var out strings.Builder
+	require.NoError(t, app.RunAlertTest(ctx, alerts.TestOptions{Profile: "go-dev", Days: 7, DryRun: true}, &out))
+	assert.Contains(t, out.String(), "Profile go-dev: 1 of 3 jobs first seen since")
+	assert.Contains(t, out.String(), "- Software Engineer – Tech Corp, Zürich")
+	assert.Len(t, ntfy.got(), 2, "dry run sent nothing")
+	out.Reset()
+	err = app.RunAlertTest(ctx, alerts.TestOptions{Profile: "it-all", Days: 7}, &out)
+	require.Error(t, err, "the webhook fails")
+	assert.Contains(t, err.Error(), "webhook: status 500")
+	require.Len(t, ntfy.got(), 3, "the test message reached ntfy")
+	assert.Equal(t, "[Test] 3 new jobs for it-all", ntfy.got()[2].body["title"])
+	sent, err = db.Collection("alerts_sent").CountDocuments(ctx, bson.D{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(4), sent, "a test message is not recorded")
+	hookBefore := len(hook.got())
+
 	// Second instance on the same database, after the stored jobs were dropped: the
 	// run saves the same jobs again as new, but they were reported already.
 	_, err = db.Collection("jobs").DeleteMany(ctx, bson.D{})
@@ -196,8 +215,8 @@ func TestJobAlerts(t *testing.T) {
 	saved, err := db.Collection("jobs").CountDocuments(ctx, bson.D{})
 	require.NoError(t, err)
 	assert.Equal(t, int64(len(fakeJobs)), saved, "the second run saved the jobs again")
-	assert.Len(t, ntfy.got(), 2, "no second alert for jobs already reported")
-	assert.Len(t, hook.got(), 4, "no second webhook attempt either")
+	assert.Len(t, ntfy.got(), 3, "no second alert for jobs already reported")
+	assert.Len(t, hook.got(), hookBefore, "no second webhook attempt either")
 }
 
 // assertTTLIndex checks that alerts_sent expires its records after 90 days.
