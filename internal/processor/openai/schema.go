@@ -76,6 +76,12 @@ func jobSchemaProperties(categories []string) orderedSchema {
 		{"yearsOfExperience", map[string]interface{}{"type": "integer"}},
 		{"educationLevel", stringField()},
 		{"salary", stringField()},
+		// The salary as stated (amounts per salaryPeriod); parser.AnnualSalary turns it
+		// into models.Job.SalaryMin/SalaryMax per year. 0 / "" = not stated.
+		{"salaryAmountMin", map[string]interface{}{"type": "number"}},
+		{"salaryAmountMax", map[string]interface{}{"type": "number"}},
+		{"salaryCurrency", enumField(parser.SalaryCurrencies)},
+		{"salaryPeriod", enumField(parser.SalaryPeriods)},
 		{"benefits", listField(stringField())},
 		{"companySize", map[string]interface{}{"type": "integer"}},
 		{"isActive", map[string]interface{}{"type": "boolean"}},

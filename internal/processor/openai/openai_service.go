@@ -285,7 +285,7 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 	}
 
 	raw := []byte(extractJSONFromContent(content))
-	job, err := p.jobParser.ParseJob(raw)
+	job, err := p.jobParser.ParseJobFrom(raw, posting)
 	if err != nil {
 		p.countError(errKindParse)
 		p.logUnusableResponse(err, content)
