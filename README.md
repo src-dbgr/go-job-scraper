@@ -243,7 +243,9 @@ Jobs stored before this change are not rewritten. The skill endpoints
 
 Base path `/api/v1` (except `/health`). All responses are JSON; errors are
 `{"error": "...", "code": "..."}`. Behaviour, status codes and examples:
-[docs/api.md](docs/api.md).
+[docs/api.md](docs/api.md). Machine-readable contract (OpenAPI 3.1, parameters and response
+schemas, usable for generated clients): [docs/openapi.yaml](docs/openapi.yaml); a unit test
+keeps its paths in line with the registered routes.
 
 | Method | Path | Parameters | Returns |
 |--------|------|------------|---------|

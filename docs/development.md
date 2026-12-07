@@ -71,6 +71,10 @@ and a display name.
    methods are then protected by the API token automatically.
 3. Add a route test and a row in the README API table (and details in `docs/api.md` if the
    endpoint takes parameters).
+4. Describe it in `docs/openapi.yaml` (path, parameters, response schema; reuse the
+   components). `TestOpenAPISpecMatchesRoutes` fails until route and spec match. Lint the
+   spec with `docker run --rm -v "$PWD/docs:/spec:ro" redocly/cli lint /spec/openapi.yaml`
+   (the warnings `operation-4xx-response` for parameterless GET endpoints are expected).
 
 ## Adding a metric
 
