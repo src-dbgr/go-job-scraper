@@ -2,8 +2,14 @@ package scraper
 
 import (
 	"context"
+	"errors"
 	"job-scraper/internal/models"
 )
+
+// ErrAbortRun marks an error that ends the whole run, not just one page: the caller
+// keeps the jobs returned with it but requests no further pages and reports the run as
+// failed. Scraper-specific errors wrap it (e.g. jobsch.ErrTooManyFailures).
+var ErrAbortRun = errors.New("scrape run aborted")
 
 // Scraper ist das Basis-Interface für alle Scraper
 type Scraper interface {

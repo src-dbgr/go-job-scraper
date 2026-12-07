@@ -178,13 +178,23 @@ GRAFANA_ADMIN_PASSWORD=admin
 ```
 
 4. Configure application settings if required in `config.yaml`:
+
+> **Breaking change:** `scrape_run_timeout` is now a required key. A custom
+> `config.yaml` without it fails at startup with
+> `required configuration field missing: scrape_run_timeout`. Add it (the shipped
+> default is `2h`) or set `SCRAPE_RUN_TIMEOUT`. The value needs a unit (`90m`, `2h`);
+> a bare number is rejected.
+
 ```yaml
 api:
   port: 8080  # Default port, overwritten by env var
+  token: ""   # optional bearer token for POST endpoints; set API_TOKEN instead
 
 mongodb:
   uri: mongodb://localhost:27018  # override with MONGODB_URI
   database: jobsdb                # override with MONGODB_DATABASE
+
+scrape_run_timeout: 2h  # required; deadline of every scrape run (SCRAPE_RUN_TIMEOUT)
 
 scrapers:
   jobsch:
