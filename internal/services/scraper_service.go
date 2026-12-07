@@ -133,15 +133,44 @@ type pageScraper interface {
 // The run ends early when ctx or the service's base context is cancelled; after Shutdown
 // it returns ErrShuttingDown without doing any work.
 func (s *ScraperService) ExecuteScraping(ctx context.Context, scr scraper.Scraper, pages int) (*ScrapingResult, error) {
-	result := &ScrapingResult{Status: "Running"}
-
 	ctx, endRun, err := s.beginRun(ctx)
 	if err != nil {
-		result.Status = "Failed"
-		result.Error = err
-		return result, err
+		return &ScrapingResult{Status: "Failed", Error: err}, err
 	}
 	defer endRun()
+	return s.run(ctx, scr, pages)
+}
+
+// StartScraping registers a run synchronously and executes it in the background, so the
+// caller knows whether the run was accepted before it answers. It returns ErrShuttingDown
+// (and no wait func) once Shutdown has been called. Otherwise wait blocks until the run
+// has ended and returns what ExecuteScraping would have returned; it may be called more
+// than once. The run ends early when ctx or the service's base context is cancelled.
+func (s *ScraperService) StartScraping(ctx context.Context, scr scraper.Scraper, pages int) (wait func() (*ScrapingResult, error), err error) {
+	runCtx, endRun, err := s.beginRun(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var (
+		result *ScrapingResult
+		runErr error
+		done   = make(chan struct{})
+	)
+	go func() {
+		defer close(done)
+		defer endRun()
+		result, runErr = s.run(runCtx, scr, pages)
+	}()
+	return func() (*ScrapingResult, error) {
+		<-done
+		return result, runErr
+	}, nil
+}
+
+// run executes a run registered by beginRun; ctx is the run's context.
+func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int) (*ScrapingResult, error) {
+	result := &ScrapingResult{Status: "Running"}
 
 	existingURLs, err := s.storage.GetExistingURLs(ctx)
 	if err != nil {

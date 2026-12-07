@@ -385,3 +385,50 @@ func TestCancelDuringLastPageReportsCancelled(t *testing.T) {
 		t.Fatal("run did not return within 1s after cancel")
 	}
 }
+
+func TestStartScrapingRunsInBackground(t *testing.T) {
+	before := runtime.NumGoroutine()
+
+	svc := NewScraperService(context.Background(), &fakeStorage{}, quickProcessor{})
+	wait, err := svc.StartScraping(context.Background(), &fakePageScraper{perPage: 3}, 2)
+	if err != nil {
+		t.Fatalf("StartScraping: %v", err)
+	}
+	res, err := wait()
+	if err != nil || res.Status != "Completed" || res.ProcessedJobs != 6 {
+		t.Fatalf("want Completed with 6 jobs, got %+v, %v", res, err)
+	}
+	// wait may be called again and returns the same result.
+	if again, _ := wait(); again != res {
+		t.Fatalf("second wait returned %+v, want %+v", again, res)
+	}
+	waitForGoroutines(t, before)
+}
+
+func TestStartScrapingShutdown(t *testing.T) {
+	before := runtime.NumGoroutine()
+
+	svc, proc := newTestService(context.Background())
+	wait, err := svc.StartScraping(context.WithoutCancel(context.Background()), &fakePageScraper{perPage: 500}, 3)
+	if err != nil {
+		t.Fatalf("StartScraping: %v", err)
+	}
+	<-proc.started
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	// Shutdown waits for the background run too.
+	if err := svc.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	res, err := wait()
+	if !errors.Is(err, ErrShuttingDown) || res.Status != "Cancelled" {
+		t.Fatalf("want Cancelled with ErrShuttingDown, got %+v, %v", res, err)
+	}
+
+	wait, err = svc.StartScraping(context.Background(), &fakePageScraper{perPage: 1}, 1)
+	if !errors.Is(err, ErrShuttingDown) || wait != nil {
+		t.Fatalf("want ErrShuttingDown and no wait func after Shutdown, got %v", err)
+	}
+	waitForGoroutines(t, before)
+}
