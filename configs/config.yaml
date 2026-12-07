@@ -42,6 +42,19 @@ scrape_failure_threshold: 0.2  # override with SCRAPE_FAILURE_THRESHOLD
 # job ends the run as CompletedWithErrors, never as Failed.
 scrape_failure_min_jobs: 5     # override with SCRAPE_FAILURE_MIN_JOBS
 
+# A job counts as no longer listed once no scrape run has found it among its search
+# hits (lastSeen) for this long: GET /api/v1/jobs?active=... and
+# /api/v1/stats/listing-duration derive it at query time, nothing is overwritten.
+# Whole days (7d) or a duration with unit (36h), at least 1h. 7d tolerates a few days
+# of failed or paused runs (scrapers run every 6 h) without wrongly delisting jobs.
+# Only the scraped search pages are seen: see listing_safe_page_margin below.
+listing_stale_after: 7d  # override with LISTING_STALE_AFTER
+# A job not seen for listing_stale_after only counts as delisted if it was last seen on
+# a page at least this many pages before the last page a scheduled run scrapes
+# (lastSeenPage <= default_pages - 1 - margin, per scraper); otherwise, or on an unknown
+# page, it is "uncertain": it may just have slid beyond the scraped pages. 0..100.
+listing_safe_page_margin: 1  # override with LISTING_SAFE_PAGE_MARGIN
+
 scrapers:
   jobsch:
     base_url: https://www.jobs.ch/api/v1

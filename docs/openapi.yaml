@@ -115,12 +115,15 @@ paths:
       summary: One page of jobs, without `description`
       description: |
         Ties are ordered by `_id`. Invalid or repeated parameters return 400. Use
-        `GET /api/v1/jobs/{id}` for the full document.
+        `GET /api/v1/jobs/{id}` for the full document. With `active`, `X-Total-Count`
+        counts the matching jobs; jobs without `lastSeen` match no `active` value and sort
+        last with `-lastSeen`/`-firstSeen`.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Skip'
         - $ref: '#/components/parameters/Offset'
         - $ref: '#/components/parameters/JobSort'
+        - $ref: '#/components/parameters/JobActive'
       responses:
         '200':
           description: Page of jobs (the field `description` is left out)
@@ -571,6 +574,46 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LocationCount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/new-postings-per-day:
+    get:
+      operationId: getNewPostingsPerDay
+      tags: [Statistics]
+      summary: Jobs per calendar day (Europe/Zurich) on which a scrape run first found them
+      description: |
+        Grouped by `firstSeen`, not by the posting date the LLM read from the ad. Jobs
+        without `firstSeen` are left out. Oldest first.
+      responses:
+        '200':
+          $ref: '#/components/responses/DayCountList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/listing-duration:
+    get:
+      operationId: getListingDuration
+      tags: [Statistics]
+      summary: How long safely delisted jobs stayed listed (median, p75, p90 in days)
+      description: |
+        `lastSeen - firstSeen` of the safely delisted jobs (see `active=false` on
+        `GET /api/v1/jobs`) with `since <= lastSeen < cutoff`, overall and per category (a
+        job counts in each of its categories; most jobs first). MongoDB groups the
+        durations into 0.1-day buckets; the percentiles are interpolated between the
+        closest ranks and rounded to one decimal, `null` without jobs. Uncertain,
+        seen-once and left-censored jobs are only counted (the first class that applies).
+      parameters:
+        - $ref: '#/components/parameters/ListingWindow'
+      responses:
+        '200':
+          description: Listing durations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingDuration'
         '400':
           $ref: '#/components/responses/BadRequest'
         '500':
@@ -1070,11 +1113,38 @@ components:
       name: sort
       in: query
       required: false
-      description: '`-postingDate` = newest first, `postingDate` = oldest first; at most once.'
+      description: Date field to sort by; a leading `-` = newest first, none = oldest first; at most once.
       schema:
         type: string
-        enum: [-postingDate, postingDate]
+        enum: [-postingDate, postingDate, -lastSeen, lastSeen, -firstSeen, firstSeen]
         default: -postingDate
+    JobActive:
+      name: active
+      in: query
+      required: false
+      description: |
+        Listing status, derived at query time; at most once. `true`: `lastSeen` within
+        `listing_stale_after` of now. `false`: not seen since, and last seen well inside
+        the scraped search pages (`lastSeenPage <= default_pages - 1 -
+        listing_safe_page_margin` of its scraper), so most likely taken offline.
+        `uncertain`: not seen since, but last seen near the end of the scraped pages, on
+        an unknown page or by an unknown scraper. Without the parameter: all jobs.
+      schema:
+        type: string
+        enum: ['true', 'false', uncertain]
+    ListingWindow:
+      name: window
+      in: query
+      required: false
+      description: |
+        Only jobs last seen within this span before the cutoff. Whole days (`90d`) or a
+        Go duration with unit (`36h`), between 1 day and 3650 days; a bare number is
+        rejected (400). At most once.
+      schema:
+        type: string
+        pattern: '^([1-9][0-9]*d|([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$'
+        default: 180d
+        examples: [180d, 30d, 72h]
     JobId:
       name: id
       in: path
@@ -1492,6 +1562,97 @@ components:
           description: Spoken languages, English names
           items:
             type: string
+        source:
+          type: string
+          description: Key of the scraper that found the job (e.g. `jobsch`); missing for old jobs until `backfill-seen`
+          examples: [jobsch]
+        firstSeen:
+          type: string
+          format: date-time
+          description: When a scrape run first found the job among its search hits (UTC); missing for old jobs until `backfill-seen`
+        lastSeen:
+          type: string
+          format: date-time
+          description: When a scrape run last found the job among its search hits (UTC); missing until a run finds it (old jobs)
+        lastSeenPage:
+          type: integer
+          minimum: 1
+          description: Search page (1 = first) of the sighting in `lastSeen`; missing if unknown
+
+    DurationStats:
+      type: object
+      required: [count, medianDays, p75Days, p90Days]
+      properties:
+        count:
+          type: integer
+          minimum: 0
+          description: Jobs in the percentiles
+        medianDays:
+          type: [number, 'null']
+        p75Days:
+          type: [number, 'null']
+        p90Days:
+          type: [number, 'null']
+
+    CategoryDuration:
+      allOf:
+        - $ref: '#/components/schemas/DurationStats'
+        - type: object
+          required: [category]
+          properties:
+            category:
+              type: string
+
+    ListingDuration:
+      allOf:
+        - $ref: '#/components/schemas/DurationStats'
+        - type: object
+          required: [staleAfterDays, windowDays, since, cutoff, uncertain, seenOnce, leftCensored, byCategory]
+          properties:
+            staleAfterDays:
+              type: number
+              description: '`listing_stale_after` in days'
+            windowDays:
+              type: number
+              description: The `window` parameter in days
+            since:
+              type: string
+              format: date-time
+              description: Lower bound of `lastSeen` (cutoff - window)
+            cutoff:
+              type: string
+              format: date-time
+              description: Jobs last seen before it are not listed any more (now - `listing_stale_after`)
+            uncertain:
+              type: integer
+              minimum: 0
+              description: Not seen since `cutoff`, but last seen near the end of the scraped pages or on an unknown page; maybe still online
+            seenOnce:
+              type: integer
+              minimum: 0
+              description: Delisted with `lastSeen = firstSeen` (found by one run only); duration unknown
+            leftCensored:
+              type: integer
+              minimum: 0
+              description: Delisted, but `postingDate` more than two days before `firstSeen`; online before the runs first saw it
+            byCategory:
+              type: array
+              items:
+                $ref: '#/components/schemas/CategoryDuration'
+      example:
+        staleAfterDays: 7
+        windowDays: 180
+        since: '2026-06-03T18:00:00Z'
+        cutoff: '2026-11-30T18:00:00Z'
+        uncertain: 57
+        seenOnce: 12
+        leftCensored: 140
+        count: 380
+        medianDays: 16.3
+        p75Days: 24.8
+        p90Days: 33.1
+        byCategory:
+          - {category: SOFTWARE_DEVELOPER, count: 211, medianDays: 17.0, p75Days: 25.5, p90Days: 34.2}
 
     JobUrlSet:
       type: object

@@ -1,0 +1,55 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "firstSeen": {
+              "$type": "date"
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": {
+              "$dateToString": {
+                "format": "%Y-%m-%d",
+                "date": "$firstSeen",
+                "timezone": "Europe/Zurich"
+              }
+            },
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$project": {
+            "day": "$_id",
+            "count": {
+              "$numberInt": "1"
+            },
+            "_id": {
+              "$numberInt": "0"
+            }
+          }
+        },
+        {
+          "$sort": {
+            "day": {
+              "$numberInt": "1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

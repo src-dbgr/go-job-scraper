@@ -17,7 +17,7 @@ import (
 
 // newStatsTestAPI wires the real statistics services over the fake storage.
 func newStatsTestAPI(st *fakeStorage) *API {
-	return NewAPI(nil, st, nil, nil, services.NewStatsServices(st), Options{})
+	return NewAPI(nil, st, nil, nil, services.NewStatsServices(st, testListing), Options{})
 }
 
 // decodeError checks that rec holds a JSON error body and returns it.
@@ -55,7 +55,7 @@ func TestErrorResponsesAreJSON(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &fakeStorage{}
-			a := NewAPI(nil, st, nil, nil, services.NewStatsServices(st), Options{Token: tc.token})
+			a := NewAPI(nil, st, nil, nil, services.NewStatsServices(st, testListing), Options{Token: tc.token})
 			rec := httptest.NewRecorder()
 			a.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
 			if rec.Code != tc.wantStatus {

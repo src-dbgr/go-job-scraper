@@ -199,7 +199,7 @@ func (s *JobsChScraper) ScrapePage(ctx context.Context, page int, skipURLs map[s
 		detailURL := s.jobFetcher.JobURL(jobData.JobID)
 		if skipURLs != nil && skipURLs[detailURL] {
 			skipped++
-			observer.KnownSkipped()
+			observer.KnownSkipped(detailURL)
 			continue
 		}
 

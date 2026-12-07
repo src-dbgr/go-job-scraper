@@ -39,16 +39,28 @@ number of all jobs.
 |-----------|--------|---------|
 | `limit` | 1..500 | 50 |
 | `skip` or `offset` | >= 0 (not both) | 0 |
-| `sort` | `-postingDate` (newest first) or `postingDate` | `-postingDate` |
+| `sort` | `postingDate`, `lastSeen` or `firstSeen`; with a leading `-` newest first | `-postingDate` |
+| `active` | `true`: still listed (`lastSeen` within `listing_stale_after` of now); `false`: safely delisted; `uncertain`: not seen lately, but last seen near the end of the scraped pages or on an unknown page (see README, "Listing lifecycle") | all jobs |
 
-Invalid or repeated parameters return 400. Ties are ordered by `_id`.
+Invalid or repeated parameters return 400. Ties are ordered by `_id`. With `active`,
+`X-Total-Count` counts the matching jobs. Jobs without `lastSeen` (stored before it
+existed, or old jobs never found again) match no `active` value, and sort last
+with `-lastSeen`/`-firstSeen`.
+
+```bash
+# jobs taken offline (not seen for listing_stale_after, last seen well inside the
+# scraped pages), most recently seen first
+curl -i "http://127.0.0.1:8080/api/v1/jobs?active=false&sort=-lastSeen&limit=20"
+```
 
 ```bash
 curl -i "http://127.0.0.1:8080/api/v1/jobs?limit=100&skip=200"
 ```
 
 Each job carries `url` (the portal API URL, the unique key) and `link` (the public posting
-page on jobs.ch or jobup.ch).
+page on jobs.ch or jobup.ch), and, once scraped or backfilled, `source` (scraper key),
+`firstSeen` and `lastSeen` (UTC; when a scrape run first and last found it among its
+search hits). `isActive` is the value the LLM read from the ad, not the listing status.
 
 ### `GET /api/v1/jobs/{id}` and `/api/v1/jobs/urls`
 
@@ -147,3 +159,54 @@ job at all, `direction` is `"unknown"` and `deltaPp` (and that window's share) i
 ```bash
 curl "http://127.0.0.1:8080/api/v1/stats/dev/skill-movers?months=12"
 ```
+
+### `GET /api/v1/stats/new-postings-per-day`
+
+Jobs per calendar day in Europe/Zurich (as posting dates are normalised) of `firstSeen`,
+the day a scrape run first found them, oldest first. Unlike `/stats/job-postings-per-day`
+(by `postingDate`, as the LLM read it from the ad) it does not depend on the ad's stated
+date. Jobs without `firstSeen` are left out.
+
+```json
+[{"day": "2026-12-06", "count": 41}, {"day": "2026-12-07", "count": 37}]
+```
+
+### `GET /api/v1/stats/listing-duration`
+
+How long jobs stayed listed: `lastSeen - firstSeen` in days, for the jobs that are safely
+delisted (see `active=false`) and were last seen within `window` before `cutoff`
+(`since <= lastSeen < cutoff`, `cutoff` = now − `listing_stale_after`). Overall and per
+category (a job counts in each of its categories; most jobs first). MongoDB groups the
+durations into 0.1-day buckets; median, 75th and 90th percentile are interpolated
+between the closest ranks of that histogram and rounded to one decimal; they are `null`
+without jobs.
+
+| Parameter | Values | Default |
+|-----------|--------|---------|
+| `window` | whole days (`90d`) or a duration with unit (`36h`), 1d..3650d | `180d` |
+
+```bash
+curl "http://127.0.0.1:8080/api/v1/stats/listing-duration?window=90d"
+```
+
+```json
+{"staleAfterDays": 7, "windowDays": 180,
+ "since": "2026-06-03T18:00:00Z", "cutoff": "2026-11-30T18:00:00Z",
+ "uncertain": 57, "seenOnce": 12, "leftCensored": 140,
+ "count": 380, "medianDays": 16.3, "p75Days": 24.8, "p90Days": 33.1,
+ "byCategory": [
+   {"category": "SOFTWARE_DEVELOPER", "count": 211, "medianDays": 17.0, "p75Days": 25.5, "p90Days": 34.2},
+   {"category": "DEVOPS_ENGINEER", "count": 64, "medianDays": 14.1, "p75Days": 21.0, "p90Days": 30.4}]}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `count` | safely delisted jobs with a known duration, the base of the percentiles |
+| `uncertain` | not seen since `cutoff`, but last seen near the end of the scraped pages or on an unknown page: maybe still online |
+| `seenOnce` | delisted, `lastSeen = firstSeen` (found by one run only): duration unknown |
+| `leftCensored` | delisted, but `postingDate` more than two days before `firstSeen`: online before the runs first saw it, so the duration would be too short |
+| `since`, `cutoff` | bounds of `lastSeen` of the jobs looked at |
+
+Only the first class that applies counts (uncertain, seenOnce, leftCensored). The numbers
+lag by `listing_stale_after`; see README, "Listing lifecycle", for the limits of the
+classification.

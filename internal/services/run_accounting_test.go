@@ -65,7 +65,7 @@ func (a *accountingScraper) ScrapePage(ctx context.Context, page int, skip map[s
 		url := accountingURL(o, i)
 		switch {
 		case skip[url]:
-			obs.KnownSkipped()
+			obs.KnownSkipped(url)
 		case o == outcomeFetch:
 			obs.FetchFailed()
 		default:

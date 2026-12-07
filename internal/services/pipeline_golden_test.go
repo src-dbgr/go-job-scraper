@@ -18,6 +18,20 @@ import (
 
 var updateGolden = flag.Bool("update", false, "rewrite testdata/pipelines/*.json")
 
+// testListing are the listing settings in the tests: the shipped defaults (7d, margin
+// 1, 5 pages per scraper), so a job counts as safely delisted up to page 3.
+var testListing = ListingOptions{
+	StaleAfter:     7 * 24 * time.Hour,
+	SafePageMargin: 1,
+	Pages:          map[string]int{"jobup": 5, "jobsch": 5},
+}
+
+// listingNow is the clock of the listing statistics in the golden tests.
+var listingNow = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+
+// listingWindow is the default window of GET /stats/listing-duration.
+const listingWindow = 180 * 24 * time.Hour
+
 // goldenStorage records every pipeline and answers the n-th AggregateJobs call with
 // results[n] (the last entry once they run out, nil if there are none).
 type goldenStorage struct {
@@ -126,6 +140,36 @@ func goldenCases() []goldenCase {
 		{"location-count", [][]bson.M{{{"count": int32(7)}}}, func(ctx context.Context, s *StatsServices) (interface{}, error) {
 			return s.Jobs.CountJobsByLocation(ctx, []string{"Zürich", "a.b"})
 		}},
+
+		{"new-postings-per-day", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+			return s.Listing.GetNewPostingsPerDay(ctx)
+		}},
+		{"listing-duration", [][]bson.M{{{
+			"classes": bson.A{
+				bson.M{"_id": "counted", "n": int32(5)},
+				bson.M{"_id": "uncertain", "n": int32(4)},
+				bson.M{"_id": "seenOnce", "n": int32(2)},
+				bson.M{"_id": "leftCensored", "n": int64(1)},
+			},
+			// Durations 2.5, 10, 10, 20, 30 days.
+			"total": bson.A{
+				bson.M{"_id": 10.0, "n": int32(2)},
+				bson.M{"_id": 2.5, "n": int32(1)},
+				bson.M{"_id": int32(30), "n": int32(1)},
+				bson.M{"_id": 20.0, "n": int32(1)},
+			},
+			"byCategory": bson.A{
+				bson.M{"_id": bson.M{"category": "SOFTWARE_DEVELOPER", "bucket": 10.0}, "n": int32(1)},
+				bson.M{"_id": bson.M{"category": "SOFTWARE_DEVELOPER", "bucket": 20.0}, "n": int32(1)},
+				bson.M{"_id": bson.M{"category": "DEVOPS_ENGINEER", "bucket": 10.0}, "n": int32(1)},
+			},
+		}}}, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+			return s.Listing.GetListingDuration(ctx, listingNow, listingWindow)
+		}},
+		{"listing-duration-empty", [][]bson.M{{{"classes": bson.A{}, "total": bson.A{}, "byCategory": bson.A{}}}},
+			func(ctx context.Context, s *StatsServices) (interface{}, error) {
+				return s.Listing.GetListingDuration(ctx, listingNow, 30*24*time.Hour)
+			}},
 
 		{"dev-role-mix", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
 			return s.Dev.GetDevRoleMix(ctx)
@@ -276,7 +320,7 @@ func TestStatsPipelinesGolden(t *testing.T) {
 		seen[tc.name] = true
 		t.Run(tc.name, func(t *testing.T) {
 			st := &goldenStorage{results: tc.results}
-			out, err := tc.call(ctx, NewStatsServices(st))
+			out, err := tc.call(ctx, NewStatsServices(st, testListing))
 
 			rec := goldenRecord{Pipelines: []json.RawMessage{}}
 			for _, p := range st.pipelines {
@@ -333,7 +377,7 @@ func TestStatsQueriesUseCallerContext(t *testing.T) {
 	for _, tc := range goldenCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &goldenStorage{results: tc.results}
-			_, _ = tc.call(ctx, NewStatsServices(st))
+			_, _ = tc.call(ctx, NewStatsServices(st, testListing))
 			for i, qctx := range st.ctxs {
 				if !errors.Is(qctx.Err(), context.Canceled) {
 					t.Fatalf("query %d does not run on the caller's ctx (Err = %v)", i, qctx.Err())

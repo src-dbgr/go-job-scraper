@@ -89,6 +89,11 @@ type ScraperService struct {
 	// sources keeps the source data of every saved job (nil = not kept); see
 	// WithSourceStore.
 	sources storage.SourceStore
+	// seen records the lastSeen of known jobs found again (nil = not recorded); see
+	// WithSeenStore.
+	seen storage.SeenStore
+	// now is the clock of firstSeen/lastSeen; replaced in tests.
+	now func() time.Time
 	// locks holds a lease per running scrape and tells whether a maintenance command
 	// holds its lock (nil = no locks); see WithLocks.
 	locks storage.Locker
@@ -181,6 +186,7 @@ func NewScraperService(ctx context.Context, storage storage.Storage, processor p
 		base:       base,
 		cancelBase: cancel,
 		runTimeout: runTimeout,
+		now:        time.Now,
 		running:    make(map[string]*runCounters),
 		starting:   make(map[string]bool),
 		last:       make(map[string]RunStatus),

@@ -90,7 +90,10 @@ func TestJobSchema_IsValidStrictSchema(t *testing.T) {
 // Every field of models.Job the LLM fills is in the schema with a matching type.
 func TestJobSchema_CoversJobFields(t *testing.T) {
 	props := schemaJSON(t)["properties"].(map[string]interface{})
-	notFromLLM := map[string]bool{"id": true, "url": true, "link": true, "sourceTitle": true}
+	notFromLLM := map[string]bool{
+		"id": true, "url": true, "link": true, "sourceTitle": true,
+		"source": true, "firstSeen": true, "lastSeen": true, "lastSeenPage": true, // set by the scrape run
+	}
 
 	jobType := reflect.TypeOf(models.Job{})
 	covered := map[string]bool{}
