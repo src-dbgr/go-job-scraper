@@ -69,7 +69,7 @@ func TestUnknownValuesAreFilteredBeforeAggregation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &aggStorage{}
-			if err := tc.run(NewStatsServices(st)); err != nil {
+			if err := tc.run(NewStatsServices(st, testStaleAfter)); err != nil {
 				t.Fatal(err)
 			}
 			if !matchesKnownPositive(st.pipeline, tc.field) {

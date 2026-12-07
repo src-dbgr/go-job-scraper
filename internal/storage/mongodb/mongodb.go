@@ -57,8 +57,10 @@ const (
 	sourcesCollection = "job_sources"
 )
 
-// jobIndexes are created at startup. uniq_url makes SaveJob idempotent per URL;
-// posting_date_id serves the sorted, paginated ListJobs (both directions).
+// jobIndexes are created at startup. uniq_url makes SaveJob idempotent per URL (and
+// serves the bulk lastSeen update); posting_date_id, last_seen_id and first_seen_id
+// serve the sorted, paginated ListJobs (both directions), last_seen_id also its
+// active filter and the listing statistics.
 func jobIndexes() []mongo.IndexModel {
 	return []mongo.IndexModel{
 		{
@@ -68,6 +70,14 @@ func jobIndexes() []mongo.IndexModel {
 		{
 			Keys:    bson.D{{Key: "postingDate", Value: -1}, {Key: "_id", Value: -1}},
 			Options: options.Index().SetName("posting_date_id"),
+		},
+		{
+			Keys:    bson.D{{Key: "lastSeen", Value: -1}, {Key: "_id", Value: -1}},
+			Options: options.Index().SetName("last_seen_id"),
+		},
+		{
+			Keys:    bson.D{{Key: "firstSeen", Value: -1}, {Key: "_id", Value: -1}},
+			Options: options.Index().SetName("first_seen_id"),
 		},
 	}
 }
@@ -112,16 +122,32 @@ func (c *Client) GetMongoClient() *mongo.Client {
 	return c.client
 }
 
-// jobListFindOptions turns a page request into Mongo find options: sort by postingDate
-// with _id as tie-breaker (stable pages), skip/limit on the server and no description,
-// the only large field.
+// jobListFilter returns the filter of ListJobs: all jobs, or those still listed
+// (lastSeen >= cutoff) or no longer listed (lastSeen < cutoff).
+func jobListFilter(opts storage.JobListOptions) bson.D {
+	switch opts.Listed {
+	case storage.ListedActive:
+		return bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$gte", Value: opts.ListedCutoff}}}}
+	case storage.ListedInactive:
+		return bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$lt", Value: opts.ListedCutoff}}}}
+	}
+	return bson.D{}
+}
+
+// jobListFindOptions turns a page request into Mongo find options: sort by the date
+// field (postingDate unless set) with _id as tie-breaker (stable pages), skip/limit on
+// the server and no description, the only large field.
 func jobListFindOptions(opts storage.JobListOptions) *options.FindOptions {
 	dir := -1
 	if opts.Ascending {
 		dir = 1
 	}
+	field := opts.SortBy
+	if field == "" {
+		field = storage.SortPostingDate
+	}
 	return options.Find().
-		SetSort(bson.D{{Key: "postingDate", Value: dir}, {Key: "_id", Value: dir}}).
+		SetSort(bson.D{{Key: field, Value: dir}, {Key: "_id", Value: dir}}).
 		SetSkip(opts.Skip).
 		SetLimit(opts.Limit).
 		SetProjection(bson.D{{Key: "description", Value: 0}})
@@ -129,12 +155,13 @@ func jobListFindOptions(opts storage.JobListOptions) *options.FindOptions {
 
 func (c *Client) ListJobs(ctx context.Context, opts storage.JobListOptions) ([]models.Job, int64, error) {
 	coll := c.db.Collection(jobsCollection)
-	total, err := coll.CountDocuments(ctx, bson.D{})
+	filter := jobListFilter(opts)
+	total, err := coll.CountDocuments(ctx, filter)
 	if err != nil {
 		return nil, 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to count jobs", err)
 	}
 
-	cursor, err := coll.Find(ctx, bson.D{}, jobListFindOptions(opts))
+	cursor, err := coll.Find(ctx, filter, jobListFindOptions(opts))
 	if err != nil {
 		return nil, 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to fetch jobs", err)
 	}

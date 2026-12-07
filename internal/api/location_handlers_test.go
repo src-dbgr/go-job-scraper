@@ -12,7 +12,7 @@ import (
 )
 
 func locationCountRequest(st *fakeStorage, query string) *httptest.ResponseRecorder {
-	a := NewAPI(nil, st, nil, nil, services.NewStatsServices(st), Options{})
+	a := NewAPI(nil, st, nil, nil, services.NewStatsServices(st, testStaleAfter), Options{})
 	rec := httptest.NewRecorder()
 	a.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/stats/location-count"+query, nil))
 	return rec

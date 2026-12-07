@@ -1,0 +1,55 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "lastSeen": {
+              "$lt": {
+                "$date": {
+                  "$numberLong": "1796040000000"
+                }
+              }
+            },
+            "firstSeen": {
+              "$type": "date"
+            }
+          }
+        },
+        {
+          "$project": {
+            "_id": {
+              "$numberInt": "0"
+            },
+            "days": {
+              "$divide": [
+                {
+                  "$subtract": [
+                    "$lastSeen",
+                    "$firstSeen"
+                  ]
+                },
+                {
+                  "$numberInt": "86400000"
+                }
+              ]
+            },
+            "jobCategories": {
+              "$numberInt": "1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": {
+    "staleAfterDays": 7,
+    "cutoff": "2026-11-30T12:00:00Z",
+    "seenOnce": 0,
+    "count": 0,
+    "medianDays": null,
+    "p75Days": null,
+    "p90Days": null,
+    "byCategory": []
+  }
+}

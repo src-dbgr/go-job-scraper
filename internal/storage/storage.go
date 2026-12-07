@@ -18,13 +18,39 @@ var ErrJobExists = errors.New("job URL already stored")
 type JobListOptions struct {
 	Limit int64 // > 0
 	Skip  int64 // >= 0
-	// Ascending sorts by postingDate oldest first; the default is newest first.
+	// SortBy is the date field to sort by: SortPostingDate (also ""), SortLastSeen or
+	// SortFirstSeen.
+	SortBy string
+	// Ascending sorts oldest first; the default is newest first.
 	Ascending bool
+	// Listed selects jobs by whether they are still listed (lastSeen at or after
+	// ListedCutoff); ListedAny (the zero value) selects all jobs.
+	Listed       ListedFilter
+	ListedCutoff time.Time
 }
+
+// Sort fields of JobListOptions.
+const (
+	SortPostingDate = "postingDate"
+	SortLastSeen    = "lastSeen"
+	SortFirstSeen   = "firstSeen"
+)
+
+// ListedFilter selects jobs by lastSeen (see JobListOptions).
+type ListedFilter int
+
+const (
+	ListedAny ListedFilter = iota
+	// ListedActive: lastSeen at or after the cutoff.
+	ListedActive
+	// ListedInactive: lastSeen before the cutoff. Jobs without lastSeen are in neither
+	// set: whether they are listed is unknown.
+	ListedInactive
+)
 
 type Storage interface {
 	// ListJobs returns one page of jobs without the description field (fetch a single
-	// job for the full document) and the total number of jobs in the collection.
+	// job for the full document) and the number of all jobs that match opts.Listed.
 	ListJobs(ctx context.Context, opts JobListOptions) ([]models.Job, int64, error)
 	GetJobByID(ctx context.Context, id string) (*models.Job, error)
 	// SaveJob inserts job. If its URL is stored already, it changes nothing and returns

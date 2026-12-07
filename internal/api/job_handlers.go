@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
@@ -24,14 +25,25 @@ const (
 )
 
 // getJobs returns one page of jobs (newest first by default) as a JSON array without the
-// description field; X-Total-Count carries the number of all jobs.
+// description field; X-Total-Count carries the number of all jobs that match the
+// active filter (all jobs without it).
 //
-// Query: limit (1..500, default 50), skip or offset (>= 0), sort (-postingDate | postingDate).
+// Query: limit (1..500, default 50), skip or offset (>= 0), sort ([-]postingDate,
+// [-]lastSeen or [-]firstSeen), active (true | false: lastSeen within
+// listing_stale_after or not).
 func (a *API) getJobs(w http.ResponseWriter, r *http.Request) {
 	opts, err := parseJobListOptions(r.URL.Query())
 	if err != nil {
 		respondError(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if opts.Listed != storage.ListedAny {
+		if a.listing == nil {
+			log.Error().Msg("active filter without listing statistics service")
+			respondError(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		opts.ListedCutoff = a.listing.CutoffAt(a.now())
 	}
 
 	jobs, total, err := a.storage.ListJobs(r.Context(), opts)
@@ -85,12 +97,28 @@ func parseJobListOptions(q url.Values) (storage.JobListOptions, error) {
 		if len(vals) != 1 {
 			return opts, errors.New("sort must be given once")
 		}
-		switch vals[0] {
-		case "-postingDate":
-		case "postingDate":
-			opts.Ascending = true
+		field, desc := strings.CutPrefix(vals[0], "-")
+		switch field {
+		case storage.SortPostingDate:
+		case storage.SortLastSeen, storage.SortFirstSeen:
+			opts.SortBy = field
 		default:
-			return opts, errors.New("sort must be -postingDate or postingDate")
+			return opts, errors.New("sort must be postingDate, lastSeen or firstSeen, optionally with a leading - (newest first)")
+		}
+		opts.Ascending = !desc
+	}
+
+	if vals, ok := q["active"]; ok {
+		if len(vals) != 1 {
+			return opts, errors.New("active must be given once")
+		}
+		switch vals[0] {
+		case "true":
+			opts.Listed = storage.ListedActive
+		case "false":
+			opts.Listed = storage.ListedInactive
+		default:
+			return opts, errors.New("active must be true or false")
 		}
 	}
 	return opts, nil

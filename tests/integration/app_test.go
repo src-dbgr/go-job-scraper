@@ -928,6 +928,105 @@ func TestJobScraper(t *testing.T) {
 		// The legacy job stays for the listing statistics below.
 	})
 
+	t.Run("Listing Lifecycle", func(t *testing.T) {
+		// Jobs with known listing times: two delisted (lastSeen older than the default
+		// listing_stale_after of 7 days), one still listed.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		jobs := mc.Database("jobsdb_test").Collection("jobs")
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		days := func(n float64) time.Time { return now.Add(-time.Duration(n * 24 * float64(time.Hour))) }
+		docs := []interface{}{
+			bson.M{"title": "Gone A", "url": upstream.URL + "/lifecycle-a", "jobCategories": []string{"SOFTWARE_DEVELOPER"},
+				"firstSeen": days(40), "lastSeen": days(30)},
+			bson.M{"title": "Gone B", "url": upstream.URL + "/lifecycle-b", "jobCategories": []string{"SOFTWARE_DEVELOPER", "DEVOPS_ENGINEER"},
+				"firstSeen": days(50), "lastSeen": days(20)},
+			bson.M{"title": "Listed C", "url": upstream.URL + "/lifecycle-c", "jobCategories": []string{"DEVOPS_ENGINEER"},
+				"firstSeen": days(3), "lastSeen": days(0.05)},
+		}
+		ins, err := jobs.InsertMany(ctx, docs)
+		require.NoError(t, err)
+		t.Cleanup(func() { _, _ = jobs.DeleteMany(context.Background(), bson.M{"_id": bson.M{"$in": ins.InsertedIDs}}) })
+
+		// Expected sets from the database itself: every other job of the earlier
+		// subtests was seen just now, except the backfilled legacy job (2025).
+		cutoff := now.Add(-7 * 24 * time.Hour)
+		wantActive, err := jobs.CountDocuments(ctx, bson.M{"lastSeen": bson.M{"$gte": cutoff}})
+		require.NoError(t, err)
+		wantInactive, err := jobs.CountDocuments(ctx, bson.M{"lastSeen": bson.M{"$lt": cutoff}})
+		require.NoError(t, err)
+		require.Equal(t, int64(3), wantInactive, "Gone A, Gone B and the backfilled legacy job")
+
+		for _, tc := range []struct {
+			query string
+			want  int64
+		}{{"active=true", wantActive}, {"active=false", wantInactive}} {
+			resp, err := client.Get(baseURL + "/api/v1/jobs?" + tc.query + "&sort=-lastSeen&limit=500")
+			require.NoError(t, err)
+			var page []models.Job
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&page))
+			_ = resp.Body.Close()
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, strconv.FormatInt(tc.want, 10), resp.Header.Get("X-Total-Count"), tc.query)
+			require.Len(t, page, int(tc.want), tc.query)
+			for i, job := range page {
+				require.NotNil(t, job.LastSeen, tc.query)
+				if tc.query == "active=true" {
+					assert.False(t, job.LastSeen.Before(cutoff), "%s listed in %s", job.Title, tc.query)
+				} else {
+					assert.True(t, job.LastSeen.Before(cutoff), "%s listed in %s", job.Title, tc.query)
+				}
+				if i > 0 {
+					assert.False(t, job.LastSeen.After(*page[i-1].LastSeen), "sorted by lastSeen, newest first")
+				}
+			}
+		}
+
+		var dur struct {
+			StaleAfterDays float64  `json:"staleAfterDays"`
+			Count          int      `json:"count"`
+			SeenOnce       int      `json:"seenOnce"`
+			MedianDays     *float64 `json:"medianDays"`
+			P90Days        *float64 `json:"p90Days"`
+			ByCategory     []struct {
+				Category   string   `json:"category"`
+				Count      int      `json:"count"`
+				MedianDays *float64 `json:"medianDays"`
+			} `json:"byCategory"`
+		}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/listing-duration", &dur))
+		t.Logf("listing duration: %+v", dur)
+		assert.Equal(t, 7.0, dur.StaleAfterDays)
+		assert.Equal(t, 2, dur.Count, "Gone A (10 days) and Gone B (30 days)")
+		assert.Equal(t, 1, dur.SeenOnce, "the backfilled legacy job has no known duration")
+		require.NotNil(t, dur.MedianDays)
+		assert.Equal(t, 20.0, *dur.MedianDays)
+		assert.Equal(t, 28.0, *dur.P90Days)
+		cats := map[string]float64{}
+		for _, c := range dur.ByCategory {
+			require.NotNil(t, c.MedianDays)
+			cats[c.Category] = *c.MedianDays
+		}
+		assert.Equal(t, map[string]float64{"SOFTWARE_DEVELOPER": 20, "DEVOPS_ENGINEER": 30}, cats)
+
+		var perDay []struct {
+			Day   string `json:"day"`
+			Count int    `json:"count"`
+		}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/new-postings-per-day", &perDay))
+		got, sum := map[string]int{}, 0
+		for _, d := range perDay {
+			got[d.Day] = d.Count
+			sum += d.Count
+		}
+		assert.Equal(t, 1, got[days(40).Format(time.DateOnly)], "Gone A by its firstSeen day: %v", perDay)
+		assert.Equal(t, 1, got["2025-05-06"], "the backfilled legacy job by its ObjectID day")
+		withFirstSeen, err := jobs.CountDocuments(ctx, bson.M{"firstSeen": bson.M{"$type": "date"}})
+		require.NoError(t, err)
+		assert.Equal(t, int(withFirstSeen), sum, "every job with firstSeen is counted once")
+	})
+
 	t.Run("API Responses", func(t *testing.T) {
 		resp, err := client.Get(baseURL + "/api/v1/jobs/doesnotexist")
 		require.NoError(t, err)

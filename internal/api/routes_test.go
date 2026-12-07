@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
+	"job-scraper/internal/services"
 	"job-scraper/internal/storage"
 
 	"github.com/gorilla/mux"
@@ -68,8 +70,16 @@ func (f *fakeStorage) AggregateJobs(ctx context.Context, pipeline mongo.Pipeline
 	return f.aggResult, nil
 }
 
+// testStaleAfter is listing_stale_after in the tests (the shipped default).
+const testStaleAfter = 7 * 24 * time.Hour
+
+// testNow is the clock of newTestAPI.
+var testNow = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+
 func newTestAPI(st *fakeStorage) *API {
-	return NewAPI(nil, st, nil, nil, nil, Options{})
+	a := NewAPI(nil, st, nil, nil, services.NewStatsServices(st, testStaleAfter), Options{})
+	a.now = func() time.Time { return testNow }
+	return a
 }
 
 func TestGetJobUrlsRoute(t *testing.T) {
@@ -162,6 +172,8 @@ func TestRouteMatching(t *testing.T) {
 		{http.MethodGet, "/api/v1/stats/dev/cohort/senior/employers", "/api/v1/stats/dev/cohort/{cohort}/employers"},
 		{http.MethodGet, "/api/v1/stats/dev/cohort/senior/employment-types", "/api/v1/stats/dev/cohort/{cohort}/employment-types"},
 		{http.MethodGet, "/api/v1/stats/dev/cohort/senior/experience", "/api/v1/stats/dev/cohort/{cohort}/experience"},
+		{http.MethodGet, "/api/v1/stats/new-postings-per-day", "/api/v1/stats/new-postings-per-day"},
+		{http.MethodGet, "/api/v1/stats/listing-duration", "/api/v1/stats/listing-duration"},
 		{http.MethodGet, "/health", "/health"},
 	}
 

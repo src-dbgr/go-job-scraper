@@ -13,7 +13,7 @@ import (
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{
-		"API_PORT", "API_TOKEN", "SCRAPE_RUN_TIMEOUT", "SCRAPE_FAILURE_THRESHOLD", "SCRAPE_FAILURE_MIN_JOBS", "MONGODB_URI", "MONGODB_DATABASE", "PROCESSOR_TYPE", "PROMETHEUS_PORT",
+		"API_PORT", "API_TOKEN", "SCRAPE_RUN_TIMEOUT", "SCRAPE_FAILURE_THRESHOLD", "SCRAPE_FAILURE_MIN_JOBS", "LISTING_STALE_AFTER", "MONGODB_URI", "MONGODB_DATABASE", "PROCESSOR_TYPE", "PROMETHEUS_PORT",
 		"OLLAMA_MODEL", "OLLAMA_API_URL", "OLLAMA_API_KEY",
 		"SCRAPERS_JOBSCH_QUERY", "SCRAPERS_JOBSCH_PAGE_SIZE", "SCRAPERS_JOBSCH_API_KEY",
 		"PROCESSOR_PROMPT_DIR", "JOBSCRAPER_PROMPT_PATH", "PROCESSOR_STRUCTURED_OUTPUT",
@@ -187,6 +187,12 @@ func TestShippedConfigDefaults(t *testing.T) {
 	}
 	if cfg.ScrapeFailureThreshold != 0.2 || cfg.ScrapeFailureMinJobs != 5 {
 		t.Errorf("scrape_failure_threshold/min_jobs = %v/%d, want 0.2/5", cfg.ScrapeFailureThreshold, cfg.ScrapeFailureMinJobs)
+	}
+	if cfg.ListingStaleAfter != 7*24*time.Hour {
+		t.Errorf("listing_stale_after = %v, want 7d", cfg.ListingStaleAfter)
+	}
+	if DefaultListingStaleAfter != 7*24*time.Hour {
+		t.Errorf("config.yaml and the listing_stale_after fallback differ")
 	}
 	if cfg.ScrapeFailureThreshold != DefaultScrapeFailureThreshold || cfg.ScrapeFailureMinJobs != DefaultScrapeFailureMinJobs {
 		t.Errorf("config.yaml and the code fallbacks differ")
@@ -508,6 +514,38 @@ func TestLoadConfigScrapeFailureMinJobs(t *testing.T) {
 		_, err := LoadConfig()
 		if err == nil || !strings.Contains(err.Error(), "scrape_failure_min_jobs") {
 			t.Errorf("SCRAPE_FAILURE_MIN_JOBS=%q: err = %v, want a scrape_failure_min_jobs error", bad, err)
+		}
+	}
+}
+
+func TestLoadConfigListingStaleAfter(t *testing.T) {
+	clearEnv(t)
+	writeConfig(t, testYAML)
+	cfg, err := LoadConfig()
+	if err != nil || cfg.ListingStaleAfter != DefaultListingStaleAfter {
+		t.Fatalf("unset key: %v, %v; want the fallback %v", cfg, err, DefaultListingStaleAfter)
+	}
+
+	writeConfig(t, testYAML+"listing_stale_after: 14d\n")
+	if cfg, err := LoadConfig(); err != nil || cfg.ListingStaleAfter != 14*24*time.Hour {
+		t.Errorf("yaml value 14d: %v, %v", cfg, err)
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want time.Duration
+	}{{"1d", 24 * time.Hour}, {"36h", 36 * time.Hour}, {"1h", time.Hour}, {" 3d ", 72 * time.Hour}, {"90m", 90 * time.Minute}} {
+		t.Setenv("LISTING_STALE_AFTER", tc.raw)
+		cfg, err := LoadConfig()
+		if err != nil || cfg.ListingStaleAfter != tc.want {
+			t.Errorf("LISTING_STALE_AFTER=%q: %v, %v; want %v", tc.raw, cfg, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"7", "14 days", "0d", "-1d", "1.5d", "59m", "0s", "-3h", "d", "9999d", "two weeks"} {
+		t.Setenv("LISTING_STALE_AFTER", bad)
+		_, err := LoadConfig()
+		if err == nil || !strings.Contains(err.Error(), "listing_stale_after") {
+			t.Errorf("LISTING_STALE_AFTER=%q: err = %v, want a listing_stale_after error", bad, err)
 		}
 	}
 }
