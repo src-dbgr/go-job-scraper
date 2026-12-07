@@ -9,6 +9,7 @@ import (
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/httpx"
 	"job-scraper/internal/models"
+	"job-scraper/internal/scraper"
 	"net/http"
 	"net/url"
 	"sync/atomic"
@@ -17,8 +18,9 @@ import (
 )
 
 // ErrTooManyFailures ends a run once maxFailures search/detail fetches failed in a row:
-// the portal is down or refusing us, and hammering on would not help.
-var ErrTooManyFailures = errors.New("too many consecutive failed requests")
+// the portal is down or refusing us, and hammering on would not help. It wraps
+// scraper.ErrAbortRun, so the ScraperService ends the run as failed.
+var ErrTooManyFailures = fmt.Errorf("too many consecutive failed requests: %w", scraper.ErrAbortRun)
 
 // defaultMaxConsecutiveFailures applies when Config.MaxConsecutiveFailures is 0.
 const defaultMaxConsecutiveFailures = 5
