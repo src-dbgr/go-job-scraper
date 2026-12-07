@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"job-scraper/internal/models"
+	"job-scraper/internal/parser"
 	"job-scraper/internal/processor"
 	"job-scraper/internal/scraper/jobsch"
 	"job-scraper/internal/storage"
@@ -88,6 +89,13 @@ var reprocessedFields = []string{
 	"postingDate", "expirationDate", "isActive", "jobCategories", "mustSkills",
 	"optionalSkills", "salary", "yearsOfExperience", "educationLevel", "benefits",
 	"companySize", "workCulture", "remote", "workModel", "languages",
+	"salaryMin", "salaryMax", "salaryCurrency", "salaryPeriod", "salarySource",
+}
+
+// salaryFields are the structured salary fields: they are written together or not at
+// all, so a new range never mixes with a bound of the old one.
+var salaryFields = map[string]bool{
+	"salaryMin": true, "salaryMax": true, "salaryCurrency": true, "salaryPeriod": true, "salarySource": true,
 }
 
 // jobFieldIndex maps the BSON name of each stored models.Job field to its index.
@@ -144,8 +152,14 @@ func sameValue(a, b any) bool {
 //   - isActive only counts if the source data has is_active (sourceIsActive): otherwise
 //     false is just the LLM's guess;
 //   - remote only counts with a work model: without one, false means "not stated".
+//
+// The structured salary fields are one group (see salaryGroupChanges).
 func reprocessChanges(stored, result models.Job, allowEmpty, sourceIsActive bool) (changes []fieldChange, kept []string) {
+	textChanged := false
 	for _, name := range reprocessedFields {
+		if salaryFields[name] {
+			continue
+		}
 		before, after := fieldValue(stored, name), fieldValue(result, name)
 		if sameValue(before, after) {
 			continue
@@ -156,9 +170,49 @@ func reprocessChanges(stored, result models.Job, allowEmpty, sourceIsActive bool
 			kept = append(kept, name)
 			continue
 		}
+		textChanged = textChanged || name == "salary"
 		changes = append(changes, fieldChange{name, before, after})
 	}
-	return changes, kept
+	group, groupKept := salaryGroupChanges(stored, result, textChanged, allowEmpty)
+	return append(changes, group...), append(kept, groupKept...)
+}
+
+// salaryGroupChanges decides on the structured salary fields as one group, so a new
+// range never mixes with a bound of the old one:
+//   - a stored salary from the portal data (source) stays unless the result has one too;
+//   - a result with a structured salary that differs from the stored one replaces it;
+//   - a result without one clears the stored one (all five fields) if the salary text
+//     changed (or with allowEmpty), else the stored one stays.
+//
+// A replacement always lists all five fields, changed or not; an empty value means the
+// field is removed.
+func salaryGroupChanges(stored, result models.Job, textChanged, allowEmpty bool) (changes []fieldChange, kept []string) {
+	differs := []string{}
+	for _, name := range reprocessedFields {
+		if salaryFields[name] && !sameValue(fieldValue(stored, name), fieldValue(result, name)) {
+			differs = append(differs, name)
+		}
+	}
+	if len(differs) == 0 {
+		return nil, nil
+	}
+	replace := false
+	switch {
+	case stored.SalarySource == parser.SalarySourcePortal && result.SalarySource != parser.SalarySourcePortal:
+	case result.SalarySource != "":
+		replace = true
+	case stored.SalarySource != "" || stored.SalaryMin != 0 || stored.SalaryMax != 0:
+		replace = textChanged || allowEmpty
+	}
+	if !replace {
+		return nil, differs
+	}
+	for _, name := range reprocessedFields {
+		if salaryFields[name] {
+			changes = append(changes, fieldChange{name, fieldValue(stored, name), fieldValue(result, name)})
+		}
+	}
+	return changes, nil
 }
 
 // jobOutcome is the result of reprocessing one job.
@@ -339,16 +393,28 @@ func (r *reprocessRun) one(ctx context.Context, url string) (outcome jobOutcome)
 
 	set := make(bson.D, 0, len(changes))
 	names := make([]string, 0, len(changes))
+	var match bson.D
 	for _, c := range changes {
-		set = append(set, bson.E{Key: c.field, Value: c.after})
+		value := c.after
+		if salaryFields[c.field] {
+			if isEmpty(value) {
+				value = nil // removed ($unset)
+			}
+			if c.field == fieldSalarySource {
+				// Optimistic: a normalize run may have derived a salary meanwhile; the
+				// group must not mix with it.
+				match = bson.D{unchangedSince(fieldSalarySource, job.SalarySource)}
+			}
+		}
+		set = append(set, bson.E{Key: c.field, Value: value})
 		names = append(names, c.field)
 	}
-	matched, err := r.store.UpdateJobFields(ctx, job.ID, nil, set)
+	matched, err := r.store.UpdateJobFields(ctx, job.ID, match, set)
 	if err != nil {
 		return failed(err, "Failed to update reprocessed job")
 	}
 	if !matched {
-		log.Warn().Str("job_url", url).Msg("Job deleted meanwhile, skipping")
+		log.Warn().Str("job_url", url).Msg("Job deleted or its salary changed meanwhile, skipping; run reprocess again")
 		return outcomeMissing
 	}
 	log.Debug().Str("job_url", url).Strs("changed_fields", names).Msg("Wrote reprocessed fields")

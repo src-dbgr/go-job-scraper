@@ -120,6 +120,10 @@ func toDoc2(v any) any {
 func applySet(job *models.Job, set bson.D) {
 	doc := toDoc(*job)
 	for _, e := range set {
+		if e.Value == nil {
+			delete(doc, e.Key) // $unset
+			continue
+		}
 		doc[e.Key] = e.Value
 	}
 	raw, err := bson.Marshal(doc)
@@ -283,4 +287,63 @@ func TestNormalizeSkipsJobsChangedConcurrently(t *testing.T) {
 	assert.Equal(t, []string{"Rust"}, store.jobs[0].MustSkills, "the concurrent write wins")
 	assert.Equal(t, []string{"Go", "Java", "Kotlin"}, store.jobs[1].MustSkills)
 	assert.Contains(t, out.String(), "1 changed concurrently")
+}
+
+func salaryJob(url, salary string) models.Job {
+	j := cleanJob()
+	j.ID = primitive.NewObjectID()
+	j.URL = url
+	j.Salary = salary
+	return j
+}
+
+func TestNormalizeBackfillsStructuredSalary(t *testing.T) {
+	monthly := salaryJob("https://example.test/job/s-1", "CHF 8'500 pro Monat")
+	monthly.Benefits = []string{"13th month salary"}
+	open := salaryJob("https://example.test/job/s-2", "ab CHF 100'000")
+	vague := salaryJob("https://example.test/job/s-3", "nach Vereinbarung")
+	llm := salaryJob("https://example.test/job/s-4", "CHF 90'000 - 110'000")
+	llm.SalaryMin, llm.SalaryMax, llm.SalaryCurrency, llm.SalaryPeriod, llm.SalarySource = 95000, 105000, "CHF", "year", "llm"
+	store := &memJobs{jobs: []models.Job{monthly, open, vague, llm}}
+	var out bytes.Buffer
+
+	res, err := Normalize(context.Background(), store, NormalizeOptions{Examples: 5}, &out)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), res.Changed)
+	assert.Equal(t, int64(2), res.Updated)
+	assert.Equal(t, int64(2), res.Fields[fieldSalarySource])
+
+	got := store.jobs[0]
+	assert.Equal(t, 110500, got.SalaryMin, "8'500 x 13")
+	assert.Equal(t, 110500, got.SalaryMax)
+	assert.Equal(t, "CHF", got.SalaryCurrency)
+	assert.Equal(t, "month", got.SalaryPeriod)
+	assert.Equal(t, "parsed", got.SalarySource)
+	assert.Equal(t, "CHF 8'500 pro Monat", got.Salary, "the text stays")
+
+	assert.Equal(t, 100000, store.jobs[1].SalaryMin)
+	assert.Equal(t, 0, store.jobs[1].SalaryMax, "an open range keeps the unknown bound")
+	assert.NotContains(t, setKeys(store.updates[open.ID]), fieldSalaryMax)
+
+	assert.Empty(t, store.jobs[2].SalarySource, "an unreadable text is left alone")
+	assert.Equal(t, 95000, store.jobs[3].SalaryMin, "a stored structured salary is never overwritten")
+	assert.Equal(t, "llm", store.jobs[3].SalarySource)
+	assert.Contains(t, out.String(), "salarySource:  -> parsed")
+
+	store.updates = nil
+	res, err = Normalize(context.Background(), store, NormalizeOptions{}, &bytes.Buffer{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), res.Changed, "idempotent")
+}
+
+func TestNormalizeSalaryNeedsUnchangedText(t *testing.T) {
+	store := &memJobs{jobs: []models.Job{salaryJob("https://example.test/job/s-1", "CHF 100'000")}}
+	store.beforeUpdate = func(m *memJobs) {
+		m.beforeUpdate = nil
+		m.jobs[0].Salary = "CHF 120'000" // reprocessed meanwhile
+	}
+	res, err := Normalize(context.Background(), store, NormalizeOptions{}, &bytes.Buffer{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), res.Concurrent)
+	assert.Empty(t, store.jobs[0].SalarySource)
 }

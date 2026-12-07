@@ -431,3 +431,125 @@ func TestHasIsActive(t *testing.T) {
 	assert.False(t, hasIsActive(`{"title":"x"}`))
 	assert.False(t, hasIsActive(`title=plain text`))
 }
+
+func salaryStoredJob(source string) models.Job {
+	stored := storedJob("u", "Go Dev")
+	stored.Salary = "CHF 100'000 - 120'000"
+	stored.SalaryMin, stored.SalaryMax = 100000, 120000
+	stored.SalaryCurrency, stored.SalaryPeriod, stored.SalarySource = "CHF", "year", source
+	return stored
+}
+
+func changeNames(changes []fieldChange) []string {
+	var names []string
+	for _, c := range changes {
+		names = append(names, c.field)
+	}
+	return names
+}
+
+var allSalaryFields = []string{"salaryMin", "salaryMax", "salaryCurrency", "salaryPeriod", "salarySource"}
+
+func TestReprocessSalaryFieldsAsOneGroup(t *testing.T) {
+	stored := salaryStoredJob("parsed")
+
+	// Same text, no structured salary in the new result: the stored one stays, all of it.
+	result := stored
+	result.SalaryMin, result.SalaryMax, result.SalaryCurrency, result.SalaryPeriod, result.SalarySource = 0, 0, "", "", ""
+	changes, kept := reprocessChanges(stored, result, false, true)
+	assert.Empty(t, changes)
+	assert.ElementsMatch(t, allSalaryFields, kept)
+
+	// An open range from the LLM replaces the whole group, unchanged fields included;
+	// the old upper bound is removed.
+	result.Salary = "ab CHF 110'000"
+	result.SalaryMin, result.SalaryCurrency, result.SalaryPeriod, result.SalarySource = 110000, "CHF", "year", "llm"
+	changes, kept = reprocessChanges(stored, result, false, true)
+	assert.Empty(t, kept)
+	assert.ElementsMatch(t, append([]string{"salary"}, allSalaryFields...), changeNames(changes))
+	for _, c := range changes {
+		if c.field == "salaryMax" {
+			assert.Equal(t, 0, c.after, "written as $unset")
+		}
+	}
+}
+
+func TestReprocessSalaryTextChangedClearsGroup(t *testing.T) {
+	stored := salaryStoredJob("parsed")
+	result := stored
+	result.Salary = "nach Vereinbarung" // new text, nothing structured in it
+	result.SalaryMin, result.SalaryMax, result.SalaryCurrency, result.SalaryPeriod, result.SalarySource = 0, 0, "", "", ""
+	changes, kept := reprocessChanges(stored, result, false, true)
+	assert.Empty(t, kept)
+	assert.ElementsMatch(t, append([]string{"salary"}, allSalaryFields...), changeNames(changes))
+
+	// Through Reprocess: all five fields are removed from the stored job.
+	store := newMemStore("Go Dev")
+	store.jobs[0].Salary, store.jobs[0].SalaryMin, store.jobs[0].SalarySource = "CHF 100'000", 100000, "parsed"
+	store.jobs[0].SalaryMax, store.jobs[0].SalaryCurrency, store.jobs[0].SalaryPeriod = 100000, "CHF", "year"
+	_, err := Reprocess(context.Background(), store, &fakeLLM{}, ReprocessOptions{}, &bytes.Buffer{})
+	require.NoError(t, err)
+	// fakeLLM returns no salary text: the text is kept (empty result), so is the group.
+	got := store.job("https://example.test/job/a")
+	assert.Equal(t, 100000, got.SalaryMin)
+
+	store.jobs[0].Salary = "older text"
+	llm := &salaryLLM{salary: "nach Vereinbarung"}
+	_, err = Reprocess(context.Background(), store, llm, ReprocessOptions{}, &bytes.Buffer{})
+	require.NoError(t, err)
+	got = store.job("https://example.test/job/a")
+	assert.Equal(t, "nach Vereinbarung", got.Salary)
+	assert.Zero(t, got.SalaryMin)
+	assert.Zero(t, got.SalaryMax)
+	assert.Empty(t, got.SalaryCurrency+got.SalaryPeriod+got.SalarySource)
+	for _, f := range allSalaryFields {
+		_, present := toDoc(store.jobs[0])[f]
+		assert.False(t, present, "%s is removed, not set to an empty value", f)
+	}
+}
+
+func TestReprocessKeepsPortalSalary(t *testing.T) {
+	stored := salaryStoredJob("source")
+	result := stored
+	result.Salary = "CHF 90'000"
+	result.SalaryMin, result.SalaryMax, result.SalarySource = 90000, 90000, "llm"
+	changes, kept := reprocessChanges(stored, result, false, true)
+	assert.Equal(t, []string{"salary"}, changeNames(changes))
+	assert.ElementsMatch(t, []string{"salaryMin", "salaryMax", "salarySource"}, kept)
+}
+
+// A normalize run derives a salary while reprocess waits for the LLM: the reprocess
+// update must not write its group on top (an open range would leave the parsed upper
+// bound behind).
+func TestReprocessSalaryDoesNotMixWithConcurrentNormalize(t *testing.T) {
+	store := newMemStore("Go Dev")
+	store.beforeUpdate = func(m *memJobs) {
+		m.beforeUpdate = nil
+		j := &m.jobs[0]
+		j.Salary, j.SalaryMin, j.SalaryMax = "CHF 100'000 - 120'000", 100000, 120000
+		j.SalaryCurrency, j.SalaryPeriod, j.SalarySource = "CHF", "year", "parsed"
+	}
+	llm := &salaryLLM{salary: "ab CHF 110'000", min: 110000, source: "llm"}
+	res, err := Reprocess(context.Background(), store, llm, ReprocessOptions{}, &bytes.Buffer{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), res.Updated)
+	got := store.job("https://example.test/job/a")
+	assert.Equal(t, [2]int{100000, 120000}, [2]int{got.SalaryMin, got.SalaryMax}, "the parsed range stays whole")
+	assert.Equal(t, "parsed", got.SalarySource)
+}
+
+// salaryLLM is fakeLLM with a salary in its result.
+type salaryLLM struct {
+	fakeLLM
+	salary, source string
+	min            int
+}
+
+func (s *salaryLLM) Process(ctx context.Context, job models.Job) (models.Job, error) {
+	out, err := s.fakeLLM.Process(ctx, job)
+	out.Salary = s.salary
+	if s.source != "" {
+		out.SalaryMin, out.SalaryCurrency, out.SalaryPeriod, out.SalarySource = s.min, "CHF", "year", s.source
+	}
+	return out, err
+}
