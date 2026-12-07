@@ -57,7 +57,7 @@ func New(ctx context.Context) (*App, error) {
 	scrapers := initScrapers(cfg)
 	initMetrics(storage)
 
-	// Initialisiere den Prozessor basierend auf der Konfiguration
+	// Initialise the processor from the configuration
 	processor, err := initProcessor(cfg)
 	if err != nil {
 		return fail(apperrors.NewBaseError(apperrors.ErrCodeProcessing, "Failed to initialize processor", err))
@@ -153,7 +153,8 @@ func (a *App) startAPIServer(ctx context.Context) error {
 	}
 
 	// First check if port is available
-	listener, err := net.Listen("tcp", addr)
+	var lc net.ListenConfig
+	listener, err := lc.Listen(ctx, "tcp", addr)
 	if err != nil {
 		log.Error().Err(err).Msgf("Failed to start API server: port %d is not available", a.cfg.API.Port)
 		return fmt.Errorf("port %d is not available: %w", a.cfg.API.Port, err)
@@ -226,7 +227,7 @@ func selfCheck(ctx context.Context, url string) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // a Close error on a client response body is not actionable
 	_, _ = io.Copy(io.Discard, resp.Body)
 
 	if resp.StatusCode != http.StatusOK {

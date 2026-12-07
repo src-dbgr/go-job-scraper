@@ -152,7 +152,7 @@ func (s *JobsChScraper) ScrapePage(ctx context.Context, page int, skipURLs map[s
 	if err != nil {
 		return nil, 0, s.fail(ctx, apperrors.NewScrapingError(s.displayName, searchURL, err))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // a Close error on a client response body is not actionable
 
 	if resp.StatusCode != http.StatusOK {
 		discard(resp.Body)
@@ -231,6 +231,7 @@ func (s *JobsChScraper) fail(ctx context.Context, err error) error {
 	if s.failures.Add(1) >= s.maxFailures {
 		log.Error().Err(err).Int64("failures", s.maxFailures).Str("scraper", s.displayName).
 			Msg("Aborting run after consecutive failed requests")
+		//nolint:errorlint // only ErrTooManyFailures is meant to match; the last error is context
 		return fmt.Errorf("%s: %w (%d in a row, last: %v)", s.displayName, ErrTooManyFailures, s.maxFailures, err)
 	}
 	return err
@@ -283,7 +284,7 @@ func (f *JobsChFetcher) FetchJob(ctx context.Context, jobID string) (*models.Job
 	if err != nil {
 		return nil, fmt.Errorf("error making request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // a Close error on a client response body is not actionable
 
 	if resp.StatusCode != http.StatusOK {
 		discard(resp.Body)

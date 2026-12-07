@@ -202,7 +202,7 @@ func (c *Client) retryDelay(attempt int, resp *http.Response) time.Duration {
 		step = maxBackoff
 	}
 	half := step / 2
-	backoff := half + rand.N(half+1)
+	backoff := half + rand.N(half+1) //nolint:gosec // G404: jitter needs no crypto-grade randomness
 
 	if resp != nil {
 		if d, ok := parseRetryAfter(resp.Header.Get("Retry-After"), c.maxRetryAfter); ok {

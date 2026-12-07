@@ -51,7 +51,9 @@ func TestJobsChScraper_Scrape(t *testing.T) {
 	// Create a test server
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"documents": [{"job_id": "123"}]}`))
+		if _, err := w.Write([]byte(`{"documents": [{"job_id": "123"}]}`)); err != nil {
+			t.Errorf("write response: %v", err)
+		}
 	}))
 	defer ts.Close()
 

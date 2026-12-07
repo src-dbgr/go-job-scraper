@@ -2,6 +2,7 @@ package mongodb
 
 import (
 	"context"
+	"errors"
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
 
@@ -69,7 +70,7 @@ func (c *Client) GetJobs(ctx context.Context) ([]models.Job, error) {
 	if err != nil {
 		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to fetch jobs", err)
 	}
-	defer cursor.Close(ctx)
+	defer closeCursor(ctx, cursor)
 
 	if err = cursor.All(ctx, &jobs); err != nil {
 		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to decode jobs", err)
@@ -85,7 +86,7 @@ func (c *Client) GetJobByID(ctx context.Context, id string) (*models.Job, error)
 
 	var job models.Job
 	err = c.db.Collection("jobs").FindOne(ctx, bson.M{"_id": objectID}).Decode(&job)
-	if err == mongo.ErrNoDocuments {
+	if errors.Is(err, mongo.ErrNoDocuments) {
 		return nil, apperrors.NewNotFoundError("Job", id)
 	}
 	if err != nil {
@@ -124,7 +125,7 @@ func (c *Client) GetJobCountByCategory(ctx context.Context) (map[string]int, err
 	if err != nil {
 		return nil, err
 	}
-	defer cursor.Close(ctx)
+	defer closeCursor(ctx, cursor)
 
 	var results []struct {
 		ID    string `bson:"_id"`
@@ -151,7 +152,7 @@ func (c *Client) GetExistingURLs(ctx context.Context) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer cursor.Close(ctx)
+	defer closeCursor(ctx, cursor)
 
 	urls := make(map[string]bool)
 	for cursor.Next(ctx) {
@@ -180,11 +181,19 @@ func (c *Client) AggregateJobs(ctx context.Context, pipeline mongo.Pipeline) ([]
 	if err != nil {
 		return nil, err
 	}
-	defer cursor.Close(ctx)
+	defer closeCursor(ctx, cursor)
 
 	var results []bson.M
 	if err = cursor.All(ctx, &results); err != nil {
 		return nil, err
 	}
 	return results, nil
+}
+
+// closeCursor closes a cursor in a defer. The results are already decoded by then, so a
+// failed close (the server-side cursor stays open until it times out) is only logged.
+func closeCursor(ctx context.Context, cursor *mongo.Cursor) {
+	if err := cursor.Close(ctx); err != nil {
+		log.Warn().Err(err).Msg("Failed to close MongoDB cursor")
+	}
 }

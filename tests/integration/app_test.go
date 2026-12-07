@@ -234,8 +234,9 @@ func getFreePort(t *testing.T) int {
 	t.Helper()
 	l, err := net.Listen("tcp", "localhost:0")
 	require.NoError(t, err, "failed to get free port")
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	port := l.Addr().(*net.TCPAddr).Port
+	require.NoError(t, l.Close(), "failed to release free port")
+	return port
 }
 
 // eventually polls cond every interval until it returns nil or timeout expires; then it fails
@@ -339,7 +340,7 @@ func getJSON(client *http.Client, url string, out interface{}) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // a Close error on a client response body is not actionable
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("GET %s: status %d", url, resp.StatusCode)
 	}
@@ -396,7 +397,7 @@ func TestJobScraper(t *testing.T) {
 	eventually(t, 15*time.Second, 100*time.Millisecond, func() error {
 		select {
 		case err := <-runErr:
-			return fmt.Errorf("application stopped: %v", err)
+			return fmt.Errorf("application stopped: %w", err)
 		default:
 		}
 		return getJSON(client, baseURL+"/health", nil)
@@ -407,7 +408,7 @@ func TestJobScraper(t *testing.T) {
 		require.NoError(t, err)
 		resp, err := client.Do(req)
 		require.NoError(t, err)
-		resp.Body.Close()
+		require.NoError(t, resp.Body.Close())
 		require.Equal(t, http.StatusAccepted, resp.StatusCode, "scraping request should be accepted")
 
 		// The run ends in the background; its final status stays on the status endpoint.

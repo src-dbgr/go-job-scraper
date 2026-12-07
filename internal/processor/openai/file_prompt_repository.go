@@ -21,7 +21,8 @@ func NewFilePromptRepository(baseDir string) *FilePromptRepository {
 
 func (r *FilePromptRepository) GetPrompt(name string) (string, error) {
 	filename := filepath.Join(r.baseDir, name+".txt")
-	content, err := os.ReadFile(filename)
+	// The directory comes from the operator's config and name from code, not from requests.
+	content, err := os.ReadFile(filename) //nolint:gosec // G304: see above
 	if errors.Is(err, fs.ErrNotExist) {
 		abs, _ := filepath.Abs(filename)
 		return "", fmt.Errorf("prompt file not found: %s (set processor.prompt_dir or JOBSCRAPER_PROMPT_PATH)", abs)

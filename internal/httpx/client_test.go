@@ -48,7 +48,7 @@ func TestDoSendsUserAgentAndAcceptHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	closeBody(t, resp)
 
 	if got := ua.Load(); got != "job-scraper-test/1.0 (+https://example.test)" {
 		t.Errorf("User-Agent = %q", got)
@@ -84,7 +84,7 @@ func TestDoKeepsCallerHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	closeBody(t, resp)
 	if got := accept.Load(); got != "text/html" {
 		t.Errorf("Accept = %q, want caller value", got)
 	}
@@ -130,7 +130,7 @@ func TestDoRetries429WithRetryAfter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	closeBody(t, resp)
 
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("status = %d, want 200", resp.StatusCode)
@@ -167,7 +167,7 @@ func TestDoGivesUpAfterThreeAttemptsOn503(t *testing.T) {
 
 	resp, err := get(t, context.Background(), New(fastOptions()), srv.URL)
 	if err == nil {
-		resp.Body.Close()
+		closeBody(t, resp)
 		t.Fatal("expected error after exhausted retries")
 	}
 	var statusErr *StatusError
@@ -191,7 +191,7 @@ func TestDoDoesNotRetry404(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	closeBody(t, resp)
 	if resp.StatusCode != http.StatusNotFound || calls.Load() != 1 {
 		t.Errorf("status = %d, calls = %d, want 404 once", resp.StatusCode, calls.Load())
 	}
@@ -212,7 +212,7 @@ func TestDoRetriesNetworkErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	closeBody(t, resp)
 	if got := calls.Load(); got != 3 {
 		t.Errorf("calls = %d, want 3", got)
 	}
@@ -271,7 +271,7 @@ func TestRequestDelayIsKeptBetweenConcurrentRequests(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			resp.Body.Close()
+			closeBody(t, resp)
 		}()
 	}
 	wg.Wait()
@@ -333,7 +333,7 @@ func TestDoRetriesPOSTWithIdempotencyKeyAndRewindsBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	closeBody(t, resp)
 	if len(bodies) != 2 || bodies[0] != "payload" || bodies[1] != "payload" {
 		t.Errorf("bodies = %q, want payload twice", bodies)
 	}
@@ -381,7 +381,7 @@ func TestRetryDrainsBodyAndReusesConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	closeBody(t, resp)
 	if len(reused) != 2 || !reused[1] {
 		t.Errorf("GotConn reused = %v, want second attempt on a reused connection", reused)
 	}
@@ -436,7 +436,7 @@ func TestTooManyRequestsHoldsBackConcurrentRequests(t *testing.T) {
 	go func() {
 		resp, err := get(t, context.Background(), c, srv.URL+"/a")
 		if err == nil {
-			resp.Body.Close()
+			closeBody(t, resp)
 		}
 		done <- err
 	}()
@@ -456,7 +456,7 @@ func TestTooManyRequestsHoldsBackConcurrentRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	closeBody(t, resp)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
@@ -484,3 +484,10 @@ func TestRequestDelayStopsOnContextCancel(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func closeBody(t *testing.T, resp *http.Response) {
+	t.Helper()
+	if err := resp.Body.Close(); err != nil {
+		t.Errorf("close body: %v", err)
+	}
+}

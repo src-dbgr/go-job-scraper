@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"job-scraper/internal/api/middleware"
@@ -144,8 +143,7 @@ func (a *API) setupRoutes() {
 	v1Router.HandleFunc("/stats/dev/cohort/{cohort}/experience", a.getDevCohortExperience).Methods("GET")
 
 	a.router.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{"status": "healthy"})
+		respondJSON(w, map[string]string{"status": "healthy"})
 	})
 }
 

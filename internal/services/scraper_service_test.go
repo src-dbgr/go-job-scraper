@@ -477,7 +477,9 @@ func TestOneRunPerKey(t *testing.T) {
 	if err := svc.Shutdown(shutdownCtx); err != nil {
 		t.Fatalf("Shutdown: %v", err)
 	}
-	wait()
+	if _, err := wait(); !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("wait after shutdown: want ErrShuttingDown, got %v", err)
+	}
 	st := svc.Statuses()[0]
 	if st.Status != StatusCancelled || st.Error != "cancelled: shutdown" || st.FinishedAt == nil {
 		t.Fatalf("status after shutdown = %+v", st)
