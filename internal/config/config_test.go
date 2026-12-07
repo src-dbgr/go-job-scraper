@@ -141,6 +141,22 @@ func TestShippedConfigDefaults(t *testing.T) {
 	}
 }
 
+// Precedence: PROCESSOR_PROMPT_DIR > JOBSCRAPER_PROMPT_PATH > config.yaml.
+func TestPromptDirPrecedence(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("JOBSCRAPER_CONFIG_PATH", filepath.Join("..", "..", "configs"))
+	t.Setenv("JOBSCRAPER_PROMPT_PATH", "/from/container-env")
+	t.Setenv("PROCESSOR_PROMPT_DIR", "/from/processor-env")
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Processor.PromptDir != "/from/processor-env" {
+		t.Errorf("processor.prompt_dir = %q, want /from/processor-env", cfg.Processor.PromptDir)
+	}
+}
+
 // Dockerfile, docker-compose and Kubernetes set JOBSCRAPER_PROMPT_PATH.
 func TestPromptDirFromContainerEnv(t *testing.T) {
 	clearEnv(t)
