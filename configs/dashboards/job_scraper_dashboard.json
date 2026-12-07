@@ -22,8 +22,8 @@
   "panels": [
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-must-skills"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -105,171 +105,234 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-must-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "Java",
-          "urlPath": "/java"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/mustskills/java",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-must-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
           "hide": false,
-          "method": "GET",
-          "queryParams": "",
+          "parser": "backend",
           "refId": "Python",
-          "urlPath": "/python"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/mustskills/python",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-must-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
           "hide": false,
-          "method": "GET",
-          "queryParams": "",
+          "parser": "backend",
           "refId": "JavaScript",
-          "urlPath": "/javascript"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/mustskills/javascript",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-must-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
           "hide": false,
-          "method": "GET",
-          "queryParams": "",
+          "parser": "backend",
           "refId": "TypeScript",
-          "urlPath": "/typescript"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/mustskills/typescript",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-must-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
           "hide": false,
-          "method": "GET",
-          "queryParams": "",
+          "parser": "backend",
           "refId": "Kubernetes",
-          "urlPath": "/kubernetes"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/mustskills/kubernetes",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-must-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
           "hide": false,
-          "method": "GET",
-          "queryParams": "",
+          "parser": "backend",
           "refId": "Docker",
-          "urlPath": "/docker"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/mustskills/docker",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-must-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
           "hide": false,
-          "method": "GET",
-          "queryParams": "",
+          "parser": "backend",
           "refId": "Kotlin",
-          "urlPath": "/kotlin"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/mustskills/kotlin",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Must Skills Appearance",
@@ -277,8 +340,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-optional-skills"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -360,171 +423,234 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-optional-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "Java",
-          "urlPath": "/java"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/optionalskills/java",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-optional-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
           "hide": false,
-          "method": "GET",
-          "queryParams": "",
+          "parser": "backend",
           "refId": "Python",
-          "urlPath": "/python"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/optionalskills/python",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-optional-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
           "hide": false,
-          "method": "GET",
-          "queryParams": "",
+          "parser": "backend",
           "refId": "JavaScript",
-          "urlPath": "/javascript"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/optionalskills/javascript",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-optional-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
           "hide": false,
-          "method": "GET",
-          "queryParams": "",
+          "parser": "backend",
           "refId": "TypeScript",
-          "urlPath": "/typescript"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/optionalskills/typescript",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-optional-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
           "hide": false,
-          "method": "GET",
-          "queryParams": "",
+          "parser": "backend",
           "refId": "Kubernetes",
-          "urlPath": "/kubernetes"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/optionalskills/kubernetes",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-optional-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
           "hide": false,
-          "method": "GET",
-          "queryParams": "",
+          "parser": "backend",
           "refId": "Docker",
-          "urlPath": "/docker"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/optionalskills/docker",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         },
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-optional-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
           "hide": false,
-          "method": "GET",
-          "queryParams": "",
+          "parser": "backend",
           "refId": "Kotlin",
-          "urlPath": "/kotlin"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/optionalskills/kotlin",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Optional Skills Appearance",
@@ -532,8 +658,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-job-postings-per-company"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -593,36 +719,56 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-job-postings-per-company"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].companyName",
-              "name": "Comany"
+              "selector": "companyName",
+              "text": "Comany",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].numberOfPostings",
-              "language": "jsonpath",
-              "name": "# of Posts"
+              "selector": "numberOfPostings",
+              "text": "# of Posts",
+              "type": "number"
             },
             {
-              "jsonPath": "$[*].mostRecentPost",
-              "language": "jsonpath",
-              "name": "",
-              "type": "time"
+              "selector": "mostRecentPost",
+              "text": "mostRecentPost",
+              "type": "timestamp"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/job-postings-per-company",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Companies with most Job Posts",
       "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "Comany": 0,
+              "# of Posts": 1,
+              "mostRecentPost": 2
+            },
+            "renameByName": {}
+          }
+        },
         {
           "id": "filterByValue",
           "options": {
@@ -644,8 +790,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-companies-by-size"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -695,20 +841,30 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-companies-by-size"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].company"
+              "selector": "company",
+              "text": "company",
+              "type": "string"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/large"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/companies-by-size/large",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Number of Large Companies",
@@ -726,8 +882,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-companies-by-size"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -786,31 +942,40 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-companies-by-size"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].company",
-              "name": "Company Name"
+              "selector": "company",
+              "text": "Company Name",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].companySize",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "companySize",
+              "text": "companySize",
+              "type": "number"
             },
             {
-              "jsonPath": "$[*].location",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "location",
+              "text": "location",
+              "type": "string"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/large"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/companies-by-size/large",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Companies with > 250 Employees",
@@ -828,8 +993,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-job-postings-per-month"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -906,27 +1071,36 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-job-postings-per-month"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "type": "time"
+              "selector": "month",
+              "text": "month",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/job-postings-per-month",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Job Postings Per Month",
@@ -934,8 +1108,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-companies-by-size"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -985,20 +1159,30 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-companies-by-size"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].company"
+              "selector": "company",
+              "text": "company",
+              "type": "string"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/medium"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/companies-by-size/medium",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Number of Medium Companies",
@@ -1016,8 +1200,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-companies-by-size"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -1076,31 +1260,40 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-companies-by-size"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].company",
-              "name": "Company Name"
+              "selector": "company",
+              "text": "Company Name",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].companySize",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "companySize",
+              "text": "companySize",
+              "type": "number"
             },
             {
-              "jsonPath": "$[*].location",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "location",
+              "text": "location",
+              "type": "string"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/medium"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/companies-by-size/medium",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Companies with > 50 and < 250 Employees",
@@ -1108,8 +1301,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-job-postings-per-day"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -1188,26 +1381,36 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-job-postings-per-day"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].day",
-              "type": "time"
+              "selector": "day",
+              "text": "day",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "count",
+              "text": "count",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/job-postings-per-day",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Job Postings Per Day",
@@ -1215,8 +1418,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-companies-by-size"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -1266,20 +1469,30 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-companies-by-size"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].company"
+              "selector": "company",
+              "text": "company",
+              "type": "string"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/small"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/companies-by-size/small",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Number of Small Companies",
@@ -1297,8 +1510,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-companies-by-size"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -1357,31 +1570,40 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-companies-by-size"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].company",
-              "name": "Company Name"
+              "selector": "company",
+              "text": "Company Name",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].companySize",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "companySize",
+              "text": "companySize",
+              "type": "number"
             },
             {
-              "jsonPath": "$[*].location",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "location",
+              "text": "location",
+              "type": "string"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "/small"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/companies-by-size/small",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Companies with < 50 Employees",
@@ -1389,8 +1611,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-company-size-distribution"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -1446,25 +1668,35 @@
       },
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-company-size-distribution"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].sizeCategory"
+              "selector": "sizeCategory",
+              "text": "sizeCategory",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].percentage",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "percentage",
+              "text": "percentage",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/company-size-distribution",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Company Size Distribution",
@@ -1472,8 +1704,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-top-job-category"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -1550,26 +1782,35 @@
       },
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-top-job-category"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*]._id",
-              "name": "Category"
+              "selector": "_id",
+              "text": "Category",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "count",
+              "text": "count",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/top-job-categories",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Top Categories",
@@ -1577,8 +1818,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-jobs"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -1631,52 +1872,74 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-jobs"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].salary",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "salary",
+              "text": "salary",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].title",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "title",
+              "text": "title",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].company",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "company",
+              "text": "company",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].location",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "location",
+              "text": "location",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].yearsOfExperience",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "yearsOfExperience",
+              "text": "yearsOfExperience",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "",
-          "params": [
-            [
-              "limit",
-              "500"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/jobs",
+          "url_options": {
+            "data": "",
+            "method": "GET",
+            "params": [
+              {
+                "key": "limit",
+                "value": "500"
+              }
             ]
-          ]
+          }
         }
       ],
       "title": "Jobs With Salary Info",
       "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "salary": 0,
+              "title": 1,
+              "company": 2,
+              "location": 3,
+              "yearsOfExperience": 4
+            },
+            "renameByName": {}
+          }
+        },
         {
           "id": "filterByValue",
           "options": {
@@ -1700,8 +1963,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-jobs"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -1760,52 +2023,75 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-jobs"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "location",
-              "language": "jsonata",
-              "name": "location"
+              "selector": "location",
+              "text": "location",
+              "type": "string"
             },
             {
-              "jsonPath": "title",
-              "language": "jsonata",
-              "name": ""
+              "selector": "title",
+              "text": "result1",
+              "type": "string"
             },
             {
-              "jsonPath": "postingDate",
-              "language": "jsonata",
-              "name": "Posting Date"
+              "selector": "postingDate",
+              "text": "Posting Date",
+              "type": "timestamp"
             },
             {
-              "jsonPath": "yearsOfExperience",
-              "language": "jsonata",
-              "name": "Experience"
+              "selector": "yearsOfExperience",
+              "text": "Experience",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "",
-          "params": [
-            [
-              "limit",
-              "500"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/jobs",
+          "url_options": {
+            "data": "",
+            "method": "GET",
+            "params": [
+              {
+                "key": "limit",
+                "value": "500"
+              }
             ]
-          ]
+          }
         }
       ],
       "title": "Max Years of Experience Demanded",
-      "type": "table"
+      "type": "table",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "location": 0,
+              "result1": 1,
+              "Posting Date": 2,
+              "Experience": 3
+            },
+            "renameByName": {}
+          }
+        }
+      ]
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-tech-trends"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -1853,34 +2139,40 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-tech-trends"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*]._id.monthYear",
-              "name": "month-year",
+              "selector": "_id.monthYear",
+              "text": "month-year",
               "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "count",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             },
             {
-              "jsonPath": "$[*]._id.skill",
-              "language": "jsonpath",
-              "name": "skill",
+              "selector": "_id.skill",
+              "text": "skill",
               "type": "string"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/technology-trends",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Java in 2024-05",
@@ -2006,8 +2298,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-tech-trends"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -2055,34 +2347,40 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-tech-trends"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*]._id.monthYear",
-              "name": "month-year",
+              "selector": "_id.monthYear",
+              "text": "month-year",
               "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "count",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             },
             {
-              "jsonPath": "$[*]._id.skill",
-              "language": "jsonpath",
-              "name": "skill",
+              "selector": "_id.skill",
+              "text": "skill",
               "type": "string"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/technology-trends",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Java in 2024-06",
@@ -2208,8 +2506,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-tech-trends"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -2257,34 +2555,40 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-tech-trends"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*]._id.monthYear",
-              "name": "month-year",
+              "selector": "_id.monthYear",
+              "text": "month-year",
               "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "count",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             },
             {
-              "jsonPath": "$[*]._id.skill",
-              "language": "jsonpath",
-              "name": "skill",
+              "selector": "_id.skill",
+              "text": "skill",
               "type": "string"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/technology-trends",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Java in 2024-07",
@@ -2410,8 +2714,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-tech-trends"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -2459,34 +2763,40 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-tech-trends"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*]._id.monthYear",
-              "name": "month-year",
+              "selector": "_id.monthYear",
+              "text": "month-year",
               "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "count",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             },
             {
-              "jsonPath": "$[*]._id.skill",
-              "language": "jsonpath",
-              "name": "skill",
+              "selector": "_id.skill",
+              "text": "skill",
               "type": "string"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/technology-trends",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Java in 2024-08",
@@ -2612,8 +2922,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-location-count"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -2663,28 +2973,36 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-location-count"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "count",
-              "language": "jsonata",
-              "name": "count"
+              "selector": "count",
+              "text": "count",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "",
-          "params": [
-            [
-              "q",
-              "thun"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/location-count",
+          "url_options": {
+            "data": "",
+            "method": "GET",
+            "params": [
+              {
+                "key": "q",
+                "value": "thun"
+              }
             ]
-          ]
+          }
         }
       ],
       "title": "Location Thun",
@@ -2693,8 +3011,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-location-count"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -2744,28 +3062,36 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-location-count"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "count",
-              "language": "jsonata",
-              "name": "count"
+              "selector": "count",
+              "text": "count",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "",
-          "params": [
-            [
-              "q",
-              "bern"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/location-count",
+          "url_options": {
+            "data": "",
+            "method": "GET",
+            "params": [
+              {
+                "key": "q",
+                "value": "bern"
+              }
             ]
-          ]
+          }
         }
       ],
       "title": "Location Bern",
@@ -2774,8 +3100,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-location-count"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -2825,36 +3151,44 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-location-count"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "count",
-              "language": "jsonata",
-              "name": "count"
+              "selector": "count",
+              "text": "count",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": "",
-          "params": [
-            [
-              "q",
-              "zurich"
-            ],
-            [
-              "q",
-              "zuerich"
-            ],
-            [
-              "q",
-              "z\u00fcrich"
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/location-count",
+          "url_options": {
+            "data": "",
+            "method": "GET",
+            "params": [
+              {
+                "key": "q",
+                "value": "zurich"
+              },
+              {
+                "key": "q",
+                "value": "zuerich"
+              },
+              {
+                "key": "q",
+                "value": "z\u00fcrich"
+              }
             ]
-          ]
+          }
         }
       ],
       "title": "Location Z\u00fcrich",
@@ -2863,8 +3197,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-employment-types"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -2914,25 +3248,35 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-employment-types"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*]._id"
+              "selector": "_id",
+              "text": "_id",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "count",
+              "text": "count",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/employment-types",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Panel Title",
@@ -2960,8 +3304,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-benefits-by-company-size"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -3014,35 +3358,56 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-benefits-by-company-size"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*]._id.companySize",
-              "name": ""
+              "selector": "_id.companySize",
+              "text": "companySize",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*]._id.benefit",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "_id.benefit",
+              "text": "benefit",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "count",
+              "text": "count",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/benefits-by-company-size",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Benefits Large Companies",
       "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "companySize": 0,
+              "benefit": 1,
+              "count": 2
+            },
+            "renameByName": {}
+          }
+        },
         {
           "id": "filterByValue",
           "options": {
@@ -3084,8 +3449,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-top-skills"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -3135,26 +3500,35 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-top-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*]._id",
-              "name": "Skill"
+              "selector": "_id",
+              "text": "Skill",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "count",
+              "text": "count",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/top-skills",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Top Must Skills",
@@ -3162,8 +3536,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-benefits-by-company-size"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -3216,35 +3590,56 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-benefits-by-company-size"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*]._id.companySize",
-              "name": ""
+              "selector": "_id.companySize",
+              "text": "companySize",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*]._id.benefit",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "_id.benefit",
+              "text": "benefit",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "count",
+              "text": "count",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/benefits-by-company-size",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Benefits Medium Companies",
       "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "companySize": 0,
+              "benefit": 1,
+              "count": 2
+            },
+            "renameByName": {}
+          }
+        },
         {
           "id": "filterByValue",
           "options": {
@@ -3286,8 +3681,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-top-optional-skills"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -3337,26 +3732,35 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-top-optional-skills"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*]._id",
-              "name": "Skill"
+              "selector": "_id",
+              "text": "Skill",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "count",
+              "text": "count",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/top-optional-skills",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Top Optional Skills",
@@ -3364,8 +3768,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-benefits-by-company-size"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -3418,35 +3822,56 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-benefits-by-company-size"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*]._id.companySize",
-              "name": ""
+              "selector": "_id.companySize",
+              "text": "companySize",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*]._id.benefit",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "_id.benefit",
+              "text": "benefit",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "count",
+              "text": "count",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/benefits-by-company-size",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Benefits Small Companies",
       "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "companySize": 0,
+              "benefit": 1,
+              "count": 2
+            },
+            "renameByName": {}
+          }
+        },
         {
           "id": "filterByValue",
           "options": {
@@ -3488,8 +3913,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-remote-vs-onsite"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -3542,27 +3967,35 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-remote-vs-onsite"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].workType",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "workType",
+              "text": "workType",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "count",
+              "text": "count",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/remote-vs-onsite",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Remote Vs Onsite",
@@ -3570,8 +4003,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-Job-category-count"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -3648,25 +4081,35 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-Job-category-count"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*]._id"
+              "selector": "_id",
+              "text": "_id",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "count",
+              "text": "count",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/job-categories-counts",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Role Count",
@@ -3674,8 +4117,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-avg-experience-by-category"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -3754,26 +4197,35 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-avg-experience-by-category"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*]._id",
-              "name": "Category"
+              "selector": "_id",
+              "text": "Category",
+              "type": "string"
             },
             {
-              "jsonPath": "$[*].avgExperience",
-              "language": "jsonpath",
-              "name": ""
+              "selector": "avgExperience",
+              "text": "avgExperience",
+              "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/avg-experience-by-category",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "AVG Years of Experience Required",
@@ -3801,8 +4253,8 @@
     },
     {
       "datasource": {
-        "type": "marcusolsson-json-datasource",
-        "uid": "v1-job-postings-per-month"
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
       },
       "fieldConfig": {
         "defaults": {
@@ -3886,28 +4338,36 @@
       "pluginVersion": "11.0.0",
       "targets": [
         {
-          "cacheDurationSeconds": 30,
-          "datasource": {
-            "type": "marcusolsson-json-datasource",
-            "uid": "v1-job-postings-per-month"
-          },
-          "fields": [
+          "columns": [
             {
-              "jsonPath": "$[*].month",
-              "name": "Year / Month",
-              "type": "time"
+              "selector": "month",
+              "text": "Year / Month",
+              "type": "timestamp",
+              "timestampFormat": "2006-01"
             },
             {
-              "jsonPath": "$[*].count",
-              "language": "jsonpath",
-              "name": "",
+              "selector": "count",
+              "text": "count",
               "type": "number"
             }
           ],
-          "method": "GET",
-          "queryParams": "",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
           "refId": "A",
-          "urlPath": ""
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/job-postings-per-month",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
         }
       ],
       "title": "Job Postings per Month",
