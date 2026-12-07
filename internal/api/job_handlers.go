@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
 	"job-scraper/internal/apperrors"
 	"net/http"
@@ -64,32 +63,4 @@ func (a *API) getJobUrls(w http.ResponseWriter, r *http.Request) {
 	}
 
 	respondJSON(w, urls)
-}
-
-func (a *API) getJobCategoryStats(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	stats, err := a.storage.GetJobCountByCategory(ctx)
-	if err != nil {
-		log.Error().Err(err).Msg("Failed to get job category stats")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(stats)
-}
-
-func (a *API) getTotalJobCount(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	count, err := a.storage.GetTotalJobCount(ctx)
-	if err != nil {
-		log.Error().Err(err).Msg("Failed to get total job count")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]int{"total_jobs": count})
 }

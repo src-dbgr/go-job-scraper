@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -178,102 +177,6 @@ func LoadConfig() (*Config, error) {
 	}
 
 	return config, nil
-}
-
-func loadScraperConfig(config *Config) error {
-	config.Scrapers = make(map[string]*ScraperConfig)
-
-	scraperConfigs := viper.GetStringMap("scrapers")
-	for scraperName, sc := range scraperConfigs {
-		scraperConfigMap, ok := sc.(map[string]interface{})
-		if !ok {
-			return fmt.Errorf("invalid scraper configuration for %s", scraperName)
-		}
-
-		// Required fields für jeden Scraper prüfen
-		required := []string{"base_url", "api_key", "schedule"}
-		for _, field := range required {
-			if _, exists := scraperConfigMap[field]; !exists {
-				return &RequiredConfigError{
-					Field: fmt.Sprintf("scrapers.%s.%s", scraperName, field),
-				}
-			}
-		}
-
-		cfg := &ScraperConfig{
-			BaseURL:      viper.GetString(fmt.Sprintf("scrapers.%s.base_url", scraperName)),
-			APIKey:       viper.GetString(fmt.Sprintf("scrapers.%s.api_key", scraperName)),
-			Schedule:     viper.GetString(fmt.Sprintf("scrapers.%s.schedule", scraperName)),
-			DefaultPages: viper.GetInt(fmt.Sprintf("scrapers.%s.default_pages", scraperName)),
-			MaxPages:     viper.GetInt(fmt.Sprintf("scrapers.%s.max_pages", scraperName)),
-		}
-
-		config.Scrapers[scraperName] = cfg
-	}
-
-	return nil
-}
-
-func validateConfig(config *Config) error {
-	// Validiere MongoDB URI Format
-	if !strings.HasPrefix(config.MongoDB.URI, "mongodb://") &&
-		!strings.HasPrefix(config.MongoDB.URI, "mongodb+srv://") {
-		return fmt.Errorf("invalid mongodb URI format")
-	}
-
-	// Validiere Port Ranges
-	if config.API.Port < 1024 || config.API.Port > 65535 {
-		return fmt.Errorf("api port must be between 1024 and 65535")
-	}
-
-	// Validiere Scraper Konfigurationen
-	for name, sc := range config.Scrapers {
-		if sc.DefaultPages <= 0 || sc.MaxPages <= 0 {
-			return fmt.Errorf("invalid page configuration for scraper %s", name)
-		}
-		if sc.DefaultPages > sc.MaxPages {
-			return fmt.Errorf("default_pages cannot be greater than max_pages for scraper %s", name)
-		}
-
-		// Validiere Schedule Format
-		if _, err := cron.ParseStandard(sc.Schedule); err != nil {
-			return fmt.Errorf("invalid schedule format for scraper %s: %w", name, err)
-		}
-	}
-
-	return nil
-}
-
-// Hilfsfunktionen für Typkonvertierung
-func toString(v interface{}) string {
-	if v == nil {
-		return ""
-	}
-	return fmt.Sprintf("%v", v)
-}
-
-func toInt(v interface{}, defaultValue int) int {
-	if v == nil {
-		return defaultValue
-	}
-	switch value := v.(type) {
-	case int:
-		return value
-	case float64:
-		return int(value)
-	case string:
-		if i, err := strconv.Atoi(value); err == nil {
-			return i
-		}
-	}
-	return defaultValue
-}
-
-func getEnv(key, fallback string) string {
-	if value, ok := os.LookupEnv(key); ok {
-		return value
-	}
-	return fallback
 }
 
 func getConfigValue(path string, rawValue interface{}) string {
