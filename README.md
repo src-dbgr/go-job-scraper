@@ -12,6 +12,7 @@ optionally), stores the result in **MongoDB** and serves statistics over a **RES
 - [Quickstart (docker compose)](#quickstart-docker-compose)
 - [Local development](#local-development)
 - [Configuration](#configuration)
+- [Job alerts](#job-alerts)
 - [API reference](#api-reference)
 - [Metrics](#metrics)
 - [Grafana](#grafana)
@@ -47,6 +48,9 @@ graph LR
   shared by all scrapers. Postings already stored are skipped; clearly non-IT postings are
   skipped by the LLM (`{"relevant": false}`).
 - **Storage:** MongoDB collection `jobs`, unique by the posting's API URL.
+- **Alerts:** after every run the jobs it saved are checked against saved searches from the
+  config; matches go out as one message per profile to ntfy and/or a webhook (see
+  [Job alerts](#job-alerts)).
 - **Code:** entry point `cmd/scraper`, wiring in `internal/app`, HTTP handlers in
   `internal/api`, run lifecycle in `internal/services`.
 
@@ -191,6 +195,16 @@ startup with a message naming the key.
 | `openai.top_p` | `OPENAI_TOP_P` | `1` | Nucleus sampling |
 | `openai.frequency_penalty` | `OPENAI_FREQUENCY_PENALTY` | `0` | Sent only if not 0 |
 | `openai.presence_penalty` | `OPENAI_PRESENCE_PENALTY` | `0` | Sent only if not 0 |
+| `alerts.profiles` | (file only) | `[]` | Saved searches; empty = no alerts. See [Job alerts](#job-alerts) |
+| `alerts.max_items` | `ALERTS_MAX_ITEMS` | `10` | Jobs listed per message (1..50); more are summed up as "and N more" |
+| `alerts.timeout` | `ALERTS_TIMEOUT` | `10s` | Per HTTP attempt of a channel, >= `1s` |
+| `alerts.max_attempts` | `ALERTS_MAX_ATTEMPTS` | `3` | 1..10 attempts per message and channel; network errors, 429 and 5xx are retried, other 4xx not |
+| `alerts.ntfy.url` | `ALERTS_NTFY_URL` | `https://ntfy.sh` | ntfy server (ntfy.sh or self-hosted) |
+| `alerts.ntfy.topic` | `ALERTS_NTFY_TOPIC` | empty | ntfy topic (1-64 of `A-Za-z0-9_-`); empty = ntfy off |
+| — | `ALERTS_NTFY_TOKEN` | unset | ntfy access token, sent as `Authorization: Bearer`; **env only**, a key in the file is rejected |
+| `alerts.webhook.url` | `ALERTS_WEBHOOK_URL` | empty | Generic webhook (JSON POST); empty = off |
+| `alerts.webhook.secret_header` | `ALERTS_WEBHOOK_SECRET_HEADER` | `X-Job-Scraper-Secret` | Header that carries the webhook secret |
+| — | `ALERTS_WEBHOOK_SECRET` | unset | Webhook secret; **env only**; unset = no header |
 
 `<name>` is `jobsch` or `jobup`, `<NAME>` the same in upper case. Further environment
 variables:
@@ -250,6 +264,128 @@ right after parsing, so answers of older prompts or other models profit as well:
 Jobs stored before this change are not rewritten. The skill endpoints
 (`/stats/mustskills/{skill}` etc.) accept synonyms and also find older jobs stored under one
 (`golang` finds `Go` and `golang`).
+
+## Job alerts
+
+Job seekers learn about new matching postings right away instead of searching dashboards.
+Saved searches ("profiles") live in `configs/config.yaml` under `alerts.profiles`, on purpose
+not behind an API endpoint, so that no new writable surface is exposed. After every scrape
+run (scheduled or `POST /api/v1/scrape/{scraper}`) the jobs **saved in that run** are checked
+against every profile; each profile with matches gets **one** message per channel. Nothing
+is sent unless at least one profile and one channel are configured (default: none).
+
+```yaml
+alerts:
+  ntfy:
+    topic: ""          # set ALERTS_NTFY_TOPIC instead, see below
+  profiles:
+    - name: go-zurich                  # letters, digits, _ . -; unique
+      scrapers: [jobsch, jobup]        # optional; omitted = all
+      categories: [BACKEND_DEVELOPER, SOFTWARE_DEVELOPER]
+      mustSkills: [golang]             # all required
+      anySkills: [Kubernetes, AWS]     # at least one
+      locations: [Zurich, Winterthur]  # substring of the location
+      workModel: [hybrid, remote]      # onsite, hybrid, remote
+      salaryMinCHF: 120000             # yearly, structured CHF salary
+      includeWithoutSalary: true       # also jobs without a structured CHF salary
+      experienceMax: 5                 # years asked for at most
+      keywords: [Senior, Backend]      # substring of the title
+```
+
+**Matching** uses the normalised fields only (no LLM call). An omitted key does not filter;
+a job must pass every key that is set. Within a list one entry suffices, except
+`mustSkills`, where every entry is required (`mustSkills` = "I insist on these",
+`anySkills` = "one of these will do").
+
+- `categories` must be values of `models.ValidJobCategories` (case is ignored); unknown
+  categories, `workModel` values, scraper keys or misspelt keys (e.g. `mustSkill`) stop the
+  app at startup.
+- Skills are compared by their canonical name from the skill taxonomy, against the job's
+  `mustSkills` and `optionalSkills`: `golang` finds `Go`, `k8s` finds `Kubernetes`,
+  `Java 17` finds `Java`; case is ignored.
+- `locations` and `keywords` are plain substrings (no regular expression, every character
+  is literal), case and common accents ignored: `Zurich` finds `Zürich`, `geneve` finds
+  `Genève`. `keywords` look at the title and the title as published on the portal.
+- `workModel`: jobs processed before `workModel` existed count as `remote` if their
+  `remote` flag is set, otherwise as unknown (no match).
+- `salaryMinCHF` compares with the upper bound of the structured salary (`salaryMax`, else
+  `salaryMin`) and needs `salaryCurrency: CHF`; other currencies are not converted and
+  count like a job without salary, which matches only with `includeWithoutSalary: true`.
+- `experienceMax`: a job that states no experience (0) always passes.
+
+**Channels.** Every profile goes to every configured channel.
+
+- **ntfy** ([ntfy.sh](https://ntfy.sh) or a self-hosted server): set `ALERTS_NTFY_TOPIC`
+  (and `ALERTS_NTFY_URL` for your own server). The app publishes with ntfy's JSON API; for a
+  single job, tapping the notification opens the posting. Subscribe to the topic in the
+  ntfy app or at `https://ntfy.sh/<topic>`.
+  **Topics without access control are public:** anyone who knows or guesses the name can
+  read your alerts. Use a long random topic name (e.g.
+  `jobs-$(openssl rand -hex 12)`) or a protected topic with an access token in
+  `ALERTS_NTFY_TOKEN` (sent as `Authorization: Bearer`).
+- **Webhook**: `ALERTS_WEBHOOK_URL` gets a JSON POST; with `ALERTS_WEBHOOK_SECRET` set, the
+  secret is sent in the header `alerts.webhook.secret_header` (default
+  `X-Job-Scraper-Secret`) for the receiver to check. Body:
+
+  ```json
+  {"profile": "go-zurich", "title": "2 new jobs for go-zurich", "text": "• ...",
+   "total": 2, "more": 0, "test": false,
+   "jobs": [{"title": "Senior Backend Engineer (Go)", "company": "Beispiel Software AG",
+             "location": "Zürich", "salary": "CHF 110'000–130'000 per year",
+             "workModel": "hybrid", "source": "jobsch",
+             "link": "https://www.jobs.ch/de/stellenangebote/detail/.../"}]}
+  ```
+
+Every request carries an `Idempotency-Key` header (the same for the same profile and jobs),
+so a receiver can drop a message delivered twice. Secrets are read from the environment
+only; a `token` or `secret` key in `config.yaml` is rejected. Example ntfy message (invented
+jobs):
+
+```text
+3 new jobs for go-zurich
+• Senior Backend Engineer (Go) – Beispiel Software AG, Zürich, CHF 110'000–130'000 per year
+  https://www.jobs.ch/de/stellenangebote/detail/.../
+• Platform Engineer – Muster Cloud GmbH, Winterthur
+  https://www.jobup.ch/fr/emplois/detail/.../
+• Go Developer – Fiktiv Data AG, Zürich, from CHF 120'000 per year
+  https://www.jobs.ch/de/stellenangebote/detail/.../
+```
+
+With more than `alerts.max_items` matches the list ends with "… and N more".
+
+**Delivery and failures.** The channels use their own HTTP client (`alerts.timeout` per
+attempt, `alerts.max_attempts`, the User-Agent and backoff of `http_client`): network
+errors, 429 and every 5xx are retried, other 4xx are not. A message that still fails is
+logged and counted (`jobscraper_alerts_sent_total{result="error"}`); the run itself is not
+affected and keeps its status. A failed message is not sent again later. The alerts of a
+run get at most 30 s (10 s once a shutdown has begun).
+
+**Each job is reported once per profile.** Reported jobs are recorded in the MongoDB
+collection `alerts_sent` (`profile`, `url`, `sentAt`; unique per profile and URL, removed
+by a TTL index after 90 days), so restarts, a second instance or a job saved again (e.g.
+after it was deleted) do not alert twice. If no channel could send a message, its records
+are removed again. Jobs updated by `normalize` or `reprocess` are not new and never
+alerted.
+
+**Trying out a profile.** `job-scraper alerts test --profile NAME [--dry-run] [--days N]`
+checks the stored jobs first seen in the last N days (default 7) against the profile and
+prints the matches. Without `--dry-run` it also sends them (or a "no matching jobs" note)
+as a test message, marked `[Test]`, to every configured channel; it fails if none is
+configured. Test messages are not recorded in `alerts_sent`.
+
+```bash
+go run ./cmd/scraper alerts test --profile go-zurich --dry-run
+# Profile go-zurich: 3 of 214 jobs first seen since 2026-12-01 match
+# - Senior Backend Engineer (Go) – Beispiel Software AG, Zürich, CHF 110'000–130'000 per year, hybrid
+#   https://www.jobs.ch/de/stellenangebote/detail/.../
+# ...
+# Dry run: nothing sent.
+```
+
+The profiles are baked into the image with `configs/config.yaml`: after changing them run
+`docker compose up -d --build` (Kubernetes: re-render the ConfigMap with `make
+k8s-manifests`). docker compose passes the `ALERTS_NTFY_*` and `ALERTS_WEBHOOK_*` variables
+from `.env` to the app. There is no API endpoint for alerts.
 
 ## API reference
 
@@ -349,6 +485,8 @@ every 15 s, see `prometheus.yml`).
 | `jobscraper_storage_operation_duration_seconds` | `operation`, `status` | MongoDB operation duration |
 | `jobscraper_storage_operations_total` | `operation`, `status` | MongoDB operations |
 | `jobscraper_storage_connections_active` | | Active MongoDB connections |
+| `jobscraper_alerts_matched_total` | `profile` | Newly saved jobs that matched an alert profile (before the check for jobs already reported) |
+| `jobscraper_alerts_sent_total` | `profile`, `channel`, `result` | Alert messages per profile and channel (`ntfy`, `webhook`); `result` = `success`, `error` (after all retries) |
 | `total_jobs`, `jobs_by_category` | `category` | Stored jobs, read from MongoDB (cached 30 s) |
 
 `processor` is the provider (`ollama`, `openai`); `scraper` is the config key (`jobsch`,
@@ -405,7 +543,9 @@ Full steps, the Ingress and the upgrade from the earlier 3-replica MongoDB:
   all job data, stay readable. Without a token the app warns at startup if the API listens
   beyond localhost.
 - **Secrets** belong in `.env` (git-ignored), the shell or Kubernetes Secrets, never in
-  `configs/config.yaml` or a commit. `.env.example` lists the variables.
+  `configs/config.yaml` or a commit (`ALERTS_NTFY_TOKEN` and `ALERTS_WEBHOOK_SECRET` are
+  rejected in the file). An ntfy topic without a token is readable by anyone who knows its
+  name; treat it like a secret too. `.env.example` lists the variables.
 - **Polite scraping.** Keep the honest User-Agent (with your own contact URL in a fork),
   `request_delay` and the default schedules; the circuit breaker stops a run when a portal
   fails or blocks.
