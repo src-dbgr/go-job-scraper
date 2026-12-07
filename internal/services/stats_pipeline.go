@@ -19,8 +19,9 @@ const (
 
 // contractPattern matches employment types that count as contract work. "temporary" is
 // what the LLM normalisation (parser.NormalizeEmploymentType) makes of "befristet", so
-// limited-term jobs keep counting as before.
-const contractPattern = `contract|freelance|contractor|befristet|temporary`
+// limited-term jobs keep counting as before. "befristet" needs a word start, otherwise
+// "unbefristet" (permanent) would count as contract work.
+const contractPattern = `contract|freelance|contractor|\bbefristet|temporary`
 
 // sumOne is the accumulator {$sum: 1}.
 func sumOne() bson.D {
