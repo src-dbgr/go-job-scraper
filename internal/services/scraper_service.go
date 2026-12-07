@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"job-scraper/internal/metrics/domains"
 	"job-scraper/internal/models"
 	"job-scraper/internal/processor"
 	"job-scraper/internal/scraper"
@@ -184,12 +185,53 @@ func errorCategory(ctx context.Context, err error) string {
 // errRunPanicked is the error of a run that panicked.
 var errRunPanicked = errors.New("scrape run panicked")
 
-// recoverRun turns a panic of the run into a failed result; call it deferred.
-func recoverRun(result **ScrapingResult, err *error) {
+// runCounters are the counters of one run. They are created outside the run, so that
+// recoverRun can still report them after a panic.
+type runCounters struct {
+	total     atomic.Int64 // jobs found
+	processed atomic.Int64 // jobs processed and saved
+	panics    atomic.Int64 // jobs whose processing panicked
+}
+
+// finish sets the final state of result: Cancelled if ctx has ended, Failed with abortErr
+// or, if jobs panicked, with errRunPanicked, Completed otherwise.
+func (c *runCounters) finish(ctx context.Context, result *ScrapingResult, abortErr error) (*ScrapingResult, error) {
+	result.TotalJobs = int(c.total.Load())
+	result.ProcessedJobs = int(c.processed.Load())
+	if ctx.Err() != nil {
+		return runCancelled(ctx, result)
+	}
+	if n := c.panics.Load(); abortErr == nil && n > 0 {
+		abortErr = fmt.Errorf("%w: processing of %d job(s)", errRunPanicked, n)
+	}
+	if abortErr != nil {
+		result.Status = StatusFailed
+		result.Error = abortErr
+		return result, abortErr
+	}
+	result.Status = StatusCompleted
+	return result, nil
+}
+
+// recordPanic logs a recovered panic with its stack and counts it in the scraper's
+// error metric.
+func recordPanic(scraperName string, r any, msg string, fields map[string]any) {
+	log.Error().Fields(fields).Str("stack", string(debug.Stack())).Msgf("%s: %v", msg, r)
+	domains.ScraperErrors.WithLabelValues(scraperName, "panic").Inc()
+}
+
+// recoverRun turns a panic of the run into a failed result with the counts reached so
+// far; call it deferred.
+func recoverRun(scraperName string, c *runCounters, result **ScrapingResult, err *error) {
 	if r := recover(); r != nil {
-		log.Error().Str("stack", string(debug.Stack())).Msgf("Scrape run panicked: %v", r)
+		recordPanic(scraperName, r, "Scrape run panicked", nil)
 		*err = fmt.Errorf("%w: %v", errRunPanicked, r)
-		*result = &ScrapingResult{Status: StatusFailed, Error: *err}
+		*result = &ScrapingResult{
+			Status:        StatusFailed,
+			Error:         *err,
+			TotalJobs:     int(c.total.Load()),
+			ProcessedJobs: int(c.processed.Load()),
+		}
 	}
 }
 
@@ -264,9 +306,10 @@ func (s *ScraperService) ExecuteScraping(ctx context.Context, key string, scr sc
 	if err != nil {
 		return &ScrapingResult{Status: StatusFailed, Error: err}, err
 	}
+	counters := &runCounters{}
 	defer func() { endRun(result, err) }()
-	defer recoverRun(&result, &err) // runs first: a panic ends the run as failed
-	return s.run(ctx, scr, pages)
+	defer recoverRun(scr.Name(), counters, &result, &err) // runs first: a panic ends the run as failed
+	return s.run(ctx, scr, pages, counters)
 }
 
 // StartScraping registers a run synchronously and executes it in the background, so the
@@ -288,8 +331,9 @@ func (s *ScraperService) StartScraping(ctx context.Context, key string, scr scra
 	go func() {
 		defer close(done)
 		defer func() { endRun(result, runErr) }()
-		defer recoverRun(&result, &runErr) // runs first: a panic ends the run as failed
-		result, runErr = s.run(runCtx, scr, pages)
+		counters := &runCounters{}
+		defer recoverRun(scr.Name(), counters, &result, &runErr) // runs first: a panic ends the run as failed
+		result, runErr = s.run(runCtx, scr, pages, counters)
 	}()
 	return func() (*ScrapingResult, error) {
 		<-done
@@ -297,8 +341,8 @@ func (s *ScraperService) StartScraping(ctx context.Context, key string, scr scra
 	}, nil
 }
 
-// run executes a run registered by beginRun; ctx is the run's context.
-func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int) (*ScrapingResult, error) {
+// run executes a run registered by beginRun; ctx is the run's context, c its counters.
+func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int, c *runCounters) (*ScrapingResult, error) {
 	result := &ScrapingResult{Status: StatusRunning}
 
 	existingURLs, err := s.storage.GetExistingURLs(ctx)
@@ -313,21 +357,18 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 		return result, err
 	}
 
-	var (
-		mu              sync.Mutex
-		processedAtomic int64
-		totalAtomic     int64
-	)
+	var mu sync.Mutex // guards existingURLs
 
 	processOne := func(job models.Job) {
-		// A panic in one job (e.g. in the processor) must not kill the worker or the process.
+		// A panic in one job (e.g. in the processor) must not kill the worker or the
+		// process; the run goes on but ends as failed (see runCounters.finish).
 		defer func() {
 			if r := recover(); r != nil {
-				log.Error().Str("job_url", job.URL).Str("stack", string(debug.Stack())).
-					Msgf("Processing job panicked: %v", r)
+				c.panics.Add(1)
+				recordPanic(scr.Name(), r, "Processing job panicked", map[string]any{"job_url": job.URL})
 			}
 		}()
-		if err := s.processJob(ctx, job, existingURLs, &mu, &processedAtomic); err != nil {
+		if err := s.processJob(ctx, job, existingURLs, &mu, &c.processed); err != nil {
 			log.Error().Err(err).Str("job_url", job.URL).Msg("Failed to process job")
 		}
 	}
@@ -354,12 +395,18 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 			}()
 		}
 
-		cancelled := func() (*ScrapingResult, error) {
-			close(jobsCh)
+		var closeOnce sync.Once
+		stopWorkers := func() {
+			closeOnce.Do(func() { close(jobsCh) })
 			wg.Wait()
-			result.TotalJobs = int(atomic.LoadInt64(&totalAtomic))
-			result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
-			return runCancelled(ctx, result)
+		}
+		// Also on a panic in ScrapePage: otherwise the workers would wait in range jobsCh
+		// for good.
+		defer stopWorkers()
+
+		cancelled := func() (*ScrapingResult, error) {
+			stopWorkers()
+			return c.finish(ctx, result, nil)
 		}
 
 		var abortErr error // set when ScrapePage aborts the run
@@ -381,7 +428,7 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 				break
 			}
 			// Jobs returned along with an error were fetched fine: process them too.
-			atomic.AddInt64(&totalAtomic, int64(len(pageJobs)))
+			c.total.Add(int64(len(pageJobs)))
 			for _, job := range pageJobs {
 				// Workers stop on cancel, so a plain send could block forever.
 				select {
@@ -399,21 +446,9 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 			}
 		}
 
-		close(jobsCh)
-		wg.Wait()
-		result.TotalJobs = int(atomic.LoadInt64(&totalAtomic))
-		result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
+		stopWorkers()
 		// Workers drop queued jobs on cancel, and a failed last page only logs.
-		if ctx.Err() != nil {
-			return runCancelled(ctx, result)
-		}
-		if abortErr != nil {
-			result.Status = StatusFailed
-			result.Error = abortErr
-			return result, abortErr
-		}
-		result.Status = StatusCompleted
-		return result, nil
+		return c.finish(ctx, result, abortErr)
 	}
 
 	// Fallback: legacy full scrape then process
@@ -438,27 +473,14 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 		}
 		abortErr = err // process the jobs fetched before the abort, then fail
 	}
-	result.TotalJobs = len(jobs)
+	c.total.Store(int64(len(jobs)))
 	for _, job := range jobs {
-		select {
-		case <-ctx.Done():
-			result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
-			return runCancelled(ctx, result)
-		default:
-			processOne(job)
+		if ctx.Err() != nil {
+			break
 		}
+		processOne(job)
 	}
-	result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
-	if ctx.Err() != nil {
-		return runCancelled(ctx, result)
-	}
-	if abortErr != nil {
-		result.Status = StatusFailed
-		result.Error = abortErr
-		return result, abortErr
-	}
-	result.Status = StatusCompleted
-	return result, nil
+	return c.finish(ctx, result, abortErr)
 }
 
 func (s *ScraperService) processJob(
@@ -466,15 +488,12 @@ func (s *ScraperService) processJob(
 	job models.Job,
 	existingURLs map[string]bool,
 	mu *sync.Mutex,
-	processed *int64,
+	processed *atomic.Int64,
 ) error {
-	mu.Lock()
-	if existingURLs[job.URL] {
-		mu.Unlock()
+	if isKnown(mu, existingURLs, job.URL) {
 		log.Info().Str("job_url", job.URL).Msg("Job already exists, skipping processing")
 		return nil
 	}
-	mu.Unlock()
 
 	processedJob, err := s.processor.Process(ctx, job)
 	if err != nil {
@@ -485,10 +504,8 @@ func (s *ScraperService) processJob(
 		return err
 	}
 
-	mu.Lock()
-	existingURLs[job.URL] = true
-	mu.Unlock()
-	atomic.AddInt64(processed, 1)
+	markKnown(mu, existingURLs, job.URL)
+	processed.Add(1)
 
 	log.Info().
 		Str("job_url", processedJob.URL).
@@ -496,4 +513,18 @@ func (s *ScraperService) processJob(
 		Msg("Successfully processed and saved job")
 
 	return nil
+}
+
+// isKnown reports under mu whether url is in urls.
+func isKnown(mu *sync.Mutex, urls map[string]bool, url string) bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return urls[url]
+}
+
+// markKnown adds url to urls under mu.
+func markKnown(mu *sync.Mutex, urls map[string]bool, url string) {
+	mu.Lock()
+	defer mu.Unlock()
+	urls[url] = true
 }
