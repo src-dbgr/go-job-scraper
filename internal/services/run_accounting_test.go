@@ -139,6 +139,9 @@ func TestStatusShowsCountsWhileRunning(t *testing.T) {
 		if st.Status != StatusRunning {
 			t.Fatalf("status = %q while a job is still blocked", st.Status)
 		}
+		if sum := st.Saved + st.SkippedKnown + st.SkippedNonIT + st.Failed; sum > st.TotalJobs {
+			t.Fatalf("outcomes add up to %d > total %d", sum, st.TotalJobs)
+		}
 		if counts(st) == want {
 			break
 		}
@@ -211,7 +214,7 @@ func logLines(t *testing.T, fn func()) []map[string]any {
 func TestNonITJobIsSkippedWithInfoLog(t *testing.T) {
 	key := fmt.Sprintf("nonit-%d", runKeySeq.Add(1)) // collectors are process-global
 	outcomes := []string{outcomeOK, outcomeNonIT}
-	svc := NewScraperService(context.Background(), &fakeStorage{}, newScriptedProcessor(), 0, WithFailureThreshold(0))
+	svc := NewScraperService(context.Background(), &fakeStorage{}, newScriptedProcessor(), 0, WithFailureThreshold(0, 1))
 
 	var res *ScrapingResult
 	var err error
@@ -265,18 +268,30 @@ func TestFailureThresholdSetsEndState(t *testing.T) {
 		category  string
 		wantErrIs error
 	}{
-		{"at the threshold", []Option{WithFailureThreshold(0.2)}, []string{ok, ok, ok, ok, fail}, StatusCompleted, "", nil},
-		{"known and non-IT do not count", []Option{WithFailureThreshold(0.2)},
+		{"at the threshold", []Option{WithFailureThreshold(0.2, 1)}, []string{ok, ok, ok, ok, fail}, StatusCompleted, "", nil},
+		{"known and non-IT do not count", []Option{WithFailureThreshold(0.2, 1)},
 			[]string{ok, ok, ok, ok, fail, known, known, nonIT, nonIT}, StatusCompleted, "", nil},
-		{"above the threshold", []Option{WithFailureThreshold(0.2)}, []string{ok, ok, ok, fail, fetch},
+		{"above the threshold", []Option{WithFailureThreshold(0.2, 1)}, []string{ok, ok, ok, fail, fetch},
 			StatusCompletedWithErrors, "partial failure", ErrTooManyJobsFailed},
-		{"nothing saved", []Option{WithFailureThreshold(0.2)}, []string{fail, fetch, nonIT, known},
+		{"nothing saved", []Option{WithFailureThreshold(0.2, 1)}, []string{fail, fetch, nonIT, known},
 			StatusFailed, "all jobs failed", ErrTooManyJobsFailed},
-		{"threshold 0", []Option{WithFailureThreshold(0)}, []string{ok, ok, ok, ok, ok, ok, ok, ok, ok, fail},
+		{"threshold 0", []Option{WithFailureThreshold(0, 1)}, []string{ok, ok, ok, ok, ok, ok, ok, ok, ok, fail},
 			StatusCompletedWithErrors, "partial failure", ErrTooManyJobsFailed},
-		{"threshold 1", []Option{WithFailureThreshold(1)}, []string{fail, fail}, StatusCompleted, "", nil},
-		{"only skips", []Option{WithFailureThreshold(0)}, []string{known, nonIT}, StatusCompleted, "", nil},
+		{"threshold 1", []Option{WithFailureThreshold(1, 1)}, []string{fail, fail}, StatusCompleted, "", nil},
+		{"only skips", []Option{WithFailureThreshold(0, 1)}, []string{known, nonIT}, StatusCompleted, "", nil},
 		{"no threshold", nil, []string{fail, fail}, StatusCompleted, "", nil},
+		// 40 hits, 39 already stored, 1 failed: 1 relevant job is too few to judge a share
+		// (it would be 100% and "all jobs failed").
+		{"40 hits, 39 known, 1 failed", []Option{WithFailureThreshold(0.2, 5)},
+			append(repeat(known, 39), fail), StatusCompletedWithErrors, "partial failure", ErrTooManyJobsFailed},
+		{"below min jobs, nothing saved", []Option{WithFailureThreshold(0.2, 5)}, []string{fail, fetch, nonIT, known},
+			StatusCompletedWithErrors, "partial failure", ErrTooManyJobsFailed},
+		{"below min jobs, no failure", []Option{WithFailureThreshold(0.2, 5)}, []string{ok, ok, known, nonIT},
+			StatusCompleted, "", nil},
+		{"at min jobs, share decides", []Option{WithFailureThreshold(0.2, 5)}, []string{ok, ok, ok, ok, fail, known},
+			StatusCompleted, "", nil},
+		{"at min jobs, all failed", []Option{WithFailureThreshold(0.2, 5)}, repeat(fail, 5),
+			StatusFailed, "all jobs failed", ErrTooManyJobsFailed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -312,7 +327,7 @@ func TestFailureThresholdSetsEndState(t *testing.T) {
 // jobs failed before.
 func TestFailureThresholdKeepsAbortAndCancelCategories(t *testing.T) {
 	// abortingPageScraper's jobs fail in a processor that always fails.
-	svc := NewScraperService(context.Background(), &fakeStorage{}, failingProcessor{}, 0, WithFailureThreshold(0))
+	svc := NewScraperService(context.Background(), &fakeStorage{}, failingProcessor{}, 0, WithFailureThreshold(0, 1))
 	res, err := svc.ExecuteScraping(context.Background(), "abort", &abortingPageScraper{abortPage: 1}, 3)
 	if !errors.Is(err, scraper.ErrAbortRun) || errors.Is(err, ErrTooManyJobsFailed) || res.Status != StatusFailed {
 		t.Fatalf("abort: %+v, %v", res, err)
@@ -339,7 +354,7 @@ func TestFailureThresholdKeepsAbortAndCancelCategories(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			proc := newScriptedProcessor()
-			svc := NewScraperService(context.Background(), &fakeStorage{}, proc, 0, WithFailureThreshold(0))
+			svc := NewScraperService(context.Background(), &fakeStorage{}, proc, 0, WithFailureThreshold(0, 1))
 			ctx, cancelRun := context.WithCancel(context.Background())
 			defer cancelRun()
 			wait, err := svc.StartScraping(ctx, "cancel", &accountingScraper{outcomes: outcomes}, 1)
@@ -347,6 +362,9 @@ func TestFailureThresholdKeepsAbortAndCancelCategories(t *testing.T) {
 				t.Fatalf("StartScraping: %v", err)
 			}
 			<-proc.blocked
+			// The failed job runs on another worker: wait until it is counted, so the
+			// cancellation cannot drop it.
+			waitForStatus(t, svc, func(st RunStatus) bool { return st.Failed == 1 })
 			tc.cancel(svc, cancelRun)
 			res, err := wait()
 			if err == nil || errors.Is(err, ErrTooManyJobsFailed) || res.Status != StatusCancelled {
@@ -360,7 +378,7 @@ func TestFailureThresholdKeepsAbortAndCancelCategories(t *testing.T) {
 		})
 	}
 
-	svc = NewScraperService(context.Background(), &fakeStorage{}, newScriptedProcessor(), 50*time.Millisecond, WithFailureThreshold(0))
+	svc = NewScraperService(context.Background(), &fakeStorage{}, newScriptedProcessor(), 50*time.Millisecond, WithFailureThreshold(0, 1))
 	res, err = svc.ExecuteScraping(context.Background(), "timeout", &accountingScraper{outcomes: outcomes}, 1)
 	if !errors.Is(err, context.DeadlineExceeded) || res.Status != StatusCancelled {
 		t.Fatalf("timeout: %+v, %v", res, err)
@@ -380,7 +398,7 @@ func (failingProcessor) Process(_ context.Context, job models.Job) (models.Job, 
 // The legacy path counts known jobs itself (the scraper does not skip them).
 func TestFallbackPathCountsKnownJobs(t *testing.T) {
 	st := &knownStorage{urls: []string{"https://example.test/legacy/0"}}
-	svc := NewScraperService(context.Background(), st, quickProcessor{}, 0, WithFailureThreshold(0.2))
+	svc := NewScraperService(context.Background(), st, quickProcessor{}, 0, WithFailureThreshold(0.2, 1))
 	res, err := svc.ExecuteScraping(context.Background(), "legacy", &fakeLegacyScraper{n: 3}, 0)
 	if err != nil || res.Status != StatusCompleted {
 		t.Fatalf("%+v, %v", res, err)
@@ -392,7 +410,7 @@ func TestFallbackPathCountsKnownJobs(t *testing.T) {
 
 // A panicking job counts as failed; the run still fails as before.
 func TestPanickedJobCountsAsFailed(t *testing.T) {
-	svc := NewScraperService(context.Background(), &fakeStorage{}, &sometimesPanickingProcessor{}, 0, WithFailureThreshold(1))
+	svc := NewScraperService(context.Background(), &fakeStorage{}, &sometimesPanickingProcessor{}, 0, WithFailureThreshold(1, 1))
 	res, err := svc.ExecuteScraping(context.Background(), "panic-count", &abortingPageScraper{}, 1)
 	if !errors.Is(err, errRunPanicked) || res.Status != StatusFailed {
 		t.Fatalf("%+v, %v", res, err)
@@ -400,4 +418,28 @@ func TestPanickedJobCountsAsFailed(t *testing.T) {
 	if res.FailedJobs != 1 || svc.Statuses()[0].Failed != 1 {
 		t.Errorf("failed = %d / %d, want 1", res.FailedJobs, svc.Statuses()[0].Failed)
 	}
+}
+
+// waitForStatus polls until the first status satisfies ok, or fails after 2s.
+func waitForStatus(t *testing.T, svc *ScraperService, ok func(RunStatus) bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		st := svc.Statuses()[0]
+		if ok(st) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status not reached: %+v", st)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func repeat(outcome string, n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = outcome
+	}
+	return out
 }

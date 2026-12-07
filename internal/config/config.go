@@ -57,8 +57,11 @@ type Config struct {
 	ScrapeRunTimeout time.Duration
 	// ScrapeFailureThreshold is the share of failed jobs (of those neither known nor
 	// skipped as not relevant) above which a run ends as CompletedWithErrors, or Failed
-	// if it saved nothing; 0..1. nil = key unset: no check.
-	ScrapeFailureThreshold *float64
+	// if it saved nothing; 0..1.
+	ScrapeFailureThreshold float64
+	// ScrapeFailureMinJobs is the number of relevant jobs from which on the share is
+	// judged; below it any failed job means CompletedWithErrors; >= 1.
+	ScrapeFailureMinJobs int
 
 	Processor struct {
 		Type      string // "openai", "ollama", etc.
@@ -143,11 +146,12 @@ func LoadConfig() (*Config, error) {
 	}
 	config.ScrapeRunTimeout = runTimeout
 
-	threshold, err := loadFailureThreshold(v)
-	if err != nil {
+	if config.ScrapeFailureThreshold, err = loadFailureThreshold(v); err != nil {
 		return nil, err
 	}
-	config.ScrapeFailureThreshold = threshold
+	if config.ScrapeFailureMinJobs, err = loadFailureMinJobs(v); err != nil {
+		return nil, err
+	}
 
 	config.Processor.Type = v.GetString("processor.type")
 	// JOBSCRAPER_PROMPT_PATH is the name Dockerfile, docker-compose and Kubernetes use.
@@ -254,18 +258,39 @@ func loadScraper(v *viper.Viper, name string) (*ScraperConfig, error) {
 	return cfg, nil
 }
 
+// Fallbacks for a config file without the keys; the defaults live in
+// configs/config.yaml and match these.
+const (
+	DefaultScrapeFailureThreshold = 0.2
+	DefaultScrapeFailureMinJobs   = 5
+)
+
 // loadFailureThreshold reads scrape_failure_threshold, a share between 0 and 1. An
-// unset or empty key yields nil (no check).
-func loadFailureThreshold(v *viper.Viper) (*float64, error) {
+// unset or empty key yields DefaultScrapeFailureThreshold.
+func loadFailureThreshold(v *viper.Viper) (float64, error) {
 	raw := strings.TrimSpace(v.GetString("scrape_failure_threshold"))
 	if raw == "" {
-		return nil, nil
+		return DefaultScrapeFailureThreshold, nil
 	}
 	f, err := strconv.ParseFloat(raw, 64)
 	if err != nil || math.IsNaN(f) || f < 0 || f > 1 {
-		return nil, fmt.Errorf("scrape_failure_threshold must be a number between 0 and 1 (e.g. 0.2), got %q", raw)
+		return 0, fmt.Errorf("scrape_failure_threshold must be a number between 0 and 1 (e.g. 0.2), got %q", raw)
 	}
-	return &f, nil
+	return f, nil
+}
+
+// loadFailureMinJobs reads scrape_failure_min_jobs, an integer >= 1. An unset or empty
+// key yields DefaultScrapeFailureMinJobs.
+func loadFailureMinJobs(v *viper.Viper) (int, error) {
+	raw := strings.TrimSpace(v.GetString("scrape_failure_min_jobs"))
+	if raw == "" {
+		return DefaultScrapeFailureMinJobs, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("scrape_failure_min_jobs must be an integer >= 1, got %q", raw)
+	}
+	return n, nil
 }
 
 // KeepAliveEnv overrides ollama.keep_alive. The automatic name OLLAMA_KEEP_ALIVE is not

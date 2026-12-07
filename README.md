@@ -197,8 +197,10 @@ mongodb:
 
 scrape_run_timeout: 2h  # required; deadline of every scrape run (SCRAPE_RUN_TIMEOUT)
 # Share of failed jobs (0..1) above which a run ends as CompletedWithErrors, or Failed if
-# it saved nothing; unset = no check (SCRAPE_FAILURE_THRESHOLD)
+# it saved nothing (SCRAPE_FAILURE_THRESHOLD; default 0.2)
 scrape_failure_threshold: 0.2
+# Relevant jobs needed before the share is judged, >= 1 (SCRAPE_FAILURE_MIN_JOBS; default 5)
+scrape_failure_min_jobs: 5
 
 scrapers:
   jobsch:
@@ -684,15 +686,19 @@ The job counts grow while a run is going on:
 | `total_jobs` | jobs found: search hits with a job ID (before: only the jobs fetched, and only set at the end) |
 | `saved` | processed and saved; `jobs` holds the same value and stays for compatibility |
 | `skipped_known` | already in the database, not fetched or processed again |
-| `skipped_non_it` | skipped by the LLM as not relevant (non-IT posting, apprenticeship, internship); logged at info, no error |
-| `failed` | lost to a failed detail fetch, an LLM or storage error, or a panic; a job dropped by a cancellation does not count |
+| `skipped_non_it` | the LLM answered `{"relevant": false}` (clearly non-IT posting, apprenticeship, internship); logged at info, no error |
+| `failed` | lost to a failed detail fetch, an LLM or storage error (including an LLM result without a title), or a panic; a job dropped by a cancellation does not count |
 
 `total_jobs` = `saved` + `skipped_known` + `skipped_non_it` + `failed` once a run has
-completed. If `failed / (total_jobs - skipped_known - skipped_non_it)` exceeds
-`scrape_failure_threshold` (default 0.2), the run ends as `CompletedWithErrors` with
-error `partial failure`, or as `Failed` with `all jobs failed` if it saved no job. A
-run that was aborted, cancelled, timed out or panicked keeps its state and category.
-Every run ends with the info log line `Scrape run finished` carrying all counts.
+completed. The relevant jobs are `total_jobs - skipped_known - skipped_non_it`. From
+`scrape_failure_min_jobs` (default 5) relevant jobs on, a run whose share
+`failed / relevant` exceeds `scrape_failure_threshold` (default 0.2) ends as
+`CompletedWithErrors` with error `partial failure`, or as `Failed` with
+`all jobs failed` if it saved no job. With fewer relevant jobs (e.g. 40 hits, 39 already
+stored, 1 failed) any failed job means `CompletedWithErrors`, never `Failed`. A run that
+was aborted, cancelled, timed out or panicked keeps its state and category. Every run
+ends with the info log line `Scrape run finished` carrying all counts; the scheduler and
+the API log `CompletedWithErrors` as a warning and only `Failed` as an error.
 
 ```bash
 # Get specific job by ID (24-character hex ObjectID; anything else: 400, unknown ID: 404)
@@ -766,7 +772,7 @@ Label `processor` is the provider (`ollama`, `openai`).
 ```go
 ProcessorDuration     // jobscraper_processor_operation_duration_seconds{processor,status}: one LLM request, without the slot wait
 ProcessorErrors       // jobscraper_processor_errors_total{processor,error_type}: timeout, connection, http_5xx, http_429,
-                      //   http_4xx, http_status (other non-2xx), decode, empty, parse, no_title (job skipped by the prompt with an empty title, mostly non-IT postings), not_relevant (the LLM answered {"relevant": false})
+                      //   http_4xx, http_status (other non-2xx), decode, empty, parse, no_title (LLM result without a title; the job counts as failed). Jobs the LLM skips with {"relevant": false} are no error: see job_results_total{result="skipped_non_it"}
 ProcessorRetries      // jobscraper_processor_retries_total{processor}
 ProcessorTokens       // jobscraper_processor_tokens_total{processor,model,type}: type prompt|completion, from the response usage
 ProcessorSlotWait     // jobscraper_processor_slot_wait_seconds{processor}: wait for a free request slot (processor concurrency)

@@ -99,8 +99,10 @@ type ScraperService struct {
 	runTimeout time.Duration
 
 	// failureThreshold is the share of failed jobs above which a run does not end as
-	// Completed; only checked if checkFailures is set (see WithFailureThreshold).
+	// Completed, judged from failureMinJobs relevant jobs on; only checked if
+	// checkFailures is set (see WithFailureThreshold).
 	failureThreshold float64
+	failureMinJobs   int64
 	checkFailures    bool
 
 	mu      sync.Mutex
@@ -115,11 +117,14 @@ type Option func(*ScraperService)
 
 // WithFailureThreshold makes a run whose share of failed jobs exceeds threshold (0..1)
 // end as CompletedWithErrors, or as Failed if it saved no job. The share is taken of the
-// jobs found minus those already stored and those skipped as not relevant. Without this
-// option failed jobs do not change the end state.
-func WithFailureThreshold(threshold float64) Option {
+// relevant jobs: those found minus those already stored and those skipped as not
+// relevant. With fewer than minJobs relevant jobs the share says little: then any
+// failed job ends the run as CompletedWithErrors, never as Failed. Without this option
+// failed jobs do not change the end state.
+func WithFailureThreshold(threshold float64, minJobs int) Option {
 	return func(s *ScraperService) {
 		s.failureThreshold = threshold
+		s.failureMinJobs = int64(max(minJobs, 1))
 		s.checkFailures = true
 	}
 }
@@ -180,7 +185,12 @@ func (s *ScraperService) beginRun(ctx context.Context, key string, pages int) (c
 	if _, busy := s.running[key]; busy {
 		return nil, nil, nil, ErrAlreadyRunning
 	}
-	counters := &runCounters{key: key, threshold: s.failureThreshold, checkFailures: s.checkFailures}
+	counters := &runCounters{
+		key:           key,
+		threshold:     s.failureThreshold,
+		minJobs:       s.failureMinJobs,
+		checkFailures: s.checkFailures,
+	}
 	s.running[key] = counters
 	status := RunStatus{Name: key, Status: StatusRunning, Pages: pages, StartedAt: time.Now().UTC()}
 	s.last[key] = status
@@ -293,6 +303,7 @@ const (
 type runCounters struct {
 	key           string  // the run's key, the scraper label of the job results metric
 	threshold     float64 // see ScraperService.failureThreshold
+	minJobs       int64   // see ScraperService.failureMinJobs
 	checkFailures bool
 
 	total        atomic.Int64 // jobs found
@@ -323,12 +334,14 @@ func (c *runCounters) FetchFailed() {
 
 // fillStatus copies the job counts into st.
 func (c *runCounters) fillStatus(st *RunStatus) {
-	st.TotalJobs = int(c.total.Load())
+	// Outcomes first, total last: a job is added to total before its outcome, so the
+	// outcomes never add up to more than total, even while the run is going on.
 	st.Saved = int(c.saved.Load())
-	st.Jobs = st.Saved
 	st.SkippedKnown = int(c.skippedKnown.Load())
 	st.SkippedNonIT = int(c.skippedNonIT.Load())
 	st.Failed = int(c.failed.Load())
+	st.TotalJobs = int(c.total.Load())
+	st.Jobs = st.Saved
 }
 
 // fillResult copies the job counts into r.
@@ -342,16 +355,21 @@ func (c *runCounters) fillResult(r *ScrapingResult) {
 	r.FailedJobs = st.Failed
 }
 
-// failureErr returns an error wrapping ErrTooManyJobsFailed (errAllJobsFailed if no job
-// was saved) if the share of failed jobs exceeds the threshold, else nil. The share is
-// failed / (total - skipped_known - skipped_non_it).
+// failureErr returns an error wrapping ErrTooManyJobsFailed if jobs failed and either
+// there are fewer relevant jobs (total - skipped_known - skipped_non_it) than minJobs or
+// the share failed / relevant exceeds the threshold; errAllJobsFailed if, in the latter
+// case, no job was saved. Otherwise nil.
 func (c *runCounters) failureErr() error {
 	failed := c.failed.Load()
 	if !c.checkFailures || failed == 0 {
 		return nil
 	}
 	relevant := c.total.Load() - c.skippedKnown.Load() - c.skippedNonIT.Load()
-	if relevant <= 0 || float64(failed)/float64(relevant) <= c.threshold {
+	if relevant < c.minJobs {
+		return fmt.Errorf("%w: %d of %d jobs failed (fewer than %d jobs, no share judged)",
+			ErrTooManyJobsFailed, failed, relevant, c.minJobs)
+	}
+	if float64(failed)/float64(relevant) <= c.threshold {
 		return nil
 	}
 	sentinel := ErrTooManyJobsFailed
@@ -362,8 +380,8 @@ func (c *runCounters) failureErr() error {
 }
 
 // finish sets the final state of result: Cancelled if ctx has ended, Failed with abortErr
-// or, if jobs panicked, with errRunPanicked; then, if too many jobs failed,
-// CompletedWithErrors (Failed if none was saved); Completed otherwise.
+// or, if jobs panicked, with errRunPanicked; then, if too many jobs failed (see
+// failureErr), CompletedWithErrors (Failed if none was saved); Completed otherwise.
 func (c *runCounters) finish(ctx context.Context, result *ScrapingResult, abortErr error) (*ScrapingResult, error) {
 	c.fillResult(result)
 	if ctx.Err() != nil {

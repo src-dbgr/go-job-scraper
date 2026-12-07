@@ -63,11 +63,8 @@ func New(ctx context.Context) (*App, error) {
 		return fail(apperrors.NewBaseError(apperrors.ErrCodeProcessing, "Failed to initialize processor", err))
 	}
 
-	var serviceOpts []services.Option
-	if cfg.ScrapeFailureThreshold != nil {
-		serviceOpts = append(serviceOpts, services.WithFailureThreshold(*cfg.ScrapeFailureThreshold))
-	}
-	scraperService := services.NewScraperService(ctx, storage, processor, cfg.ScrapeRunTimeout, serviceOpts...)
+	scraperService := services.NewScraperService(ctx, storage, processor, cfg.ScrapeRunTimeout,
+		services.WithFailureThreshold(cfg.ScrapeFailureThreshold, cfg.ScrapeFailureMinJobs))
 
 	sched, err := initScheduler(ctx, scraperService, scrapers, cfg)
 	if err != nil {
