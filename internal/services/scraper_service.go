@@ -228,7 +228,7 @@ func (s *ScraperService) ExecuteScraping(ctx context.Context, key string, scr sc
 		return &ScrapingResult{Status: StatusFailed, Error: err}, err
 	}
 	defer func() { endRun(result, err) }()
-	defer recoverRun(scr.Name(), counters, &result, &err) // runs first: a panic ends the run as failed
+	defer recoverRun(counters, &result, &err) // runs first: a panic ends the run as failed
 	return s.run(ctx, scr, pages, counters)
 }
 
@@ -252,7 +252,7 @@ func (s *ScraperService) StartScraping(ctx context.Context, key string, scr scra
 	go func() {
 		defer close(done)
 		defer func() { endRun(result, runErr) }()
-		defer recoverRun(scr.Name(), counters, &result, &runErr) // runs first: a panic ends the run as failed
+		defer recoverRun(counters, &result, &runErr) // runs first: a panic ends the run as failed
 		result, runErr = s.run(runCtx, scr, pages, counters)
 	}()
 	return func() (*ScrapingResult, error) {

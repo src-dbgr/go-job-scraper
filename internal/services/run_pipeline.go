@@ -51,7 +51,7 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 			if r := recover(); r != nil {
 				c.panics.Add(1)
 				c.count(&c.failed, resultFailed)
-				recordPanic(scr.Name(), r, "Processing job panicked", map[string]any{"job_url": job.URL})
+				recordPanic(c.key, r, "Processing job panicked", map[string]any{"job_url": job.URL})
 			}
 		}()
 		s.processJob(ctx, job, existingURLs, &mu, c)

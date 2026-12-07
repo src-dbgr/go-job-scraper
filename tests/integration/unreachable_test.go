@@ -5,8 +5,11 @@ package integration
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,6 +55,14 @@ func TestUnreachablePortalFailsRun(t *testing.T) {
 		return getJSON(client, baseURL+"/health", nil)
 	})
 
+	// The metrics are process-wide: other tests of this package may have counted runs of
+	// jobsch already, so only the increase is checked.
+	const (
+		pageErrors = `jobscraper_scraper_errors_total{error_type="scrape_page_error",scraper="jobsch"}`
+		failedRuns = `jobscraper_scraper_run_duration_seconds_count{scraper="jobsch",status="failed"}`
+	)
+	before := scrapeMetrics(t, client, promPort)
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/v1/scrape/jobsch?pages=2", nil)
 	require.NoError(t, err)
 	resp, err := client.Do(req)
@@ -82,4 +93,35 @@ func TestUnreachablePortalFailsRun(t *testing.T) {
 		return fmt.Errorf("jobsch run not finished: %+v", statuses)
 	})
 	assert.Equal(t, runStatus{Name: "jobsch", Status: "Failed", Error: "scrape failed", FailedPages: 2}, final)
+
+	// Scraper metrics carry the config key as their scraper label, like the run metrics.
+	after := scrapeMetrics(t, client, promPort)
+	assert.Equal(t, 2.0, metricValue(t, after, pageErrors)-metricValue(t, before, pageErrors), pageErrors)
+	assert.Equal(t, 1.0, metricValue(t, after, failedRuns)-metricValue(t, before, failedRuns), failedRuns)
+	assert.NotContains(t, after, `scraper="Jobs.ch"`)
+}
+
+// scrapeMetrics returns the Prometheus text exposition of the app's metrics port.
+func scrapeMetrics(t *testing.T, client *http.Client, promPort int) string {
+	t.Helper()
+	resp, err := client.Get(fmt.Sprintf("http://localhost:%d/metrics", promPort))
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }() // a Close error on a client response body is not actionable
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return strings.TrimSpace(string(body))
+}
+
+// metricValue returns the value of series in the text exposition metrics; 0 if missing.
+func metricValue(t *testing.T, metrics, series string) float64 {
+	t.Helper()
+	for _, line := range strings.Split(metrics, "\n") {
+		if v, ok := strings.CutPrefix(line, series+" "); ok {
+			f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			require.NoError(t, err, line)
+			return f
+		}
+	}
+	return 0
 }

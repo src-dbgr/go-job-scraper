@@ -677,10 +677,11 @@ func TestPanicInJobProcessingFailsRun(t *testing.T) {
 	st := &fakeStorage{}
 	proc := &sometimesPanickingProcessor{}
 	svc := NewScraperService(context.Background(), st, proc, 0)
-	panics := domains.ScraperErrors.WithLabelValues("aborting", "panic")
+	// Labelled with the run's key, not with the scraper's Name() ("aborting").
+	panics := domains.ScraperErrors.WithLabelValues("panic-in-job", "panic")
 	before := testutil.ToFloat64(panics)
 
-	res, err := svc.ExecuteScraping(context.Background(), "a", &abortingPageScraper{}, 2)
+	res, err := svc.ExecuteScraping(context.Background(), "panic-in-job", &abortingPageScraper{}, 2)
 	if !errors.Is(err, errRunPanicked) || res.Status != StatusFailed {
 		t.Fatalf("want Failed with errRunPanicked, got %+v, %v", res, err)
 	}
@@ -724,11 +725,12 @@ func (panicOnPage2Scraper) ScrapePage(_ context.Context, page int, _ map[string]
 // before it stay in the result and the status.
 func TestPanicInScrapePageStopsWorkers(t *testing.T) {
 	before := runtime.NumGoroutine()
-	panics := domains.ScraperErrors.WithLabelValues("panic-page", "panic")
+	// Labelled with the run's key, not with the scraper's Name().
+	panics := domains.ScraperErrors.WithLabelValues("panic-on-page", "panic")
 	metricBefore := testutil.ToFloat64(panics)
 
 	svc := NewScraperService(context.Background(), &fakeStorage{}, quickProcessor{}, 0)
-	res, err := svc.ExecuteScraping(context.Background(), "a", panicOnPage2Scraper{}, 3)
+	res, err := svc.ExecuteScraping(context.Background(), "panic-on-page", panicOnPage2Scraper{}, 3)
 	if !errors.Is(err, errRunPanicked) || res.Status != StatusFailed {
 		t.Fatalf("ExecuteScraping: want Failed with errRunPanicked, got %+v, %v", res, err)
 	}
@@ -739,7 +741,7 @@ func TestPanicInScrapePageStopsWorkers(t *testing.T) {
 		t.Fatalf("status = %+v", s)
 	}
 
-	wait, err := svc.StartScraping(context.Background(), "a", panicOnPage2Scraper{}, 3)
+	wait, err := svc.StartScraping(context.Background(), "panic-on-page", panicOnPage2Scraper{}, 3)
 	if err != nil {
 		t.Fatalf("StartScraping: %v", err)
 	}

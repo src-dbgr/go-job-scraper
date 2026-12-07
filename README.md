@@ -485,6 +485,8 @@ keeps its paths in line with the registered routes.
 
 Prometheus metrics are served on `:2112/metrics` (compose: Prometheus scrapes `app:2112`
 every 15 s, see `prometheus.yml`).
+The `scraper` label of every `jobscraper_scraper_*` metric is the scraper's config key
+(`jobsch`, `jobup`), the same value as in `/api/v1/scrapers/status`.
 
 | Metric | Labels | Meaning |
 |--------|--------|---------|

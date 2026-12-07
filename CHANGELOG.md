@@ -173,6 +173,12 @@ Read these before you update an existing installation.
 
 ### Changed
 
+- **Breaking for dashboards and alert rules:** the `scraper` label of
+  `jobscraper_scraper_errors_total`, `jobscraper_scraper_operation_duration_seconds` and
+  `jobscraper_scraper_jobs_total` is now the config key (`jobsch`, `jobup`) instead of the
+  display name (`Jobs.ch`, `Jobup.ch`), as in the run metrics
+  (`jobscraper_scraper_run_duration_seconds`, `jobscraper_scraper_job_results_total`).
+  Queries such as `{scraper="Jobs.ch"}` need `{scraper="jobsch"}`; the old series stop.
 - Default Ollama model `qwen3.8:27b` (was `qwen2.5:7b`) with `timeout: 300s` (was `120s`)
   and `concurrency: 1`. The 27B model is much heavier; see the README for smaller options.
   Ollama stays the default processor, OpenAI is optional (`PROCESSOR_TYPE=openai`).

@@ -196,18 +196,18 @@ func (c *runCounters) finish(ctx context.Context, result *ScrapingResult, abortE
 	return result, nil
 }
 
-// recordPanic logs a recovered panic with its stack and counts it in the scraper's
-// error metric.
-func recordPanic(scraperName string, r any, msg string, fields map[string]any) {
+// recordPanic logs a recovered panic with its stack and counts it in the error metric
+// of the scraper with config key key.
+func recordPanic(key string, r any, msg string, fields map[string]any) {
 	log.Error().Fields(fields).Str("stack", string(debug.Stack())).Msgf("%s: %v", msg, r)
-	domains.ScraperErrors.WithLabelValues(scraperName, "panic").Inc()
+	domains.ScraperErrors.WithLabelValues(key, "panic").Inc()
 }
 
 // recoverRun turns a panic of the run into a failed result with the counts reached so
 // far; call it deferred.
-func recoverRun(scraperName string, c *runCounters, result **ScrapingResult, err *error) {
+func recoverRun(c *runCounters, result **ScrapingResult, err *error) {
 	if r := recover(); r != nil {
-		recordPanic(scraperName, r, "Scrape run panicked", nil)
+		recordPanic(c.key, r, "Scrape run panicked", nil)
 		*err = fmt.Errorf("%w: %v", errRunPanicked, r)
 		*result = &ScrapingResult{Status: StatusFailed, Error: *err}
 		c.fillResult(*result)
