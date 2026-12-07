@@ -1,0 +1,37 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$unwind": "$languages"
+        },
+        {
+          "$group": {
+            "_id": {
+              "location": "$location",
+              "language": "$languages"
+            },
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "count": {
+              "$numberInt": "-1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

@@ -1,0 +1,112 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "jobCategories": {
+              "$in": [
+                "SOFTWARE_DEVELOPER",
+                "SOFTWARE_ARCHITECT",
+                "FULLSTACK_DEVELOPER",
+                "BACKEND_DEVELOPER",
+                "FRONTEND_DEVELOPER",
+                "DEVOPS_ENGINEER",
+                "DATA_ENGINEER",
+                "DATA_SCIENTIST",
+                "MACHINE_LEARNING_ENGINEER",
+                "EMBEDDED_SYSTEMS_DEVELOPER",
+                "MOBILE_DEVELOPER",
+                "CLOUD_ENGINEER",
+                "CLOUD_SOLUTIONS_ARCHITECT",
+                "SITE_RELIABILITY_ENGINEER",
+                "QA_ENGINEER",
+                "SOFTWARE_TEST_ENGINEER",
+                "AUTOMATION_TESTER",
+                "DEVSECOPS_ENGINEER",
+                "BLOCKCHAIN_DEVELOPER",
+                "GAME_DEVELOPER"
+              ]
+            },
+            "postingDate": {
+              "$ne": null
+            }
+          }
+        },
+        {
+          "$addFields": {
+            "month": {
+              "$dateToString": {
+                "format": "%Y-%m",
+                "date": "$postingDate"
+              }
+            },
+            "isContract": {
+              "$regexMatch": {
+                "input": {
+                  "$ifNull": [
+                    "$employmentType",
+                    ""
+                  ]
+                },
+                "regex": "contract|freelance|contractor|befristet",
+                "options": "i"
+              }
+            }
+          }
+        },
+        {
+          "$match": {
+            "month": {
+              "$ne": null
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": "$month",
+            "total": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            },
+            "contract": {
+              "$sum": {
+                "$cond": [
+                  "$isContract",
+                  {
+                    "$numberInt": "1"
+                  },
+                  {
+                    "$numberInt": "0"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": {
+              "$numberInt": "1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "contract": 2,
+      "contractPct": 22.2,
+      "month": "2024-01",
+      "total": 9
+    },
+    {
+      "contract": 0,
+      "contractPct": 0,
+      "month": "2024-02",
+      "total": 0
+    }
+  ]
+}

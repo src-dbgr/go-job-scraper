@@ -1,0 +1,57 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "jobCategories": {
+              "$in": [
+                "SOFTWARE_ARCHITECT",
+                "CLOUD_SOLUTIONS_ARCHITECT"
+              ]
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": "$employmentType",
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "count": {
+              "$numberInt": "-1"
+            }
+          }
+        },
+        {
+          "$limit": {
+            "$numberInt": "15"
+          }
+        },
+        {
+          "$project": {
+            "employmentType": "$_id",
+            "count": {
+              "$numberInt": "1"
+            },
+            "_id": {
+              "$numberInt": "0"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

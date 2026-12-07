@@ -1,0 +1,122 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "jobCategories": {
+              "$in": [
+                "SOFTWARE_DEVELOPER",
+                "SOFTWARE_ARCHITECT",
+                "FULLSTACK_DEVELOPER",
+                "BACKEND_DEVELOPER",
+                "FRONTEND_DEVELOPER",
+                "DEVOPS_ENGINEER",
+                "DATA_ENGINEER",
+                "DATA_SCIENTIST",
+                "QA_ENGINEER"
+              ]
+            },
+            "postingDate": {
+              "$ne": null
+            }
+          }
+        },
+        {
+          "$addFields": {
+            "month": {
+              "$dateToString": {
+                "format": "%Y-%m",
+                "date": "$postingDate"
+              }
+            }
+          }
+        },
+        {
+          "$match": {
+            "month": {
+              "$ne": null
+            }
+          }
+        },
+        {
+          "$unwind": "$jobCategories"
+        },
+        {
+          "$match": {
+            "jobCategories": {
+              "$in": [
+                "SOFTWARE_DEVELOPER",
+                "SOFTWARE_ARCHITECT",
+                "FULLSTACK_DEVELOPER",
+                "BACKEND_DEVELOPER",
+                "FRONTEND_DEVELOPER",
+                "DEVOPS_ENGINEER",
+                "DATA_ENGINEER",
+                "DATA_SCIENTIST",
+                "QA_ENGINEER"
+              ]
+            }
+          }
+        },
+        {
+          "$facet": {
+            "totals": [
+              {
+                "$group": {
+                  "_id": "$month",
+                  "total": {
+                    "$sum": {
+                      "$numberInt": "1"
+                    }
+                  }
+                }
+              }
+            ],
+            "roles": [
+              {
+                "$group": {
+                  "_id": {
+                    "month": "$month",
+                    "category": "$jobCategories"
+                  },
+                  "count": {
+                    "$sum": {
+                      "$numberInt": "1"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "category": "BACKEND_DEVELOPER",
+      "count": 7,
+      "month": "2024-01",
+      "sharePct": 70
+    },
+    {
+      "category": "DATA_ENGINEER",
+      "count": 3,
+      "month": "2024-01",
+      "sharePct": 30
+    },
+    {
+      "category": "QA_ENGINEER",
+      "count": 1,
+      "month": "2024-02",
+      "sharePct": 25
+    },
+    {
+      "category": "QA_ENGINEER",
+      "count": 2,
+      "month": "2024-03",
+      "sharePct": 0
+    }
+  ]
+}
