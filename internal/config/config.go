@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -54,6 +55,10 @@ type Config struct {
 	HTTPClient HTTPClientConfig
 	// ScrapeRunTimeout is the deadline of every scrape run (scheduled or API-triggered).
 	ScrapeRunTimeout time.Duration
+	// ScrapeFailureThreshold is the share of failed jobs (of those neither known nor
+	// skipped as not relevant) above which a run ends as CompletedWithErrors, or Failed
+	// if it saved nothing; 0..1. nil = key unset: no check.
+	ScrapeFailureThreshold *float64
 
 	Processor struct {
 		Type      string // "openai", "ollama", etc.
@@ -137,6 +142,12 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("scrape_run_timeout must be a positive duration with unit (e.g. 2h), got %q", timeout)
 	}
 	config.ScrapeRunTimeout = runTimeout
+
+	threshold, err := loadFailureThreshold(v)
+	if err != nil {
+		return nil, err
+	}
+	config.ScrapeFailureThreshold = threshold
 
 	config.Processor.Type = v.GetString("processor.type")
 	// JOBSCRAPER_PROMPT_PATH is the name Dockerfile, docker-compose and Kubernetes use.
@@ -241,6 +252,20 @@ func loadScraper(v *viper.Viper, name string) (*ScraperConfig, error) {
 	}
 
 	return cfg, nil
+}
+
+// loadFailureThreshold reads scrape_failure_threshold, a share between 0 and 1. An
+// unset or empty key yields nil (no check).
+func loadFailureThreshold(v *viper.Viper) (*float64, error) {
+	raw := strings.TrimSpace(v.GetString("scrape_failure_threshold"))
+	if raw == "" {
+		return nil, nil
+	}
+	f, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(f) || f < 0 || f > 1 {
+		return nil, fmt.Errorf("scrape_failure_threshold must be a number between 0 and 1 (e.g. 0.2), got %q", raw)
+	}
+	return &f, nil
 }
 
 // KeepAliveEnv overrides ollama.keep_alive. The automatic name OLLAMA_KEEP_ALIVE is not
