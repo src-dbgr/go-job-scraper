@@ -511,10 +511,16 @@ curl http://localhost:8080/api/v1/scrapers/status
 
 #### Scraping Operations
 ```bash
-# Start a scraping job
-curl -X POST http://localhost:8080/api/v1/scrape/jobsch
+# Start a scraping job (pages: 1..max_pages of the scraper, default default_pages).
+# 202 = started, 409 = this scraper is already running, 400 = invalid pages,
+# 404 = unknown scraper, 503 = shutting down (see Retry-After).
+curl -X POST "http://localhost:8080/api/v1/scrape/jobsch?pages=2"
 
-# Check scraper status
+# With api.token / API_TOKEN set, every POST needs the bearer token (else 401):
+curl -X POST -H "Authorization: Bearer $API_TOKEN" http://localhost:8080/api/v1/scrape/jobsch
+
+# Last run per scraper: Running, Completed, Failed or Cancelled, with start/end time,
+# job counts and error text
 curl http://localhost:8080/api/v1/scrapers/status
 
 # Get specific job by ID
