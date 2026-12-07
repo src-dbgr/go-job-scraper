@@ -15,10 +15,10 @@ import (
 )
 
 func main() {
-	os.Exit(run())
+	os.Exit(run(os.Args[1:]))
 }
 
-func run() int {
+func run(args []string) int {
 	// Containers get their settings as real environment variables, not from a .env file.
 	if os.Getenv("JOBSCRAPER_IN_CONTAINER") != "true" {
 		if err := loadDotEnv(".env"); err != nil {
@@ -26,10 +26,17 @@ func run() int {
 		}
 	}
 
-	// App-wide base context: cancelled on SIGINT/SIGTERM and passed to every scrape run.
+	// App-wide base context: cancelled on SIGINT/SIGTERM and passed to every scrape run
+	// and command.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	return dispatch(ctx, args, defaultRunners(stop), os.Stdout, os.Stderr)
+}
+
+// runServer starts the API server, the scheduler and the metrics server and runs until
+// ctx ends; stop restores the default signal handling once shutdown begins.
+func runServer(ctx context.Context, stop context.CancelFunc) int {
 	application, err := app.New(ctx)
 	if err != nil {
 		log.Error().Err(apperrors.NewBaseError(

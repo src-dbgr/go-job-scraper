@@ -1,0 +1,122 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+
+	"job-scraper/internal/maintenance"
+)
+
+// fakeRunners records which command ran and with which options.
+type fakeRunners struct {
+	ran       []string
+	normalize maintenance.NormalizeOptions
+	err       error
+}
+
+func (f *fakeRunners) runners() runners {
+	return runners{
+		server: func(context.Context) int { f.ran = append(f.ran, "server"); return 0 },
+		normalize: func(_ context.Context, opts maintenance.NormalizeOptions, out io.Writer) error {
+			f.ran = append(f.ran, "normalize")
+			f.normalize = opts
+			_, _ = io.WriteString(out, "report\n")
+			return f.err
+		},
+	}
+}
+
+func runDispatch(t *testing.T, ctx context.Context, f *fakeRunners, args ...string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := dispatch(ctx, args, f.runners(), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+func TestDispatchWithoutArgumentsStartsServer(t *testing.T) {
+	f := &fakeRunners{}
+	code, _, _ := runDispatch(t, context.Background(), f)
+	if code != 0 || len(f.ran) != 1 || f.ran[0] != "server" {
+		t.Fatalf("code %d, ran %v; want the server", code, f.ran)
+	}
+}
+
+func TestDispatchUnknownCommandShowsHelp(t *testing.T) {
+	f := &fakeRunners{}
+	code, stdout, stderr := runDispatch(t, context.Background(), f, "serve")
+	if code != exitUsage {
+		t.Errorf("code = %d, want %d", code, exitUsage)
+	}
+	if len(f.ran) != 0 {
+		t.Errorf("ran %v, want nothing", f.ran)
+	}
+	if !strings.Contains(stderr, `unknown command "serve"`) || !strings.Contains(stderr, "Usage:") || stdout != "" {
+		t.Errorf("stderr %q, stdout %q; want the help on stderr", stderr, stdout)
+	}
+}
+
+func TestDispatchHelp(t *testing.T) {
+	for _, arg := range []string{"help", "-h", "--help"} {
+		f := &fakeRunners{}
+		code, stdout, _ := runDispatch(t, context.Background(), f, arg)
+		if code != exitOK || !strings.Contains(stdout, "normalize") || len(f.ran) != 0 {
+			t.Errorf("%s: code %d, ran %v, stdout %q", arg, code, f.ran, stdout)
+		}
+	}
+}
+
+func TestDispatchNormalize(t *testing.T) {
+	f := &fakeRunners{}
+	code, stdout, _ := runDispatch(t, context.Background(), f, "normalize", "--dry-run", "--limit", "10")
+	if code != exitOK || stdout != "report\n" {
+		t.Fatalf("code %d, stdout %q", code, stdout)
+	}
+	want := maintenance.NormalizeOptions{DryRun: true, Limit: 10, Examples: normalizeExamples}
+	if f.normalize != want {
+		t.Errorf("options = %+v, want %+v", f.normalize, want)
+	}
+
+	f = &fakeRunners{}
+	if code, _, _ := runDispatch(t, context.Background(), f, "normalize"); code != exitOK || f.normalize.DryRun || f.normalize.Limit != 0 {
+		t.Errorf("defaults: code %d, options %+v", code, f.normalize)
+	}
+}
+
+func TestDispatchBadFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{"normalize", "--limit", "x"},
+		{"normalize", "--limit", "-1"},
+		{"normalize", "--nope"},
+		{"normalize", "extra"},
+	} {
+		f := &fakeRunners{}
+		code, _, stderr := runDispatch(t, context.Background(), f, args...)
+		if code != exitUsage || len(f.ran) != 0 || stderr == "" {
+			t.Errorf("%v: code %d, ran %v, stderr %q", args, code, f.ran, stderr)
+		}
+	}
+	f := &fakeRunners{}
+	if code, _, _ := runDispatch(t, context.Background(), f, "normalize", "-h"); code != exitOK || len(f.ran) != 0 {
+		t.Errorf("-h: code %d, ran %v", code, f.ran)
+	}
+}
+
+func TestDispatchCommandErrors(t *testing.T) {
+	f := &fakeRunners{err: errors.New("mongo down")}
+	code, _, stderr := runDispatch(t, context.Background(), f, "normalize")
+	if code != exitFailed || !strings.Contains(stderr, "mongo down") {
+		t.Errorf("code %d, stderr %q", code, stderr)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f = &fakeRunners{err: context.Canceled}
+	code, _, stderr = runDispatch(t, ctx, f, "normalize")
+	if code != exitInterrupted || !strings.Contains(stderr, "interrupted") {
+		t.Errorf("cancelled: code %d, stderr %q", code, stderr)
+	}
+}
