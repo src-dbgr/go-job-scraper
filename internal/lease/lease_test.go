@@ -16,13 +16,13 @@ import (
 
 // memLocker is an in-memory storage.Locker.
 type memLocker struct {
-	mu       sync.Mutex
-	locks    map[string]*storage.Lock
+	mu         sync.Mutex
+	locks      map[string]*storage.Lock
 	renewErr   error
 	acquireErr error
-	block    chan struct{} // if set, RenewLock blocks until ctx ends or block closes
-	deaf     bool          // with block: RenewLock ignores ctx, like a stalled driver call
-	renewals int
+	block      chan struct{} // if set, RenewLock blocks until ctx ends or block closes
+	deaf       bool          // with block: RenewLock ignores ctx, like a stalled driver call
+	renewals   int
 }
 
 func (m *memLocker) ActiveLocks(_ context.Context, id string) ([]storage.Lock, error) {
