@@ -48,3 +48,5 @@ prompt.txt
 INTERNAL_README.md
 **/__debug_bin*
 backups/
+# agent-rules v3
+tmp/

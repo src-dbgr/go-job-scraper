@@ -1,0 +1,9 @@
+{
+  "rules_version": "3.0.1",
+  "check_timeout_s": 300,
+  "protected_branches": [
+    "main",
+    "master"
+  ],
+  "check": "test -z \"$(gofmt -l $(git ls-files \"*.go\"))\" && go build ./... && go vet ./... && go test -race $(go list ./... | grep -v /tests/integration)"
+}
