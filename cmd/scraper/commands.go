@@ -30,11 +30,14 @@ const usageText = `Usage:
   job-scraper reprocess [--dry-run | --preview] [--allow-empty] [--limit N]
                         [--since DATE] [--scraper NAME]
                               run the stored source data through the LLM again
+  job-scraper backfill-seen [--dry-run] [--limit N]
+                              fill firstSeen, lastSeen and source of jobs stored
+                              before they existed (no LLM, no portal request)
   job-scraper help            show this help
 
 All commands read the same configuration as the server (configs/config.yaml and
-environment). Back up the database (mongodump) before normalize or reprocess without
---dry-run. reprocess keeps the LLM busy for about jobs x 30 s with a local Ollama.
+environment). Back up the database (mongodump) before normalize, reprocess or
+backfill-seen without --dry-run. reprocess keeps the LLM busy for about jobs x 30 s with a local Ollama.
 Run "job-scraper <command> -h" for the flags of a command.
 `
 
@@ -43,6 +46,7 @@ type runners struct {
 	server    func(ctx context.Context) int
 	normalize func(ctx context.Context, opts maintenance.NormalizeOptions, out io.Writer) error
 	reprocess func(ctx context.Context, opts maintenance.ReprocessOptions, out io.Writer) error
+	backfill  func(ctx context.Context, opts maintenance.BackfillSeenOptions, out io.Writer) error
 }
 
 func defaultRunners(stop context.CancelFunc) runners {
@@ -50,6 +54,7 @@ func defaultRunners(stop context.CancelFunc) runners {
 		server:    func(ctx context.Context) int { return runServer(ctx, stop) },
 		normalize: app.RunNormalize,
 		reprocess: app.RunReprocess,
+		backfill:  app.RunBackfillSeen,
 	}
 }
 
@@ -72,6 +77,12 @@ func dispatch(ctx context.Context, args []string, r runners, stdout, stderr io.W
 			return flagExit(err)
 		}
 		return commandExit(ctx, r.reprocess(ctx, opts, stdout), stderr)
+	case "backfill-seen":
+		opts, err := parseBackfillFlags(args[1:], stderr)
+		if err != nil {
+			return flagExit(err)
+		}
+		return commandExit(ctx, r.backfill(ctx, opts, stdout), stderr)
 	case "help", "-h", "-help", "--help":
 		_, _ = fmt.Fprint(stdout, usageText)
 		return exitOK
@@ -93,6 +104,20 @@ func parseNormalizeFlags(args []string, stderr io.Writer) (maintenance.Normalize
 		return maintenance.NormalizeOptions{}, usageError(fs, "--limit must not be negative")
 	}
 	return maintenance.NormalizeOptions{DryRun: *dryRun, Limit: *limit, Examples: normalizeExamples}, nil
+}
+
+func parseBackfillFlags(args []string, stderr io.Writer) (maintenance.BackfillSeenOptions, error) {
+	fs := flag.NewFlagSet("backfill-seen", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dryRun := fs.Bool("dry-run", false, "count the jobs to fill, write nothing")
+	limit := fs.Int64("limit", 0, "look at no more than N jobs (0 = all)")
+	if err := parseFlags(fs, args); err != nil {
+		return maintenance.BackfillSeenOptions{}, err
+	}
+	if *limit < 0 {
+		return maintenance.BackfillSeenOptions{}, usageError(fs, "--limit must not be negative")
+	}
+	return maintenance.BackfillSeenOptions{DryRun: *dryRun, Limit: *limit}, nil
 }
 
 func parseReprocessFlags(args []string, stderr io.Writer) (maintenance.ReprocessOptions, error) {

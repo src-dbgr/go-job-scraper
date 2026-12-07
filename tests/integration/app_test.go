@@ -34,6 +34,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
@@ -873,6 +874,60 @@ func TestJobScraper(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("Backfill Seen Command", func(t *testing.T) {
+		// A job stored before firstSeen/lastSeen/source existed gets them from its
+		// ObjectID time and its URL; the jobs of the scrape runs keep theirs.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		jobs := mc.Database("jobsdb_test").Collection("jobs")
+		created := time.Date(2025, 5, 6, 7, 8, 9, 0, time.UTC)
+		legacyID := primitive.NewObjectIDFromTimestamp(created)
+		_, err = jobs.InsertOne(ctx, bson.M{
+			"_id":           legacyID,
+			"title":         "Legacy Seen Engineer",
+			"url":           upstream.URL + "/api/v1/public/search/job/legacy-seen",
+			"jobCategories": []string{"SOFTWARE_DEVELOPER"},
+			"postingDate":   time.Date(2024, 10, 22, 0, 0, 0, 0, time.UTC),
+		})
+		require.NoError(t, err)
+		missing, err := jobs.CountDocuments(ctx, bson.M{"firstSeen": nil})
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, missing, int64(1))
+		var scraped models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"company": "Tech Corp"}).Decode(&scraped))
+
+		var out strings.Builder
+		require.NoError(t, app.RunBackfillSeen(ctx, maintenance.BackfillSeenOptions{DryRun: true}, &out))
+		assert.Contains(t, out.String(), fmt.Sprintf("%d would change", missing))
+		n, err := jobs.CountDocuments(ctx, bson.M{"firstSeen": nil})
+		require.NoError(t, err)
+		assert.Equal(t, missing, n, "a dry run writes nothing")
+
+		out.Reset()
+		require.NoError(t, app.RunBackfillSeen(ctx, maintenance.BackfillSeenOptions{}, &out))
+		t.Logf("backfill-seen:\n%s", out.String())
+		assert.Contains(t, out.String(), fmt.Sprintf("%d changed, %d updated, 0 changed concurrently, 0 failed", missing, missing))
+		var legacy models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": legacyID}).Decode(&legacy))
+		require.NotNil(t, legacy.FirstSeen)
+		require.NotNil(t, legacy.LastSeen)
+		assert.True(t, legacy.FirstSeen.Equal(created), "firstSeen %v, want the ObjectID time %v", legacy.FirstSeen, created)
+		assert.True(t, legacy.LastSeen.Equal(created))
+		assert.Equal(t, "jobsch", legacy.Source, "source from the jobsch base_url")
+		assert.Equal(t, "Legacy Seen Engineer", legacy.Title)
+
+		var after models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": scraped.ID}).Decode(&after))
+		assert.Equal(t, scraped.FirstSeen, after.FirstSeen, "set fields are not touched")
+		assert.Equal(t, scraped.LastSeen, after.LastSeen)
+
+		out.Reset()
+		require.NoError(t, app.RunBackfillSeen(ctx, maintenance.BackfillSeenOptions{}, &out))
+		assert.Contains(t, out.String(), " 0 changed", "backfill-seen is idempotent")
+		// The legacy job stays for the listing statistics below.
+	})
+
 	t.Run("API Responses", func(t *testing.T) {
 		resp, err := client.Get(baseURL + "/api/v1/jobs/doesnotexist")
 		require.NoError(t, err)
@@ -980,6 +1035,9 @@ func TestJobScraper(t *testing.T) {
 		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": before.ID}).Decode(&after))
 		assert.Equal(t, before.URL, after.URL)
 		assert.Equal(t, before.Link, after.Link)
+		assert.Equal(t, before.Source, after.Source, "reprocess keeps source")
+		assert.Equal(t, before.FirstSeen, after.FirstSeen, "reprocess keeps firstSeen")
+		assert.Equal(t, before.LastSeen, after.LastSeen, "reprocess keeps lastSeen")
 		assert.Equal(t, "Staff Software Engineer", after.Title)
 		assert.Equal(t, "Reprocessed description", after.Description)
 		assert.Equal(t, []string{"Rust", "Go"}, after.MustSkills, "the new result is normalized")

@@ -60,6 +60,23 @@ func RunNormalize(ctx context.Context, opts maintenance.NormalizeOptions, out io
 	return err
 }
 
+// RunBackfillSeen fills firstSeen, lastSeen and source of stored jobs that lack them
+// (see maintenance.BackfillSeen); the scraper keys come from the base URLs in the
+// configuration.
+func RunBackfillSeen(ctx context.Context, opts maintenance.BackfillSeenOptions, out io.Writer) error {
+	env, err := openCommandEnv(ctx)
+	if err != nil {
+		return err
+	}
+	defer env.close(ctx)
+	opts.BaseURLs = make(map[string]string, len(env.cfg.Scrapers))
+	for key, sc := range env.cfg.Scrapers {
+		opts.BaseURLs[key] = sc.BaseURL
+	}
+	_, err = maintenance.BackfillSeen(ctx, env.store, opts, out)
+	return err
+}
+
 // RunReprocess runs the stored source data of the selected jobs through the configured
 // LLM processor again (see maintenance.Reprocess). Unless it is a dry run (which does
 // not set up the processor), it holds the maintenance lock, so that the server starts
