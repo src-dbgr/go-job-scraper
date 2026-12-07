@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"job-scraper/internal/metrics/domains"
 	"job-scraper/internal/processor"
@@ -98,8 +99,7 @@ func TestFailuresAreCountedByErrorType(t *testing.T) {
 		{"unreadable body", func(int64, http.ResponseWriter, *http.Request) {}, "decode", 1, 0, 1},
 		{"empty content", content(" "), "empty", 1, 0, 0},
 		{"no json", content("sorry"), "parse", 1, 0, 0},
-		{"skipped by the prompt", content(`{"title":""}`), "no_title", 1, 0, 0},
-		{"marked not relevant", content(`{"relevant":false}`), "not_relevant", 1, 0, 0},
+		{"no title", content(`{"title":""}`), "no_title", 1, 0, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -142,5 +142,24 @@ func TestCancelledRequestIsNotCounted(t *testing.T) {
 		if got := errorsOf(provider, kind); got != 0 {
 			t.Errorf("errors{%s} = %v, want 0", kind, got)
 		}
+	}
+}
+
+// A job the LLM marks as not relevant is a normal skip, not a processor error.
+func TestNotRelevantIsNoProcessorError(t *testing.T) {
+	_, url := newSlotLLM(t, func(_ int64, w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"relevant\":false}"}}]}`)
+	})
+	p, provider := metricsProcessor(t, url, time.Second)
+	if _, err := p.Process(context.Background(), testJob()); !errors.Is(err, processor.ErrSkipped) {
+		t.Fatalf("err = %v, want ErrSkipped", err)
+	}
+	for _, kind := range []string{"no_title", "parse", "other", "not_relevant"} {
+		if got := errorsOf(provider, kind); got != 0 {
+			t.Errorf("errors{%s} = %v, want 0", kind, got)
+		}
+	}
+	if got := histogramCount(t, domains.ProcessorDuration.WithLabelValues(provider, "success")); got != 1 {
+		t.Errorf("successful requests = %d, want 1", got)
 	}
 }
