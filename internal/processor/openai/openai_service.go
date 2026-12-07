@@ -274,6 +274,8 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 		return nil, apperrors.NewProcessingError("", "Failed to parse job information", err)
 	}
 
+	// Canonical skills, languages, employment type and work model, whatever the model wrote.
+	parser.NormalizeJob(job)
 	return job, nil
 }
 

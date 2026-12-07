@@ -28,6 +28,8 @@ type Job struct {
 	Benefits          []string           `bson:"benefits" json:"benefits"`
 	CompanySize       int                `bson:"companySize" json:"companySize"`
 	WorkCulture       string             `bson:"workCulture" json:"workCulture"`
-	Remote            bool               `bson:"remote" json:"remote"`
-	Languages         []string           `bson:"languages" json:"languages"`
+	Remote            bool               `bson:"remote" json:"remote"` // true only for a fully remote job
+	// WorkModel is onsite, hybrid or remote; empty for jobs processed before it existed.
+	WorkModel string   `bson:"workModel,omitempty" json:"workModel,omitempty"`
+	Languages []string `bson:"languages" json:"languages"`
 }

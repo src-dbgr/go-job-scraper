@@ -53,6 +53,7 @@ func (jp *JobParser) ParseJob(data []byte) (*models.Job, error) {
 		CompanySize:       asInt("companySize", fields["companySize"]),
 		WorkCulture:       asString(fields["workCulture"]),
 		Remote:            asBool(fields["remote"]),
+		WorkModel:         asString(fields["workModel"]),
 		Languages:         asStringList("languages", fields["languages"]),
 	}
 	return job, nil
