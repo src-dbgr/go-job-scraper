@@ -50,3 +50,12 @@ INTERNAL_README.md
 backups/
 # agent-rules v3
 tmp/
+
+# Build output and local-only data (never publish)
+dist/
+/job-scraper
+backup/
+coverage/
+runtime/
+.agent-rules/
+proof-artifacts/
