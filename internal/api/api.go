@@ -111,6 +111,7 @@ func (a *API) setupRoutes() {
 	v1Router.HandleFunc("/stats/mustskills/{skill}", a.getMustSkillFrequencyPerDay).Methods("GET")
 	v1Router.HandleFunc("/stats/optionalskills/{skill}", a.getOptionalSkillFrequencyPerDay).Methods("GET")
 	v1Router.HandleFunc("/stats/job-categories-counts", a.getJobCategoryCounts).Methods("GET")
+	v1Router.HandleFunc("/stats/location-count", a.getLocationCount).Methods("GET")
 
 	// Dev / Architect focused stats (filtered role family + tech skill whitelist)
 	v1Router.HandleFunc("/stats/dev/role-mix", a.getDevRoleMix).Methods("GET")

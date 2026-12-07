@@ -17,3 +17,8 @@ func exactMatchPattern(s string) string {
 func exactMatchRegex(s string) primitive.Regex {
 	return primitive.Regex{Pattern: exactMatchPattern(s), Options: "i"}
 }
+
+// containsRegex is a case-insensitive Mongo regex matching s literally anywhere.
+func containsRegex(s string) primitive.Regex {
+	return primitive.Regex{Pattern: regexp.QuoteMeta(s), Options: "i"}
+}

@@ -28,6 +28,10 @@ type fakeStorage struct {
 	total    int64
 	listErr  error
 	listOpts []storage.JobListOptions
+
+	// AggregateJobs: aggResult is returned, pipelines records the calls.
+	aggResult []bson.M
+	pipelines []mongo.Pipeline
 }
 
 func (f *fakeStorage) ListJobs(ctx context.Context, opts storage.JobListOptions) ([]models.Job, int64, error) {
@@ -60,7 +64,8 @@ func (f *fakeStorage) GetExistingURLs(ctx context.Context) (map[string]bool, err
 func (f *fakeStorage) Close(ctx context.Context) error { return nil }
 
 func (f *fakeStorage) AggregateJobs(ctx context.Context, pipeline mongo.Pipeline) ([]bson.M, error) {
-	return nil, nil
+	f.pipelines = append(f.pipelines, pipeline)
+	return f.aggResult, nil
 }
 
 func newTestAPI(st *fakeStorage) *API {
