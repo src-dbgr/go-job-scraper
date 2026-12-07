@@ -1,0 +1,123 @@
+# Changelog
+
+All notable changes to this project are documented in this file. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project has no tagged
+releases yet.
+
+## [Unreleased]
+
+### Breaking changes
+
+Read these before you update an existing installation.
+
+- **Go 1.27** is required to build (was 1.23).
+- **`scrape_run_timeout` is required.** A custom `config.yaml` without it fails at startup
+  with `required configuration field missing: scrape_run_timeout`. Add `scrape_run_timeout: 2h`
+  or set `SCRAPE_RUN_TIMEOUT`.
+- **Durations need a unit.** `scrape_run_timeout`, `http_client.*`, `scrapers.*.request_delay`,
+  `ollama.timeout`, `openai.timeout` and `ollama.keep_alive` reject a bare number (`20` →
+  `20s`).
+- **Configuration is YAML defaults plus env overrides only.** `${VAR}` placeholders in
+  `config.yaml` are not expanded (they never were) and the hardcoded fallbacks in code are
+  gone; missing or invalid values now stop the app. `logging.file` was removed. The
+  Kubernetes variable `SCRAPER_JOBSCH_BASE_URL` is now `SCRAPERS_JOBSCH_BASE_URL`.
+- **`ollama.keep_alive` no longer reads `OLLAMA_KEEP_ALIVE`** (that belongs to the Ollama
+  server); use `JOBSCRAPER_OLLAMA_KEEP_ALIVE`.
+- **docker compose: `GRAFANA_ADMIN_PASSWORD` is required** (compose aborts without it; no
+  `admin/admin` fallback) and anonymous Grafana access is off. An existing `grafana_data`
+  volume keeps its old password until you reset it (see [docs/grafana.md](docs/grafana.md)).
+- **docker compose: all ports are bound to `127.0.0.1`** (API 8080, metrics 2112, MongoDB
+  27018, Prometheus 9090, Grafana 3001). Use an SSH tunnel or an authenticating reverse proxy
+  for remote access.
+- **`GET /api/v1/jobs` is paginated:** default 50 jobs, at most 500 (`limit`, `skip`/`offset`,
+  `sort`), newest first, **without the `description` field**; the total is in
+  `X-Total-Count`. Use `GET /api/v1/jobs/{id}` for the full document. Clients that expected
+  the whole collection must page.
+- **JSON error format:** every error is `{"error": "...", "code": "..."}` with
+  `Content-Type: application/json` (was plain text). Empty results are `[]` (was `null`).
+  An invalid job ID and an unknown `sizeType` return 400 (was 500).
+- **`POST /api/v1/scrape/{scraper}`:** without `pages` a run scrapes `default_pages` (was 1);
+  an invalid `pages` returns 400 (was silently replaced by 1; values above `max_pages` were
+  accepted); a second start while the scraper runs returns 409; during shutdown 503 with
+  `Retry-After`. With `API_TOKEN` set the request needs `Authorization: Bearer <token>`.
+- **`/api/v1/scrapers/status`:** `total_jobs` now counts all jobs found (search hits),
+  not only the jobs fetched, and grows during the run; the status of finished runs is kept.
+  The `error` field holds only a category; details are logged.
+- **Metrics renamed or removed:** `jobscraper_processor_openai_tokens_total` →
+  `jobscraper_processor_tokens_total{processor,model,type}` (now for every provider); the
+  never-set
+  `jobscraper_basic_*` metrics were removed. Update dashboards and alerts.
+- **Kubernetes:**
+  - `kubectl apply -k` no longer works; render with `make -s k8s-manifests | kubectl apply -f -`
+    (ConfigMaps are generated from `configs/` and `prompts/`).
+  - The Secrets are no longer part of the manifests (the demo `secrets.yaml` is gone); create
+    `app-secrets` and `mongodb-secrets` by hand.
+  - `API_TOKEN` is required in `app-secrets`; the pod does not start without it.
+  - MongoDB runs as **1 replica** with `mongo:7` (was 3 independent instances of
+    `mongo:6.0`). Export the data of `mongodb-1`/`mongodb-2` before applying; see
+    [docs/kubernetes.md](docs/kubernetes.md#upgrading-from-the-earlier-manifests).
+  - The Ingress is no longer applied by default.
+- **Grafana** uses the Infinity datasource instead of the deprecated JSON API plugin; the old
+  `v1 ...` datasources are deleted on start-up and `scripts/manage_grafana_v1_datasources.sh`
+  is gone. Dashboards saved under another UID must be re-imported.
+
+### Added
+
+- `ollama.keep_alive` (default `30m`, env `JOBSCRAPER_OLLAMA_KEEP_ALIVE`) keeps the model
+  loaded between jobs; reasoning is disabled via `reasoning_effort: "none"`.
+- `ollama.concurrency` / `openai.concurrency`: a limit of LLM requests in flight, shared by
+  all scrapers; the request timeout starts only once a slot is free.
+- Shared outbound HTTP client for the scrapers with honest User-Agent, per-attempt timeout,
+  retries with backoff and `Retry-After`, `request_delay` per portal and a circuit breaker
+  (`max_consecutive_failures`). New keys `http_client.*` and `scrapers.*.request_delay`,
+  `scrapers.*.max_consecutive_failures`, `scrapers.*.query`, `scrapers.*.page_size`.
+- Optional bearer token `api.token` / `API_TOKEN` for state-changing endpoints.
+- `scrape_run_timeout`, `scrape_failure_threshold` and `scrape_failure_min_jobs`.
+- Run status `CompletedWithErrors` and the counts `saved`, `skipped_known`,
+  `skipped_non_it`, `failed` in `/api/v1/scrapers/status`.
+- `GET /api/v1/stats/location-count?q=...`.
+- `GET /api/v1/stats/dev/skill-movers` accepts `months` or explicit windows
+  (`fromA`, `toA`, `fromB`, `toB`).
+- Each job stores `link`, the public posting page.
+- Metrics: `jobscraper_scraper_run_duration_seconds`,
+  `jobscraper_scraper_job_results_total`, `jobscraper_processor_*` (duration, errors,
+  retries, tokens, slot wait, in flight). Logs `Scrape run finished` and
+  `Scrape run LLM summary` per run.
+- Graceful shutdown on SIGINT/SIGTERM (running scrapes end as `Cancelled`).
+- `make check`, `make lint`, `make sec-check`, `make k8s-manifests`; golangci-lint config;
+  GitHub Actions CI (build, vet, unit tests, golangci-lint, govulncheck, integration tests).
+- Provisioned Grafana: Infinity datasource for the API, Prometheus, both dashboards.
+- Documentation: [docs/api.md](docs/api.md), [docs/grafana.md](docs/grafana.md),
+  [docs/kubernetes.md](docs/kubernetes.md), [docs/development.md](docs/development.md).
+
+### Changed
+
+- Default Ollama model `qwen3.8:27b` (was `qwen2.5:7b`) with `timeout: 300s` (was `120s`)
+  and `concurrency: 1`. The 27B model is much heavier; see the README for smaller options.
+  Ollama stays the default processor, OpenAI is optional (`PROCESSOR_TYPE=openai`).
+- The LLM gets compact plain text instead of raw portal JSON; source data (company, place,
+  dates, title) wins over the LLM answer, and odd or missing LLM fields no longer drop a job.
+- An LLM result without a title counts as failed; only an explicit `{"relevant": false}`
+  skips a job.
+- Statistics treat a company size or experience of 0 as unknown (new `Unknown` bucket in
+  `/stats/company-size-distribution`, `null` averages); salary averages use numeric values
+  only.
+- LLM retries: one retry for connection errors, 5xx and 429; timeouts are not retried.
+- Docker image: Go 1.27 build, pinned Alpine runtime, non-root user, health check.
+- Kubernetes: pinned images, hardened app pod (non-root, read-only root filesystem).
+
+### Fixed
+
+- `GET /api/v1/jobs/urls` was answered by `/jobs/{id}`.
+- Skill path parameters are escaped in MongoDB regex queries (`C++`, `C#`, `.NET` work;
+  no regex injection).
+- `jobs_by_category` stayed empty; scraper metrics were not recorded on the paging path.
+- Scrape runs report aborts, timeouts, shutdowns and panics accurately; a panic no longer
+  leaks workers.
+- `/stats/dev/skill-movers` compared against a fixed 2024 window.
+- API server shutdown no longer times out on idle connections.
+
+### Security
+
+- Ports bound to loopback, required Grafana password, optional API token (required in
+  Kubernetes), no demo secrets in the repository, hardened container and pod.
