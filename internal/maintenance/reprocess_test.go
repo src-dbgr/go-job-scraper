@@ -166,8 +166,8 @@ func TestReprocessOverwritesStructuredFieldsAndKeepsIdentity(t *testing.T) {
 
 	res, err := Reprocess(context.Background(), store, llm, ReprocessOptions{}, &out)
 	require.NoError(t, err)
-	assert.Equal(t, ReprocessResult{Candidates: 2, OK: 2}, res)
-	assert.Contains(t, out.String(), "2 selected, 2 updated, 0 skipped, 0 failed, 0 not done")
+	assert.Equal(t, ReprocessResult{Candidates: 2, Updated: 2}, res)
+	assert.Contains(t, out.String(), "2 selected, 2 updated, 0 unchanged, 0 not relevant, 0 missing, 0 failed, 0 not done")
 
 	got := store.job("https://example.test/job/a")
 	assert.Equal(t, before.ID, got.ID)
@@ -178,8 +178,9 @@ func TestReprocessOverwritesStructuredFieldsAndKeepsIdentity(t *testing.T) {
 	assert.Equal(t, []string{"Go"}, got.MustSkills)
 	assert.Equal(t, "full-time", got.EmploymentType)
 	assert.Equal(t, "hybrid", got.WorkModel)
-	assert.Equal(t, 0, got.CompanySize, "the new result replaces the old one in full")
-	assert.Equal(t, "", got.SourceTitle, "empty fields of the new result are written too")
+	assert.Equal(t, []string{"German"}, got.Languages)
+	assert.Equal(t, 500, got.CompanySize, "an empty result value does not replace a stored one")
+	assert.Equal(t, "old source title", got.SourceTitle)
 
 	// The LLM got the stored source data and the job's identity.
 	require.Len(t, llm.inputs, 2)
@@ -199,7 +200,7 @@ func TestReprocessPassesFilterAndLimit(t *testing.T) {
 		ReprocessOptions{Limit: 2, Since: since, Scraper: "jobsch"}, &bytes.Buffer{})
 	require.NoError(t, err)
 	assert.Equal(t, storage.SourceFilter{Source: "jobsch", Since: since, Limit: 2}, store.filters[0])
-	assert.Equal(t, int64(2), res.OK)
+	assert.Equal(t, int64(2), res.Updated)
 	// jobsch sources are c, d, e; the newest two are processed.
 	titles := map[string]string{}
 	for _, j := range store.jobs {
@@ -216,7 +217,7 @@ func TestReprocessCountsSkipsAndFailures(t *testing.T) {
 
 	res, err := Reprocess(context.Background(), store, llm, ReprocessOptions{}, &out)
 	require.ErrorIs(t, err, ErrJobsFailed)
-	assert.Equal(t, ReprocessResult{Candidates: 4, OK: 1, Skipped: 2, Failed: 1}, res)
+	assert.Equal(t, ReprocessResult{Candidates: 4, Updated: 1, NotRelevant: 1, Missing: 1, Failed: 1}, res)
 	assert.Equal(t, "Old skip", store.job("https://example.test/job/b").Title, "a skipped job stays")
 	assert.Equal(t, "Old fail", store.job("https://example.test/job/c").Title, "a failed job stays")
 }
@@ -270,7 +271,7 @@ func TestReprocessStopsOnCancelAndKeepsProgress(t *testing.T) {
 		t.Fatal("Reprocess did not return after the cancel")
 	}
 	require.ErrorIs(t, r.err, context.Canceled)
-	assert.Equal(t, ReprocessResult{Candidates: 4, OK: 3, NotDone: 1}, r.res)
+	assert.Equal(t, ReprocessResult{Candidates: 4, Updated: 3, NotDone: 1}, r.res)
 	assert.Equal(t, "C", store.job("https://example.test/job/d").Title, "progress before the cancel stays")
 	assert.Equal(t, "Old block", store.job("https://example.test/job/a").Title)
 	assert.Contains(t, out.String(), "1 not done")
@@ -312,24 +313,81 @@ func (c concurrentProc) Process(_ context.Context, job models.Job) (models.Job, 
 	return job, nil
 }
 
-// Every stored field but _id, url and link is overwritten, also fields added later.
-func TestStructuredFieldsCoverAllButIdentity(t *testing.T) {
-	set := structuredFields(models.Job{Title: "t", WorkModel: ""})
-	got := map[string]bool{}
-	for _, e := range set {
-		got[e.Key] = true
+// Every stored field of models.Job is put either in reprocessedFields or in keptFields:
+// a new field must be classified on purpose.
+func TestEveryJobFieldIsClassified(t *testing.T) {
+	allowed := map[string]bool{}
+	for _, f := range reprocessedFields {
+		assert.False(t, keptFields[f], "%s is both reprocessed and kept", f)
+		_, known := jobFieldIndex[f]
+		assert.True(t, known, "%s in reprocessedFields is no models.Job field", f)
+		allowed[f] = true
 	}
 	typ := reflect.TypeOf(models.Job{})
 	for i := 0; i < typ.NumField(); i++ {
 		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("bson"), ",")
 		if name == "-" {
-			continue
+			continue // never stored
 		}
-		if keptFields[name] {
-			assert.False(t, got[name], "%s is kept", name)
-		} else {
-			assert.True(t, got[name], "%s is overwritten", name)
-		}
+		assert.True(t, allowed[name] || keptFields[name],
+			"models.Job.%s (%s) is neither in reprocessedFields nor in keptFields", typ.Field(i).Name, name)
 	}
-	assert.True(t, got["workModel"], "an empty omitempty field is still written")
+}
+
+func TestReprocessAllowEmptyClearsStoredValues(t *testing.T) {
+	store := newMemStore("Go Dev")
+	_, err := Reprocess(context.Background(), store, &fakeLLM{}, ReprocessOptions{AllowEmpty: true}, &bytes.Buffer{})
+	require.NoError(t, err)
+	got := store.job("https://example.test/job/a")
+	assert.Equal(t, 0, got.CompanySize)
+	assert.Equal(t, "", got.SourceTitle)
+	assert.Equal(t, "https://example.test/job/a/page", got.Link, "kept fields stay even so")
+}
+
+func TestReprocessChangesOnlyWritesDifferences(t *testing.T) {
+	stored := storedJob("u", "Go Dev")
+	result := stored
+	result.ID = primitive.NilObjectID
+	result.Description = "new"
+	result.MustSkills = nil // empty: kept
+	result.WorkModel = ""   // empty: kept
+	result.IsActive = true  // a bool is never empty: written
+	result.Languages = []string{}
+	changes, kept := reprocessChanges(stored, result, false)
+	var names []string
+	for _, c := range changes {
+		names = append(names, c.field)
+	}
+	assert.ElementsMatch(t, []string{"description", "isActive"}, names)
+	assert.ElementsMatch(t, []string{"mustSkills", "workModel"}, kept, "languages was empty before too")
+}
+
+func TestReprocessPreviewWritesNothing(t *testing.T) {
+	store := newMemStore("A", "B", "C", "D", "E", "F", "G")
+	llm := &fakeLLM{}
+	var out bytes.Buffer
+
+	res, err := Reprocess(context.Background(), store, llm, ReprocessOptions{Preview: true}, &out)
+	require.NoError(t, err)
+	assert.Equal(t, int64(defaultPreviewLimit), res.Candidates, "a preview takes 5 jobs by default")
+	assert.Equal(t, int64(defaultPreviewLimit), res.Updated)
+	assert.Len(t, llm.inputs, defaultPreviewLimit, "the LLM is called")
+	assert.Empty(t, store.updates, "nothing is written")
+	assert.Contains(t, out.String(), `title: "Old G" -> "G"`)
+	assert.Contains(t, out.String(), "mustSkills: [Java] -> [Go]")
+	assert.Contains(t, out.String(), "would update (preview, nothing written)")
+
+	_, err = Reprocess(context.Background(), store, llm, ReprocessOptions{Preview: true, Limit: 2}, &bytes.Buffer{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), store.filters[1].Limit)
+}
+
+func TestReprocessGivesTheLLMTheCompactSource(t *testing.T) {
+	store := newMemStore("A")
+	store.sources[0].Data = `{"title":"Go Dev","template_text":"<p>Go</p>","template":"<div>page</div>"}`
+	llm := &fakeLLM{}
+	_, _ = Reprocess(context.Background(), store, llm, ReprocessOptions{}, &bytes.Buffer{})
+	require.Len(t, llm.inputs, 1)
+	assert.NotContains(t, llm.inputs[0].Description, "template\":", "CompactDetail is applied")
+	assert.Contains(t, llm.inputs[0].Description, "template_text")
 }

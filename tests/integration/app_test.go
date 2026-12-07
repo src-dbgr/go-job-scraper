@@ -815,6 +815,9 @@ func TestJobScraper(t *testing.T) {
 		jobs := mc.Database("jobsdb_test").Collection("jobs")
 		var before models.Job
 		require.NoError(t, jobs.FindOne(ctx, bson.M{"company": "Tech Corp"}).Decode(&before))
+		// A field outside models.Job (set by hand or a later version) must survive.
+		_, err = jobs.UpdateOne(ctx, bson.M{"_id": before.ID}, bson.M{"$set": bson.M{"reviewNote": "keep me"}})
+		require.NoError(t, err)
 
 		var out strings.Builder
 		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{DryRun: true}, &out))
@@ -847,14 +850,26 @@ func TestJobScraper(t *testing.T) {
 		assert.Contains(t, out.String(), "0 selected", "--since in the future selects nothing")
 		assert.Equal(t, llmBefore, upstream.llmRequests.Load())
 
+		// A preview calls the LLM but writes nothing.
+		out.Reset()
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{Preview: true}, &out))
+		t.Logf("preview:\n%s", out.String())
+		assert.Contains(t, out.String(), `title: "Software Engineer" -> "Staff Software Engineer"`)
+		assert.Contains(t, out.String(), fmt.Sprintf("%d selected, 1 would update", len(fakeJobs)))
+		var unchanged models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": before.ID}).Decode(&unchanged))
+		assert.Equal(t, before.Title, unchanged.Title, "the preview wrote nothing")
+		llmBefore = upstream.llmRequests.Load()
+
 		out.Reset()
 		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{Limit: 1}, &out))
-		assert.Contains(t, out.String(), "1 selected, 1 updated")
+		assert.Contains(t, out.String(), "1 selected, ")
 		assert.Equal(t, llmBefore+1, upstream.llmRequests.Load(), "--limit 1 sends one job to the LLM")
 
 		out.Reset()
 		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{Scraper: "jobsch"}, &out))
-		assert.Contains(t, out.String(), fmt.Sprintf("%d selected, %d updated, 0 skipped, 0 failed", len(fakeJobs), len(fakeJobs)))
+		assert.Contains(t, out.String(), fmt.Sprintf("%d selected, ", len(fakeJobs)))
+		assert.Contains(t, out.String(), "0 not relevant, 0 missing, 0 failed, 0 not done")
 		assert.Equal(t, portalBefore, upstream.portalRequests.Load(), "reprocess does not contact the portal")
 
 		var after models.Job
@@ -868,6 +883,11 @@ func TestJobScraper(t *testing.T) {
 		assert.Equal(t, "hybrid", after.WorkModel)
 		assert.Equal(t, 8, after.YearsOfExperience)
 		assert.Equal(t, "Software Engineer", after.SourceTitle, "source facts come from the stored detail data")
+		assert.Equal(t, before.CompanySize, after.CompanySize, "an empty result (0) keeps the stored value")
+		assert.Equal(t, before.OptionalSkills, after.OptionalSkills, "an empty list keeps the stored one")
+		var raw bson.M
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": before.ID}).Decode(&raw))
+		assert.Equal(t, "keep me", raw["reviewNote"], "fields outside the allowlist stay")
 		n, err := jobs.CountDocuments(ctx, bson.M{"url": before.URL})
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), n, "the job is updated, not duplicated")

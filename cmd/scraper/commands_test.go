@@ -102,6 +102,7 @@ func TestDispatchBadFlags(t *testing.T) {
 		{"reprocess", "--since", "yesterday"},
 		{"reprocess", "--limit", "-5"},
 		{"reprocess", "--scraper"},
+		{"reprocess", "--dry-run", "--preview"},
 	} {
 		f := &fakeRunners{}
 		code, _, stderr := runDispatch(t, context.Background(), f, args...)
@@ -146,5 +147,14 @@ func TestDispatchReprocess(t *testing.T) {
 	code, _, _ = runDispatch(t, context.Background(), f, "reprocess", "--since", "2026-11-01T08:00:00+01:00")
 	if code != exitOK || !f.reprocess.Since.Equal(time.Date(2026, 11, 1, 7, 0, 0, 0, time.UTC)) || f.reprocess.DryRun {
 		t.Errorf("RFC 3339: code %d, options %+v", code, f.reprocess)
+	}
+}
+
+func TestDispatchReprocessPreview(t *testing.T) {
+	f := &fakeRunners{}
+	code, _, _ := runDispatch(t, context.Background(), f, "reprocess", "--preview", "--allow-empty", "--limit", "3")
+	want := maintenance.ReprocessOptions{Preview: true, AllowEmpty: true, Limit: 3}
+	if code != exitOK || f.reprocess != want {
+		t.Fatalf("code %d, options %+v, want %+v", code, f.reprocess, want)
 	}
 }

@@ -27,7 +27,8 @@ const usageText = `Usage:
   job-scraper                 start the server (API, scheduler, metrics)
   job-scraper normalize [--dry-run] [--limit N]
                               apply the current normalization rules to stored jobs
-  job-scraper reprocess [--dry-run] [--limit N] [--since DATE] [--scraper NAME]
+  job-scraper reprocess [--dry-run | --preview] [--allow-empty] [--limit N]
+                        [--since DATE] [--scraper NAME]
                               run the stored source data through the LLM again
   job-scraper help            show this help
 
@@ -98,6 +99,8 @@ func parseReprocessFlags(args []string, stderr io.Writer) (maintenance.Reprocess
 	fs := flag.NewFlagSet("reprocess", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dryRun := fs.Bool("dry-run", false, "only count the selected jobs; no LLM call, nothing written")
+	preview := fs.Bool("preview", false, "call the LLM, write nothing, print the field changes per job (5 jobs unless --limit)")
+	allowEmpty := fs.Bool("allow-empty", false, "let an empty result value replace a non-empty stored one")
 	limit := fs.Int64("limit", 0, "process at most N jobs, newest source data first (0 = all)")
 	since := fs.String("since", "", "only source data fetched on or after DATE (YYYY-MM-DD in UTC, or RFC 3339)")
 	scraper := fs.String("scraper", "", "only jobs of this scraper key from the config (e.g. jobsch)")
@@ -107,7 +110,12 @@ func parseReprocessFlags(args []string, stderr io.Writer) (maintenance.Reprocess
 	if *limit < 0 {
 		return maintenance.ReprocessOptions{}, usageError(fs, "--limit must not be negative")
 	}
-	opts := maintenance.ReprocessOptions{DryRun: *dryRun, Limit: *limit, Scraper: *scraper}
+	if *dryRun && *preview {
+		return maintenance.ReprocessOptions{}, usageError(fs, "--dry-run and --preview exclude each other")
+	}
+	opts := maintenance.ReprocessOptions{
+		DryRun: *dryRun, Preview: *preview, AllowEmpty: *allowEmpty, Limit: *limit, Scraper: *scraper,
+	}
 	if *since != "" {
 		t, err := parseSince(*since)
 		if err != nil {
