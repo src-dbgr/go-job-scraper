@@ -25,6 +25,7 @@ import (
 	"job-scraper/internal/app"
 	"job-scraper/internal/maintenance"
 	"job-scraper/internal/models"
+	"job-scraper/internal/storage/mongodb"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -335,7 +336,7 @@ func startMongo(ctx context.Context, t *testing.T) string {
 	t.Helper()
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "mongo:6.0",
+			Image:        "mongo:7",
 			ExposedPorts: []string{"27017/tcp"},
 			WaitingFor:   wait.ForLog("Waiting for connections").WithStartupTimeout(2 * time.Minute),
 		},
@@ -588,6 +589,24 @@ func TestJobScraper(t *testing.T) {
 			}
 		}
 		assert.True(t, unique, "job_sources has a unique index on url")
+
+		// A record fetched again replaces the old one in full, even fields now empty.
+		store, err := mongodb.NewClient(ctx, mongoURI, "jobsdb_test")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close(context.Background()) })
+		url := upstream.URL + "/upsert-test"
+		require.NoError(t, store.SaveJobSource(ctx, models.JobSource{URL: url, Link: "https://example.test/old", Source: "jobsch", Data: "old"}))
+		require.NoError(t, store.SaveJobSource(ctx, models.JobSource{URL: url, Source: "jobsch", Data: "new"}))
+		var doc bson.M
+		coll := mc.Database("jobsdb_test").Collection("job_sources")
+		require.NoError(t, coll.FindOne(ctx, bson.M{"url": url}).Decode(&doc))
+		assert.Equal(t, "new", doc["data"])
+		assert.NotContains(t, doc, "link", "an empty link replaces the old one")
+		n, err := coll.CountDocuments(ctx, bson.M{"url": url})
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), n)
+		_, err = coll.DeleteOne(ctx, bson.M{"url": url})
+		require.NoError(t, err)
 	})
 
 	t.Run("Job List Pagination", func(t *testing.T) {

@@ -32,4 +32,9 @@ type Job struct {
 	// WorkModel is onsite, hybrid or remote; empty for jobs processed before it existed.
 	WorkModel string   `bson:"workModel,omitempty" json:"workModel,omitempty"`
 	Languages []string `bson:"languages" json:"languages"`
+
+	// SourceData is the scraped source data as fetched (for JobCloud the full detail
+	// JSON). It is never stored with the job or sent by the API; the scrape run keeps it
+	// in job_sources (see JobSource) once the job is saved.
+	SourceData string `bson:"-" json:"-"`
 }

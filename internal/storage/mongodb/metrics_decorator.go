@@ -2,6 +2,7 @@ package mongodb
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"job-scraper/internal/metrics/domains"
@@ -30,7 +31,7 @@ func (d *MetricsDecorator) SaveJob(ctx context.Context, job models.Job) error {
 	duration := time.Since(start).Seconds()
 
 	status := "success"
-	if err != nil {
+	if err != nil && !errors.Is(err, storage.ErrJobExists) { // a known URL is no failure
 		status = "error"
 	}
 
