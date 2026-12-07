@@ -24,6 +24,7 @@ data:
     scrape_configs:
       - job_name: 'job-scraper'
         static_configs:
+          # Service job-scraper-metrics (service.yaml), port "metrics" of the app
           - targets: ['job-scraper-metrics:2112']
 ---
 apiVersion: apps/v1
@@ -44,7 +45,7 @@ spec:
     spec:
       containers:
       - name: prometheus
-        image: prom/prometheus:latest
+        image: prom/prometheus:v2.54.1  # same as docker-compose.yml
         args:
           - "--config.file=/etc/prometheus/prometheus.yml"
           - "--storage.tsdb.path=/prometheus"
