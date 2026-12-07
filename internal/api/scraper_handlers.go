@@ -28,7 +28,9 @@ func (a *API) handleScrape(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	go a.runScraper(scraperName, s, pages)
+	// The run may outlive the request, but not the process: drop the request's
+	// cancellation; the ScraperService cancels the run on shutdown.
+	go a.runScraper(context.WithoutCancel(r.Context()), scraperName, s, pages)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
@@ -48,7 +50,7 @@ func (a *API) handleScrapersStatus(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(statuses)
 }
 
-func (a *API) runScraper(scraperName string, s scraper.Scraper, pages int) {
+func (a *API) runScraper(ctx context.Context, scraperName string, s scraper.Scraper, pages int) {
 	a.runningScrapers.Store(scraperName, &ScraperStatus{Name: scraperName, Status: "Running", Jobs: 0})
 	defer a.runningScrapers.Delete(scraperName)
 
@@ -57,7 +59,7 @@ func (a *API) runScraper(scraperName string, s scraper.Scraper, pages int) {
 		Int("pages", pages).
 		Msg("Starting scraper")
 
-	result, err := a.scraperService.ExecuteScraping(context.Background(), s, pages)
+	result, err := a.scraperService.ExecuteScraping(ctx, s, pages)
 	if err != nil {
 		log.Error().Err(err).Str("scraper", scraperName).Msg("Scraping failed")
 		a.runningScrapers.Store(scraperName, &ScraperStatus{

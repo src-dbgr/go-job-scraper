@@ -383,7 +383,7 @@ func TestJobScraper(t *testing.T) {
 	go func() { runErr <- application.Run(ctx) }()
 	t.Cleanup(func() {
 		cancel()
-		application.Shutdown(context.Background())
+		assert.NoError(t, application.Shutdown(context.Background()), "shutdown should be clean")
 	})
 
 	client := &http.Client{Timeout: 5 * time.Second}
