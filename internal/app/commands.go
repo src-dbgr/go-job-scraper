@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
+	"job-scraper/internal/alerts"
 	"job-scraper/internal/config"
 	"job-scraper/internal/lease"
 	"job-scraper/internal/logging"
@@ -106,4 +108,18 @@ func RunReprocess(ctx context.Context, opts maintenance.ReprocessOptions, out io
 		return fmt.Errorf("reprocess stopped, maintenance lock lost: %w", cause)
 	}
 	return err
+}
+
+// RunAlertTest checks the stored jobs of the last days against an alert profile and
+// prints the matches; without DryRun it sends them as a test message to the configured
+// channels (see alerts.RunTest). Nothing is recorded as reported.
+func RunAlertTest(ctx context.Context, opts alerts.TestOptions, out io.Writer) error {
+	env, err := openCommandEnv(ctx)
+	if err != nil {
+		return err
+	}
+	defer env.close(ctx)
+	a := env.cfg.Alerts
+	notifier := alerts.New(a, alerts.NewChannels(a, alerts.NewHTTPClient(env.cfg)), nil)
+	return alerts.RunTest(ctx, env.store, notifier, opts, time.Now(), out)
 }

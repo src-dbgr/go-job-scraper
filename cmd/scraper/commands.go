@@ -8,6 +8,7 @@ import (
 	"io"
 	"time"
 
+	"job-scraper/internal/alerts"
 	"job-scraper/internal/app"
 	"job-scraper/internal/maintenance"
 )
@@ -33,6 +34,10 @@ const usageText = `Usage:
   job-scraper backfill-seen [--dry-run] [--limit N]
                               fill firstSeen, lastSeen and source of jobs stored
                               before they existed (no LLM, no portal request)
+  job-scraper alerts test --profile NAME [--dry-run] [--days N]
+                              show the stored jobs of the last N days (default 7)
+                              that match an alert profile; without --dry-run send
+                              them as a test message to the configured channels
   job-scraper help            show this help
 
 All commands read the same configuration as the server (configs/config.yaml and
@@ -47,6 +52,7 @@ type runners struct {
 	normalize func(ctx context.Context, opts maintenance.NormalizeOptions, out io.Writer) error
 	reprocess func(ctx context.Context, opts maintenance.ReprocessOptions, out io.Writer) error
 	backfill  func(ctx context.Context, opts maintenance.BackfillSeenOptions, out io.Writer) error
+	alertTest func(ctx context.Context, opts alerts.TestOptions, out io.Writer) error
 }
 
 func defaultRunners(stop context.CancelFunc) runners {
@@ -55,6 +61,7 @@ func defaultRunners(stop context.CancelFunc) runners {
 		normalize: app.RunNormalize,
 		reprocess: app.RunReprocess,
 		backfill:  app.RunBackfillSeen,
+		alertTest: app.RunAlertTest,
 	}
 }
 
@@ -83,6 +90,12 @@ func dispatch(ctx context.Context, args []string, r runners, stdout, stderr io.W
 			return flagExit(err)
 		}
 		return commandExit(ctx, r.backfill(ctx, opts, stdout), stderr)
+	case "alerts":
+		opts, err := parseAlertsFlags(args[1:], stderr)
+		if err != nil {
+			return flagExit(err)
+		}
+		return commandExit(ctx, r.alertTest(ctx, opts, stdout), stderr)
 	case "help", "-h", "-help", "--help":
 		_, _ = fmt.Fprint(stdout, usageText)
 		return exitOK
@@ -104,6 +117,35 @@ func parseNormalizeFlags(args []string, stderr io.Writer) (maintenance.Normalize
 		return maintenance.NormalizeOptions{}, usageError(fs, "--limit must not be negative")
 	}
 	return maintenance.NormalizeOptions{DryRun: *dryRun, Limit: *limit, Examples: normalizeExamples}, nil
+}
+
+// defaultAlertTestDays is how far back "alerts test" looks without --days.
+const defaultAlertTestDays = 7
+
+// parseAlertsFlags parses "alerts test ..."; test is the only subcommand.
+func parseAlertsFlags(args []string, stderr io.Writer) (alerts.TestOptions, error) {
+	fs := flag.NewFlagSet("alerts test", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	profile := fs.String("profile", "", "name of the profile in alerts.profiles (required)")
+	dryRun := fs.Bool("dry-run", false, "only show the matching jobs, send nothing")
+	days := fs.Int("days", defaultAlertTestDays, "check the jobs first seen in the last N days (1..365)")
+	if len(args) == 0 || args[0] != "test" {
+		if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "-help") {
+			fs.Usage()
+			return alerts.TestOptions{}, flag.ErrHelp
+		}
+		return alerts.TestOptions{}, usageError(fs, "usage: job-scraper alerts test --profile NAME [--dry-run] [--days N]")
+	}
+	if err := parseFlags(fs, args[1:]); err != nil {
+		return alerts.TestOptions{}, err
+	}
+	if *profile == "" {
+		return alerts.TestOptions{}, usageError(fs, "--profile is required")
+	}
+	if *days < 1 || *days > 365 {
+		return alerts.TestOptions{}, usageError(fs, "--days must be between 1 and 365")
+	}
+	return alerts.TestOptions{Profile: *profile, DryRun: *dryRun, Days: *days}, nil
 }
 
 func parseBackfillFlags(args []string, stderr io.Writer) (maintenance.BackfillSeenOptions, error) {
