@@ -93,6 +93,9 @@ func TestJobSchema_CoversJobFields(t *testing.T) {
 	notFromLLM := map[string]bool{
 		"id": true, "url": true, "link": true, "sourceTitle": true,
 		"source": true, "firstSeen": true, "lastSeen": true, "lastSeenPage": true, // set by the scrape run
+		// derived in Go (parser.AnnualSalary, parser.ParseSalary), not read by the LLM
+		"salaryMin": true, "salaryMax": true, "salarySource": true,
+		"salaryCurrency": true, "salaryPeriod": true,
 	}
 
 	jobType := reflect.TypeOf(models.Job{})

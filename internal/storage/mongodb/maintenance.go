@@ -53,14 +53,35 @@ func (c *Client) ForEachJob(ctx context.Context, limit int64, fields []string, f
 
 // UpdateJobFields sets the fields in set on the job with id, if the job also matches
 // match (extra filter conditions, nil = none), and leaves the rest of the document
-// alone. matched is false if no such job is stored (any more).
+// alone. A field whose value in set is nil is removed ($unset). matched is false if no
+// such job is stored (any more).
 func (c *Client) UpdateJobFields(ctx context.Context, id primitive.ObjectID, match, set bson.D) (matched bool, err error) {
 	filter := append(bson.D{{Key: "_id", Value: id}}, match...)
-	res, err := c.db.Collection(jobsCollection).UpdateOne(ctx, filter, bson.D{{Key: "$set", Value: set}})
+	res, err := c.db.Collection(jobsCollection).UpdateOne(ctx, filter, updateFieldsDoc(set))
 	if err != nil {
 		return false, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to update job", err)
 	}
 	return res.MatchedCount > 0, nil
+}
+
+// updateFieldsDoc turns set into {$set: ..., $unset: ...}: nil values are removed.
+func updateFieldsDoc(set bson.D) bson.D {
+	var sets, unsets bson.D
+	for _, e := range set {
+		if e.Value == nil {
+			unsets = append(unsets, bson.E{Key: e.Key, Value: ""})
+		} else {
+			sets = append(sets, e)
+		}
+	}
+	update := bson.D{}
+	if len(sets) > 0 {
+		update = append(update, bson.E{Key: "$set", Value: sets})
+	}
+	if len(unsets) > 0 {
+		update = append(update, bson.E{Key: "$unset", Value: unsets})
+	}
+	return update
 }
 
 // GetJobByURL returns the job stored under url, or nil if there is none.
