@@ -63,6 +63,19 @@ Read these before you update an existing installation.
 
 ### Added
 
+- The source data of every saved job (JobCloud detail JSON without the redundant page
+  HTML) is kept in the new collection `job_sources` (unique `url`, `source`, `fetchedAt`,
+  `hash`), so jobs can be processed again without the portal. Job documents and `/jobs`
+  are unchanged.
+- Command `job-scraper normalize [--dry-run] [--limit N]`: applies the current skill,
+  language, benefit, category and employment type normalization to stored jobs, also old
+  ones without source data.
+- Command `job-scraper reprocess [--dry-run] [--limit N] [--since DATE] [--scraper NAME]`:
+  runs stored source data through the configured LLM again and overwrites the structured
+  fields (keeps `_id`, `url`, `link`); stops cleanly on Ctrl-C. Back up with `mongodump`
+  before either command; with Ollama, reprocess takes about jobs × 30 s. See README,
+  "Reworking stored jobs". Without a command the binary starts the server as before; an
+  unknown command exits with 2.
 - `ollama.keep_alive` (default `30m`, env `JOBSCRAPER_OLLAMA_KEEP_ALIVE`) keeps the model
   loaded between jobs; reasoning is disabled via `reasoning_effort: "none"`.
 - `ollama.concurrency` / `openai.concurrency`: a limit of LLM requests in flight, shared by

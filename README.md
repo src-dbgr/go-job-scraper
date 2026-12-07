@@ -397,6 +397,45 @@ Full steps, the Ingress and the upgrade from the earlier 3-replica MongoDB:
 - **Upgrading** from an earlier version: read the breaking changes in
   [CHANGELOG.md](CHANGELOG.md).
 
+### Reworking stored jobs: normalize and reprocess
+
+Every job saved by a scrape keeps its source data (the JobCloud detail JSON without the
+redundant page HTML) in the collection `job_sources`, one document per URL with `source`
+(scraper key), `fetchedAt` and a SHA-256 `hash`. `/jobs` responses do not change. Two
+commands of the same binary rework the stored jobs after a model, prompt or normalization
+change, without contacting the portals. They read the same configuration as the server
+(`configs/config.yaml` and environment), print a report to stdout and log to stderr.
+Nothing runs automatically at startup; without a command the binary starts the server as
+before.
+
+**Back up the database first** (`mongodump`), e.g. with docker compose (`jobsdb` is the
+default `mongodb.database`; restore with `mongorestore --archive`):
+
+```bash
+mkdir -p backups   # git-ignored
+docker compose exec -T mongodb mongodump --db jobsdb --archive > backups/jobsdb-$(date +%F).archive
+```
+
+| Command | What it does |
+|---------|--------------|
+| `job-scraper normalize [--dry-run] [--limit N]` | applies the current normalization rules to every stored job and writes back only what changes in `mustSkills`, `optionalSkills`, `languages`, `benefits`, `jobCategories`, `employmentType` (`workModel`/`remote` are not guessed). Needs no source data, so it also cleans up old jobs; idempotent. `--dry-run` counts the changes and shows examples. |
+| `job-scraper reprocess [--dry-run] [--limit N] [--since DATE] [--scraper NAME]` | runs the stored source data through the configured LLM again and overwrites all fields of the job except `_id`, `url` and `link`. `--limit` takes the newest source data first, `--since` (`YYYY-MM-DD` UTC or RFC 3339) filters on `fetchedAt`, `--scraper` on the scraper key (`jobsch`, `jobup`). Jobs the LLM now marks as not relevant and failed jobs stay unchanged. `--dry-run` only counts the selected jobs. |
+
+```bash
+go run ./cmd/scraper normalize --dry-run            # local
+go run ./cmd/scraper reprocess --dry-run --since 2026-11-01
+docker compose exec app /app/job-scraper normalize  # in the running container
+docker compose exec app /app/job-scraper reprocess --scraper jobsch --limit 100
+```
+
+`reprocess` loads the local LLM as hard as a large scrape: with Ollama it takes about
+jobs × 30 s (1000 jobs ≈ 8 h at `ollama.concurrency: 1`), and it competes with scheduled
+scrapes for the same model. Run it at a quiet time, try `--limit` first, and use `--since`
+or `--scraper` to split the work. Ctrl-C stops it cleanly: no new job starts, jobs updated so
+far stay updated (exit code 130). Exit codes: 0 done, 1 error or failed jobs, 2 bad usage.
+Only jobs scraped since source data is kept can be reprocessed; older jobs can still be
+normalized.
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |

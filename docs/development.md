@@ -9,7 +9,7 @@ in seconds and needs no Docker. `make test-integration` runs the testcontainers 
 
 | Path | Content |
 |------|---------|
-| `cmd/scraper` | entry point; loads `.env` outside containers, handles signals |
+| `cmd/scraper` | entry point; loads `.env` outside containers, handles signals, dispatches the commands (`normalize`, `reprocess`; none = server) |
 | `internal/app` | wiring: config → storage, scrapers, processor, scheduler, API, metrics; shutdown |
 | `internal/config` | loads `configs/config.yaml` plus env overrides and validates every key |
 | `internal/httpx` | outbound HTTP client of the scrapers (User-Agent, retries, request delay) |
@@ -17,7 +17,8 @@ in seconds and needs no Docker. `make test-integration` runs the testcontainers 
 | `internal/processor` | LLM processor (OpenAI-compatible, used for Ollama and OpenAI) |
 | `internal/parser` | tolerant parsing of the LLM output |
 | `internal/services` | scrape run lifecycle (`scraper_service.go`, `run_*.go`) and statistics services |
-| `internal/storage/mongodb` | MongoDB storage, indexes created at startup |
+| `internal/storage/mongodb` | MongoDB storage (`jobs`, `job_sources`), indexes created at startup |
+| `internal/maintenance` | `normalize` and `reprocess` commands on stored jobs |
 | `internal/api` | gorilla/mux router (`api.go`) and handlers |
 | `internal/metrics` | Prometheus metrics (`domains/`) and the job collector |
 | `configs/`, `prompts/` | defaults, Grafana provisioning and dashboards, LLM prompt |
