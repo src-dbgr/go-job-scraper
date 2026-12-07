@@ -618,6 +618,14 @@ curl "http://localhost:8080/api/v1/stats/location-count?q=zurich&q=z%C3%BCrich"
 # -> {"count":123}
 ```
 
+> **Unknown values in statistics:** `companySize` and `yearsOfExperience` are 0 when a
+> posting does not state them. The stats endpoints treat 0 (and a missing value) as
+> unknown and leave it out of size/experience buckets and averages. In
+> `/stats/company-size-distribution` such jobs form the category `Unknown` (before: `Small`);
+> `/stats/companies-by-size` reports `companySize: null` for a company without any known
+> size; the cohort summary reports `avgExperienceYears: null` without any known value.
+> `/stats/avg-salary-by-education` averages only salaries that are a plain number.
+
 ## Monitoring & Observability
 
 ### Prometheus Metrics

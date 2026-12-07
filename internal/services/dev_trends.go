@@ -702,7 +702,7 @@ func (s *JobStatisticsService) GetDevCohortExperience(cohort string) ([]bson.M, 
 	// Only yearsOfExperience > 0 — 0 is usually LLM "unknown", not junior.
 	pipeline := mongo.Pipeline{
 		{{Key: "$match", Value: match}},
-		{{Key: "$match", Value: bson.D{{Key: "yearsOfExperience", Value: bson.D{{Key: "$gt", Value: 0}}}}}},
+		{{Key: "$match", Value: knownPositive("yearsOfExperience")}},
 		{{Key: "$project", Value: bson.D{
 			{Key: "bucket", Value: bson.D{{Key: "$switch", Value: bson.D{
 				{Key: "branches", Value: bson.A{
@@ -750,7 +750,7 @@ func (s *JobStatisticsService) GetDevCohortSummary(cohort string) ([]bson.M, err
 				bson.D{{Key: "$count", Value: "n"}},
 			}},
 			{Key: "exp", Value: bson.A{
-				bson.D{{Key: "$match", Value: bson.D{{Key: "yearsOfExperience", Value: bson.D{{Key: "$gt", Value: 0}}}}}},
+				bson.D{{Key: "$match", Value: knownPositive("yearsOfExperience")}},
 				bson.D{{Key: "$group", Value: bson.D{
 					{Key: "_id", Value: nil},
 					{Key: "avg", Value: bson.D{{Key: "$avg", Value: "$yearsOfExperience"}}},
@@ -777,12 +777,15 @@ func (s *JobStatisticsService) GetDevCohortSummary(cohort string) ([]bson.M, err
 	total := facetCount("total")
 	remote := facetCount("remote")
 	contract := facetCount("contract")
-	avgExp := 0.0
+	// Without a single known yearsOfExperience the average is unknown (null), not 0.
+	var avgExp interface{}
 	expN := 0
 	if arr, ok := raw[0]["exp"].(bson.A); ok && len(arr) > 0 {
 		if m, ok := arr[0].(bson.M); ok {
-			avgExp, _ = toFloat(m["avg"])
 			expN = toInt(m["n"])
+			if v, ok := toFloat(m["avg"]); ok && expN > 0 {
+				avgExp = math.Round(v*10) / 10
+			}
 		}
 	}
 
@@ -796,7 +799,7 @@ func (s *JobStatisticsService) GetDevCohortSummary(cohort string) ([]bson.M, err
 		{"metric": "jobs", "value": total},
 		{"metric": "remotePct", "value": math.Round(remotePct*10) / 10},
 		{"metric": "contractPct", "value": math.Round(contractPct*10) / 10},
-		{"metric": "avgExperienceYears", "value": math.Round(avgExp*10) / 10},
+		{"metric": "avgExperienceYears", "value": avgExp},
 		{"metric": "experienceSampleSize", "value": expN},
 	}, nil
 }
