@@ -23,8 +23,8 @@ func initMetrics(ctx context.Context, storage storage.Storage) {
 		log.Error().Err(err).Msg("Failed to register job metrics collector")
 	}
 
-	// Initialize connection tracking
-	go trackConnections(storage)
+	// Initialize connection tracking; it ends with ctx
+	go trackConnections(ctx, storage)
 }
 
 // registerJobCollector registers c; a job collector registered by an earlier App in the
@@ -39,11 +39,17 @@ func registerJobCollector(reg prometheus.Registerer, c *metrics.JobCollector) er
 	return reg.Register(c)
 }
 
-func trackConnections(storage storage.Storage) {
+// trackConnections updates the active DB connections gauge every 15 s until ctx ends.
+func trackConnections(ctx context.Context, storage storage.Storage) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 
-	for range ticker.C {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 		// Versuche, den konkreten MongoDB-Client zu erhalten
 		if mongoClient, ok := storage.(*mongodb.Client); ok {
 			if client := mongoClient.GetMongoClient(); client != nil {

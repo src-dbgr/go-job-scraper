@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"testing"
+	"time"
 
 	"job-scraper/internal/metrics"
 	"job-scraper/internal/storage"
@@ -50,5 +51,29 @@ func TestRegisterJobCollectorTwice(t *testing.T) {
 				t.Fatalf("total_jobs = %v, want 2 (from the newer collector)", v)
 			}
 		}
+	}
+}
+
+// trackConnections runs for the lifetime of the App and must end with the App's ctx, so
+// that no goroutine is left behind after Shutdown.
+func TestTrackConnectionsStopsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		trackConnections(ctx, countStorage{})
+	}()
+
+	select {
+	case <-done:
+		t.Fatal("trackConnections returned before ctx was cancelled")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("trackConnections still running 5s after ctx was cancelled")
 	}
 }
