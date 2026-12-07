@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -9,7 +10,6 @@ import (
 	"job-scraper/internal/config"
 	"job-scraper/internal/logging"
 	"job-scraper/internal/maintenance"
-	"job-scraper/internal/processor"
 	"job-scraper/internal/storage/mongodb"
 
 	"github.com/rs/zerolog/log"
@@ -60,8 +60,9 @@ func RunNormalize(ctx context.Context, opts maintenance.NormalizeOptions, out io
 }
 
 // RunReprocess runs the stored source data of the selected jobs through the configured
-// LLM processor again (see maintenance.Reprocess). A dry run does not set up the
-// processor.
+// LLM processor again (see maintenance.Reprocess). Unless it is a dry run (which does
+// not set up the processor), it holds the maintenance lock, so that the server starts
+// no scrape run meanwhile; it fails at once if another process holds the lock.
 func RunReprocess(ctx context.Context, opts maintenance.ReprocessOptions, out io.Writer) error {
 	env, err := openCommandEnv(ctx)
 	if err != nil {
@@ -69,12 +70,23 @@ func RunReprocess(ctx context.Context, opts maintenance.ReprocessOptions, out io
 	}
 	defer env.close(ctx)
 
-	var proc processor.JobProcessor
-	if !opts.DryRun {
-		if proc, err = initProcessor(env.cfg); err != nil {
-			return fmt.Errorf("initialize processor: %w", err)
-		}
+	if opts.DryRun {
+		_, err = maintenance.Reprocess(ctx, env.store, nil, opts, out)
+		return err
 	}
-	_, err = maintenance.Reprocess(ctx, env.store, proc, opts, out)
+	proc, err := initProcessor(env.cfg)
+	if err != nil {
+		return fmt.Errorf("initialize processor: %w", err)
+	}
+	lockCtx, release, err := maintenance.HoldLock(ctx, env.store, maintenance.LockOwner("job-scraper reprocess"),
+		maintenance.LockTTL, maintenance.LockHeartbeat)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = maintenance.Reprocess(lockCtx, env.store, proc, opts, out)
+	if cause := context.Cause(lockCtx); ctx.Err() == nil && errors.Is(cause, maintenance.ErrLockLost) {
+		return fmt.Errorf("reprocess stopped: %w", cause)
+	}
 	return err
 }

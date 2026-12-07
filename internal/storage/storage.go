@@ -50,3 +50,31 @@ type SourceFilter struct {
 	Since  time.Time // fetched at or after; zero = any time
 	Limit  int64     // at most this many, newest first; 0 = all
 }
+
+// MaintenanceLock is the lock a maintenance command (reprocess) holds while it keeps the
+// LLM busy; scrape runs do not start meanwhile. It ends at ExpiresAt unless renewed, so
+// the lock of a crashed process frees itself.
+type MaintenanceLock struct {
+	Owner      string    `bson:"owner"`
+	AcquiredAt time.Time `bson:"acquiredAt"`
+	ExpiresAt  time.Time `bson:"expiresAt"`
+}
+
+// MaintenanceLockReader tells whether a maintenance command holds the lock.
+type MaintenanceLockReader interface {
+	// MaintenanceLockHolder returns the current, unexpired lock, or nil if it is free.
+	MaintenanceLockHolder(ctx context.Context) (*MaintenanceLock, error)
+}
+
+// MaintenanceLocker takes, renews and gives back the maintenance lock.
+type MaintenanceLocker interface {
+	MaintenanceLockReader
+	// AcquireMaintenanceLock takes the lock for owner until now+ttl if it is free or
+	// expired. Otherwise acquired is false and holder is the current lock.
+	AcquireMaintenanceLock(ctx context.Context, owner string, ttl time.Duration) (acquired bool, holder *MaintenanceLock, err error)
+	// RenewMaintenanceLock extends the lock of owner to now+ttl; false if owner no
+	// longer holds it.
+	RenewMaintenanceLock(ctx context.Context, owner string, ttl time.Duration) (bool, error)
+	// ReleaseMaintenanceLock gives the lock of owner back; a lock of another owner stays.
+	ReleaseMaintenanceLock(ctx context.Context, owner string) error
+}

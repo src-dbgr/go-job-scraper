@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -892,5 +893,57 @@ func TestJobScraper(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), n, "the job is updated, not duplicated")
 		assert.Empty(t, upstream.unexpectedRequests())
+	})
+	t.Run("Maintenance Lock", func(t *testing.T) {
+		store, err := mongodb.NewClient(ctx, mongoURI, "jobsdb_test")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close(context.Background()) })
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		locks := mc.Database("jobsdb_test").Collection("locks")
+
+		// Another reprocess holds the lock.
+		ok, _, err := store.AcquireMaintenanceLock(ctx, "other reprocess", time.Minute)
+		require.NoError(t, err)
+		require.True(t, ok)
+
+		err = app.RunReprocess(ctx, maintenance.ReprocessOptions{Limit: 1}, io.Discard)
+		require.ErrorIs(t, err, maintenance.ErrLocked, "a second reprocess is refused")
+		assert.Contains(t, err.Error(), "other reprocess")
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{DryRun: true}, io.Discard),
+			"a dry run needs no lock")
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/v1/scrape/jobsch?pages=1", nil)
+		require.NoError(t, err)
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		var apiErr struct{ Error string }
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&apiErr))
+		require.NoError(t, resp.Body.Close())
+		assert.Equal(t, http.StatusConflict, resp.StatusCode, "no scrape run during maintenance")
+		assert.Contains(t, apiErr.Error, "maintenance")
+
+		// The holder crashed: once its lock has expired, the next reprocess takes it over
+		// and gives it back when done.
+		_, err = locks.UpdateOne(ctx, bson.M{"_id": "maintenance"},
+			bson.M{"$set": bson.M{"expiresAt": time.Now().Add(-time.Second)}})
+		require.NoError(t, err)
+		var out strings.Builder
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{Limit: 1}, &out))
+		assert.Contains(t, out.String(), "1 selected")
+		n, err := locks.CountDocuments(ctx, bson.M{})
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), n, "the lock is released after the run")
+
+		idx, err := locks.Indexes().ListSpecifications(ctx)
+		require.NoError(t, err)
+		ttl := false
+		for _, spec := range idx {
+			if spec.ExpireAfterSeconds != nil && *spec.ExpireAfterSeconds == 0 {
+				ttl = true
+			}
+		}
+		assert.True(t, ttl, "locks has a TTL index on expiresAt")
 	})
 }

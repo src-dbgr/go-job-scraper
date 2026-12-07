@@ -16,6 +16,7 @@ import (
 	"job-scraper/internal/models"
 	"job-scraper/internal/scraper"
 	"job-scraper/internal/services"
+	"job-scraper/internal/storage"
 
 	"github.com/rs/zerolog"
 )
@@ -405,5 +406,36 @@ func TestRunResultLogLevel(t *testing.T) {
 	}
 	if _, msg := runResultLog(services.StatusCompletedWithErrors, services.ErrTooManyJobsFailed); msg != "API-triggered scraping completed with errors" {
 		t.Errorf("message = %q", msg)
+	}
+}
+
+// maintenanceLock reports a maintenance lock held by a reprocess command.
+type maintenanceLock struct{}
+
+func (maintenanceLock) MaintenanceLockHolder(context.Context) (*storage.MaintenanceLock, error) {
+	return &storage.MaintenanceLock{Owner: "job-scraper reprocess on host", ExpiresAt: time.Now().Add(time.Minute)}, nil
+}
+
+func TestScrapeConflictDuringMaintenance(t *testing.T) {
+	a := newGateScraper("a", 1)
+	svc := services.NewScraperService(context.Background(), &runStorage{}, passProcessor{}, 0,
+		services.WithMaintenanceLock(maintenanceLock{}))
+	api := NewAPI(map[string]scraper.Scraper{"a": a}, &runStorage{}, passProcessor{}, svc, nil,
+		Options{ScraperConfigs: map[string]*config.ScraperConfig{"a": {DefaultPages: 1, MaxPages: 1}}})
+	env := &scrapeEnv{api: api, svc: svc}
+
+	rec := env.post("/api/v1/scrape/a", "")
+	wantCode(t, rec, http.StatusConflict)
+	var body struct{ Error, Code string }
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body.Error, "maintenance") || !strings.Contains(body.Error, "reprocess on host") {
+		t.Errorf("error = %q, want a clear maintenance message naming the holder", body.Error)
+	}
+	select {
+	case <-a.started:
+		t.Fatal("the scraper ran during maintenance")
+	default:
 	}
 }

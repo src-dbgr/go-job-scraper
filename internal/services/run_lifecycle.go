@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"job-scraper/internal/metrics/domains"
 	"sort"
 	"strings"
@@ -17,6 +18,9 @@ import (
 // while key runs. The returned func must be called with the run's outcome when the run
 // is over; it records the outcome as the key's last status.
 func (s *ScraperService) beginRun(ctx context.Context, key string, pages int) (context.Context, *runCounters, func(*ScrapingResult, error), error) {
+	if err := s.checkMaintenance(ctx); err != nil {
+		return nil, nil, nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// base ends on SIGINT/SIGTERM before Shutdown sets closing.
@@ -73,6 +77,30 @@ func (s *ScraperService) beginRun(ctx context.Context, key string, pages int) (c
 		s.mu.Unlock()
 		s.runs.Done()
 	}, nil
+}
+
+// maintenanceCheckTimeout bounds the lock lookup before a run.
+const maintenanceCheckTimeout = 3 * time.Second
+
+// checkMaintenance returns ErrMaintenanceRunning (with the lock's owner and expiry)
+// while a maintenance command holds the lock. A failed lookup is logged and lets the
+// run start: the lock only protects the LLM from overload.
+func (s *ScraperService) checkMaintenance(ctx context.Context) error {
+	if s.maintenance == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, maintenanceCheckTimeout)
+	defer cancel()
+	lock, err := s.maintenance.MaintenanceLockHolder(ctx)
+	if err != nil {
+		log.Warn().Err(err).Msg("Could not read the maintenance lock; starting the run anyway")
+		return nil
+	}
+	if lock != nil {
+		return fmt.Errorf("%w (%s, lock expires %s unless renewed)", ErrMaintenanceRunning,
+			lock.Owner, lock.ExpiresAt.UTC().Format(time.RFC3339))
+	}
+	return nil
 }
 
 // statusLabel is the status label of jobscraper_scraper_run_duration_seconds for a run

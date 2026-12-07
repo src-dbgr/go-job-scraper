@@ -45,6 +45,10 @@ func (a *API) handleScrape(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, services.ErrAlreadyRunning):
 		respondError(w, fmt.Sprintf("scraper %q is already running", name), http.StatusConflict)
 		return
+	case errors.Is(err, services.ErrMaintenanceRunning):
+		respondError(w, fmt.Sprintf("scraper %q not started: a maintenance command (reprocess) is using the LLM; "+
+			"try again when it has finished: %v", name, err), http.StatusConflict)
+		return
 	case errors.Is(err, services.ErrShuttingDown):
 		w.Header().Set("Retry-After", shutdownRetryAfter)
 		respondError(w, "service is shutting down", http.StatusServiceUnavailable)
