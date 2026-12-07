@@ -37,6 +37,9 @@ func New(ctx context.Context) (*App, error) {
 	}
 
 	initLogger(cfg)
+	if cfg.LocalConfigFile != "" {
+		log.Info().Str("file", cfg.LocalConfigFile).Msg("Merged local config override")
+	}
 
 	store, err := initStorage(ctx, cfg)
 	if err != nil {

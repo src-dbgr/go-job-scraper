@@ -1,0 +1,23 @@
+# Local overrides, merged over configs/config.yaml at startup.
+#
+#   cp configs/config.local.example.yaml configs/config.local.yaml
+#
+# config.local.yaml is git-ignored and not copied into the Docker image; keep personal
+# settings such as your alert profiles here instead of in config.yaml. Another path can be
+# named with JOBSCRAPER_CONFIG_LOCAL (that file must then exist).
+#
+# Merge rules: mappings are merged key by key (set only what you change); lists such as
+# alerts.profiles replace the list of config.yaml as a whole. Environment variables still
+# override both files. Secrets (ALERTS_NTFY_TOKEN, ALERTS_WEBHOOK_SECRET, API_TOKEN) stay
+# in the environment: alerts.ntfy.token or alerts.webhook.secret here stop the app.
+
+# alerts:
+#   profiles:
+#     - name: example
+#       categories: [SOFTWARE_DEVELOPER]
+#       anySkills: [Python]
+#       locations: [Basel]
+
+# scrapers:
+#   jobsch:
+#     query: software

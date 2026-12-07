@@ -1,9 +1,12 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -109,10 +112,54 @@ type Config struct {
 	}
 	// Alerts are the saved searches and the channels new matching jobs are reported to.
 	Alerts AlertsConfig
+	// LocalConfigFile is the local override file merged over config.yaml; empty = none.
+	LocalConfigFile string
 }
 
-// LoadConfig reads config.yaml (the single place for defaults) and lets environment
-// variables override any key. The env name is the key path in upper case with dots
+// LocalConfigEnv names an explicit local override file. Unset, the loader looks for
+// LocalConfigName next to the config.yaml in use and skips it if it does not exist; an
+// explicit file must exist.
+const LocalConfigEnv = "JOBSCRAPER_CONFIG_LOCAL"
+
+// LocalConfigName is the optional, git-ignored override file next to config.yaml.
+const LocalConfigName = "config.local.yaml"
+
+// localConfigPath returns the local override file for the config file base and whether
+// it was named explicitly by LocalConfigEnv.
+func localConfigPath(base string) (string, bool) {
+	if p := strings.TrimSpace(os.Getenv(LocalConfigEnv)); p != "" {
+		return p, true
+	}
+	return filepath.Join(filepath.Dir(base), LocalConfigName), false
+}
+
+// mergeLocalConfig merges the local override file (see localConfigPath) into v: maps are
+// merged key by key, every other value (lists included) replaces the one of config.yaml.
+// It returns the merged file, or "" if there is none.
+func mergeLocalConfig(v *viper.Viper) (string, error) {
+	path, explicit := localConfigPath(v.ConfigFileUsed())
+	if err := mergeFile(v, path); err != nil {
+		if !explicit && errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		return "", fmt.Errorf("local config %s: %w", path, err)
+	}
+	return path, nil
+}
+
+// mergeFile merges the YAML file at path into v.
+func mergeFile(v *viper.Viper, path string) error {
+	f, err := os.Open(path) // #nosec G304 -- operator-chosen config path
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	return v.MergeConfig(f)
+}
+
+// LoadConfig reads config.yaml (the single place for defaults), merges the optional
+// local override file config.local.yaml next to it (or LocalConfigEnv) and lets
+// environment variables override any key of both. The env name is the key path in upper case with dots
 // replaced by underscores, e.g. ollama.model -> OLLAMA_MODEL,
 // scrapers.jobsch.base_url -> SCRAPERS_JOBSCH_BASE_URL. Empty env variables are
 // ignored, so the YAML value stays in effect.
@@ -131,8 +178,12 @@ func LoadConfig() (*Config, error) {
 	if err := v.ReadInConfig(); err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
+	localFile, err := mergeLocalConfig(v)
+	if err != nil {
+		return nil, err
+	}
 
-	config := &Config{}
+	config := &Config{LocalConfigFile: localFile}
 
 	config.MongoDB.URI = v.GetString("mongodb.uri")
 	config.MongoDB.Database = v.GetString("mongodb.database")
@@ -198,7 +249,7 @@ func LoadConfig() (*Config, error) {
 	if err := loadLLMLimits(v, "ollama", &config.Ollama.Timeout, &config.Ollama.Concurrency); err != nil {
 		return nil, err
 	}
-	keepAlive, err := loadKeepAlive(v)
+	keepAlive, err := loadKeepAlive(v, localFile)
 	if err != nil {
 		return nil, err
 	}
@@ -377,7 +428,8 @@ const KeepAliveEnv = "JOBSCRAPER_OLLAMA_KEEP_ALIVE"
 // never from OLLAMA_KEEP_ALIVE. Ollama semantics: "-1" keeps the model loaded for good,
 // "0" unloads it after each request, otherwise a duration with unit (>= 1s). Empty =
 // not sent (the server default applies). The result is normalised ("30m" -> "30m0s").
-func loadKeepAlive(v *viper.Viper) (string, error) {
+// localFile is the merged local override file, if any.
+func loadKeepAlive(v *viper.Viper, localFile string) (string, error) {
 	raw := strings.TrimSpace(os.Getenv(KeepAliveEnv))
 	source := KeepAliveEnv
 	if raw == "" {
@@ -386,6 +438,12 @@ func loadKeepAlive(v *viper.Viper) (string, error) {
 		file.SetConfigFile(v.ConfigFileUsed())
 		if err := file.ReadInConfig(); err != nil {
 			return "", fmt.Errorf("read ollama.keep_alive: %w", err)
+		}
+		if localFile != "" {
+			file.SetConfigType("yaml")
+			if err := mergeFile(file, localFile); err != nil {
+				return "", fmt.Errorf("read ollama.keep_alive from %s: %w", localFile, err)
+			}
 		}
 		raw = strings.TrimSpace(file.GetString("ollama.keep_alive"))
 		source = "ollama.keep_alive"
