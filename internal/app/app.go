@@ -70,9 +70,7 @@ func New(ctx context.Context) (*App, error) {
 		return fail(apperrors.NewBaseError(apperrors.ErrCodeInitialization, "Failed to initialize scheduler", err))
 	}
 
-	jobStatsService := services.NewJobStatisticsService(storage)
-
-	apiHandler := api.NewAPI(scrapers, storage, processor, scraperService, jobStatsService, api.Options{
+	apiHandler := api.NewAPI(scrapers, storage, processor, scraperService, services.NewStatsServices(storage), api.Options{
 		Token:          cfg.API.Token,
 		ScraperConfigs: cfg.Scrapers,
 	})

@@ -51,7 +51,7 @@ func TestCountJobsByLocation(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := &aggStorage{result: tt.result}
-			got, err := NewJobStatisticsService(st).CountJobsByLocation(context.Background(), []string{"bern"})
+			got, err := NewJobStatsService(st).CountJobsByLocation(context.Background(), []string{"bern"})
 			if err != nil || got != tt.want {
 				t.Fatalf("got %d, %v; want %d", got, err, tt.want)
 			}
