@@ -28,6 +28,7 @@ func (s *ScraperService) beginRun(ctx context.Context, key string, pages int) (c
 	if err := s.reserve(key); err != nil {
 		return nil, nil, nil, err
 	}
+	parent := ctx // the caller's context, for the new-jobs handler after the run
 	started := false
 	defer func() {
 		if !started {
@@ -101,6 +102,7 @@ func (s *ScraperService) beginRun(ctx context.Context, key string, pages int) (c
 		delete(s.running, key)
 		s.last[key] = status
 		s.mu.Unlock()
+		s.notifyNewJobs(parent, key, counters)
 		s.runs.Done()
 	}, nil
 }

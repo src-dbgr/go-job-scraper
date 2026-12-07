@@ -384,7 +384,7 @@ func startMongo(ctx context.Context, t *testing.T) string {
 // writeTestConfig writes a config.yaml that only knows the fake jobsch portal and the fake LLM.
 // The relevant environment variables are pinned as well, because viper's AutomaticEnv would
 // otherwise let values from the developer's shell override the file.
-func writeTestConfig(t *testing.T, mongoURI, upstreamURL string, apiPort, promPort int) {
+func writeTestConfig(t *testing.T, mongoURI, upstreamURL string, apiPort, promPort int, extraYAML ...string) {
 	t.Helper()
 	t.Setenv("JOBSCRAPER_PROMPT_PATH", filepath.Join("..", "..", "prompts"))
 	dir := t.TempDir()
@@ -422,6 +422,7 @@ openai:
   max_tokens: 1024
   top_p: 1
 `, apiPort, mongoURI, portalURL, filepath.Join(dir, "job_scraper.log"), promPort, llmURL)
+	cfg += strings.Join(extraYAML, "\n")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfg), 0o600))
 
 	t.Setenv("JOBSCRAPER_CONFIG_PATH", dir)

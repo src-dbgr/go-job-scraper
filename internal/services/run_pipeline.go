@@ -253,6 +253,7 @@ func (s *ScraperService) processJob(
 
 	markKnown(mu, existingURLs, job.URL)
 	c.count(&c.saved, resultSaved)
+	c.savedList.add(processedJob)
 	s.saveSource(ctx, job, c.key)
 
 	log.Info().

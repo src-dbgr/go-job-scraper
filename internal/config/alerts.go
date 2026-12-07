@@ -2,10 +2,14 @@ package config
 
 import (
 	"fmt"
+	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"job-scraper/internal/models"
 	"job-scraper/internal/parser"
@@ -45,9 +49,147 @@ type AlertProfile struct {
 }
 
 // AlertsConfig configures the job alerts. Without profiles or without a channel no
-// alert is sent.
+// alert is sent (see Enabled).
 type AlertsConfig struct {
 	Profiles []AlertProfile
+	// MaxItems is the number of jobs listed in one message; more are summed up as
+	// "and N more".
+	MaxItems int
+	// Timeout bounds one HTTP attempt, MaxAttempts the attempts per message and channel
+	// (retried: network errors, 429 and 5xx).
+	Timeout     time.Duration
+	MaxAttempts int
+	Ntfy        NtfyConfig
+	Webhook     WebhookConfig
+}
+
+// NtfyConfig is the ntfy channel (https://ntfy.sh or a self-hosted, compatible
+// server); enabled if Topic is set.
+type NtfyConfig struct {
+	URL   string // server base URL, e.g. https://ntfy.sh
+	Topic string
+	// Token is sent as "Authorization: Bearer <token>"; only from NtfyTokenEnv.
+	Token string
+}
+
+// WebhookConfig is the generic webhook channel (JSON POST); enabled if URL is set.
+type WebhookConfig struct {
+	URL string
+	// SecretHeader carries Secret on every request; Secret only from WebhookSecretEnv
+	// (empty = no header).
+	SecretHeader string
+	Secret       string
+}
+
+// Enabled reports whether alerts can be sent: at least one profile and one channel.
+func (a AlertsConfig) Enabled() bool {
+	return len(a.Profiles) > 0 && a.HasChannel()
+}
+
+// HasChannel reports whether a channel is configured.
+func (a AlertsConfig) HasChannel() bool {
+	return a.Ntfy.Topic != "" || a.Webhook.URL != ""
+}
+
+// Secrets of the alert channels are read from these variables only, never from the
+// config file.
+const (
+	NtfyTokenEnv     = "ALERTS_NTFY_TOKEN"     // #nosec G101 -- the name of a variable, no credential
+	WebhookSecretEnv = "ALERTS_WEBHOOK_SECRET" // #nosec G101 -- the name of a variable, no credential
+)
+
+// Fallbacks for a config file without the keys; the defaults live in
+// configs/config.yaml and match these.
+const (
+	DefaultAlertMaxItems    = 10
+	DefaultAlertTimeout     = 10 * time.Second
+	DefaultAlertMaxAttempts = 3
+	DefaultWebhookHeader    = "X-Job-Scraper-Secret"
+	maxAlertMaxItems        = 50
+)
+
+var (
+	ntfyTopicRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	headerNameRe = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
+)
+
+// loadAlerts reads alerts.*; scrapers are the configured scraper keys.
+func loadAlerts(v *viper.Viper, scrapers map[string]*ScraperConfig) (AlertsConfig, error) {
+	var a AlertsConfig
+	var err error
+	if a.Profiles, err = loadAlertProfiles(v, scrapers); err != nil {
+		return a, err
+	}
+	for _, key := range []string{"alerts.ntfy.token", "alerts.webhook.secret"} {
+		if v.InConfig(key) {
+			return a, fmt.Errorf("%s must not be in the config file; set %s or %s instead", key, NtfyTokenEnv, WebhookSecretEnv)
+		}
+	}
+
+	a.MaxItems = DefaultAlertMaxItems
+	if raw := strings.TrimSpace(v.GetString("alerts.max_items")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > maxAlertMaxItems {
+			return a, fmt.Errorf("alerts.max_items must be an integer between 1 and %d, got %q", maxAlertMaxItems, raw)
+		}
+		a.MaxItems = n
+	}
+	if a.Timeout, err = durationKey(v, "alerts.timeout", time.Second, false); err != nil {
+		return a, err
+	}
+	if a.Timeout == 0 {
+		a.Timeout = DefaultAlertTimeout
+	}
+	a.MaxAttempts = DefaultAlertMaxAttempts
+	if raw := strings.TrimSpace(v.GetString("alerts.max_attempts")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 10 {
+			return a, fmt.Errorf("alerts.max_attempts must be an integer between 1 and 10, got %q", raw)
+		}
+		a.MaxAttempts = n
+	}
+
+	a.Ntfy = NtfyConfig{
+		URL:   strings.TrimRight(strings.TrimSpace(v.GetString("alerts.ntfy.url")), "/"),
+		Topic: strings.TrimSpace(v.GetString("alerts.ntfy.topic")),
+		Token: strings.TrimSpace(os.Getenv(NtfyTokenEnv)),
+	}
+	if a.Ntfy.Topic != "" {
+		if !ntfyTopicRe.MatchString(a.Ntfy.Topic) {
+			return a, fmt.Errorf("alerts.ntfy.topic must be 1-64 letters, digits, '_' or '-'")
+		}
+		if err := checkHTTPURL("alerts.ntfy.url", a.Ntfy.URL); err != nil {
+			return a, err
+		}
+	}
+
+	a.Webhook = WebhookConfig{
+		URL:          strings.TrimSpace(v.GetString("alerts.webhook.url")),
+		SecretHeader: strings.TrimSpace(v.GetString("alerts.webhook.secret_header")),
+		Secret:       strings.TrimSpace(os.Getenv(WebhookSecretEnv)),
+	}
+	if a.Webhook.SecretHeader == "" {
+		a.Webhook.SecretHeader = DefaultWebhookHeader
+	}
+	if a.Webhook.URL != "" {
+		if err := checkHTTPURL("alerts.webhook.url", a.Webhook.URL); err != nil {
+			return a, err
+		}
+		if !headerNameRe.MatchString(a.Webhook.SecretHeader) {
+			return a, fmt.Errorf("alerts.webhook.secret_header %q is no valid header name", a.Webhook.SecretHeader)
+		}
+	}
+	return a, nil
+}
+
+// checkHTTPURL requires an absolute http(s) URL with a host. The URL is not echoed: it
+// may carry a secret.
+func checkHTTPURL(key, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%s must be an absolute http(s) URL", key)
+	}
+	return nil
 }
 
 // Bounds of the profile values.

@@ -137,6 +137,22 @@ ollama:
 # Every list matches if any entry matches, except mustSkills (all required); an omitted
 # key does not filter. Unknown categories, workModel values or keys are a config error.
 alerts:
+  # Jobs listed per message; more are summed up as "and N more". 1..50
+  max_items: 10        # override with ALERTS_MAX_ITEMS
+  timeout: 10s         # per HTTP attempt, >= 1s
+  max_attempts: 3      # 1..10; network errors, 429 and 5xx are retried, other 4xx not
+  # Channels: none set = no alert is sent. Every profile goes to every channel.
+  ntfy:
+    url: https://ntfy.sh  # or a self-hosted ntfy server (ALERTS_NTFY_URL)
+    # Empty = ntfy off. Topics without access control can be read by anyone who knows
+    # the name: use a long random name or a protected topic with a token. Prefer
+    # setting it via ALERTS_NTFY_TOPIC. The token only via ALERTS_NTFY_TOKEN (Bearer).
+    topic: ""
+  webhook:
+    # JSON POST to this URL; empty = off. Override with ALERTS_WEBHOOK_URL.
+    url: ""
+    # Header that carries ALERTS_WEBHOOK_SECRET (env only); no secret = no header.
+    secret_header: X-Job-Scraper-Secret
   profiles: []
   # Example (see README, "Job alerts"):
   # profiles:

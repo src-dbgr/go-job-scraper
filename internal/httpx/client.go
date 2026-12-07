@@ -46,6 +46,9 @@ type Options struct {
 	RequestDelay  time.Duration // minimum gap between requests of this client
 	Name          string        // for log lines, e.g. the scraper key
 	Transport     http.RoundTripper
+	// RetryServerErrors retries every 5xx status, not only 502, 503 and 504 (for
+	// receivers such as webhooks, where a 500 is usually transient too).
+	RetryServerErrors bool
 }
 
 // Client sends requests with identification headers, retries and a request delay.
@@ -58,6 +61,7 @@ type Client struct {
 	maxRetryAfter time.Duration
 	name          string
 	limiter       *limiter
+	retryAll5xx   bool
 }
 
 // StatusError reports a retryable status that persisted through all attempts.
@@ -112,6 +116,7 @@ func New(opts Options) *Client {
 		maxRetryAfter: opts.MaxRetryAfter,
 		name:          opts.Name,
 		limiter:       &limiter{delay: opts.RequestDelay},
+		retryAll5xx:   opts.RetryServerErrors,
 	}
 }
 
@@ -152,7 +157,7 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 			if last {
 				return nil, err
 			}
-		case !retryableStatus(resp.StatusCode):
+		case !c.retryable(resp.StatusCode):
 			return resp, nil
 		default:
 			drain(resp)
@@ -233,6 +238,11 @@ func parseRetryAfter(v string, limit time.Duration) (time.Duration, bool) {
 		return min(max(time.Until(t), 0), limit), true
 	}
 	return 0, false
+}
+
+// retryable reports whether status code is retried by c.
+func (c *Client) retryable(code int) bool {
+	return retryableStatus(code) || (c.retryAll5xx && code >= 500 && code <= 599)
 }
 
 func retryableStatus(code int) bool {
