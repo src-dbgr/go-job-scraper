@@ -10,7 +10,6 @@ import (
 	"job-scraper/internal/storage"
 
 	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 )
 
@@ -554,7 +553,7 @@ func (s *JobStatisticsService) getSkillFrequencyPerDay(skill, skillField string)
 				Key: skillField,
 				Value: bson.D{{
 					Key:   "$regex",
-					Value: primitive.Regex{Pattern: "^" + skill + "$", Options: "i"},
+					Value: exactMatchRegex(skill),
 				}},
 			}},
 		}},

@@ -7,7 +7,6 @@ import (
 	"job-scraper/internal/models"
 
 	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 )
 
@@ -320,7 +319,7 @@ func (s *JobStatisticsService) GetDevMustSkillFrequencyPerDay(skill string) ([]b
 		{{Key: "$match", Value: bson.D{
 			{Key: "jobCategories", Value: bson.D{{Key: "$in", Value: models.DevFocusCategories}}},
 			{Key: "mustSkills", Value: bson.D{{
-				Key: "$regex", Value: primitive.Regex{Pattern: "^" + skill + "$", Options: "i"},
+				Key: "$regex", Value: exactMatchRegex(skill),
 			}}},
 			{Key: "postingDate", Value: bson.D{{Key: "$ne", Value: nil}}},
 		}}},
