@@ -235,16 +235,26 @@ func TestScheduledRunSkippedWhileRunning(t *testing.T) {
 	}
 }
 
-// heldLock reports a maintenance lock held by a reprocess command.
+// heldLock is a storage.Locker whose maintenance lock is held by a reprocess command.
 type heldLock struct{}
 
-func (heldLock) MaintenanceLockHolder(context.Context) (*storage.MaintenanceLock, error) {
-	return &storage.MaintenanceLock{Owner: "job-scraper reprocess", ExpiresAt: time.Now().Add(time.Minute)}, nil
+func (heldLock) ActiveLocks(_ context.Context, id string) ([]storage.Lock, error) {
+	if id != storage.MaintenanceLockID {
+		return nil, nil
+	}
+	return []storage.Lock{{ID: id, Owner: "job-scraper reprocess", ExpiresAt: time.Now().Add(time.Minute)}}, nil
 }
+func (heldLock) AcquireLock(context.Context, string, string, time.Duration) (bool, *storage.Lock, error) {
+	return true, nil, nil
+}
+func (heldLock) RenewLock(context.Context, string, string, time.Duration) (bool, error) {
+	return true, nil
+}
+func (heldLock) ReleaseLock(context.Context, string, string) error { return nil }
 
 // A scheduled run is skipped (not failed) while a maintenance command holds the lock.
 func TestScheduledRunSkippedDuringMaintenance(t *testing.T) {
-	svc := services.NewScraperService(context.Background(), fakeStorage{}, nil, 0, services.WithMaintenanceLock(heldLock{}))
+	svc := services.NewScraperService(context.Background(), fakeStorage{}, nil, 0, services.WithLocks(heldLock{}))
 	scr := &blockingScraper{started: make(chan struct{}, 1), ended: make(chan error, 1)}
 	s := newTestScheduler(svc, scr)
 

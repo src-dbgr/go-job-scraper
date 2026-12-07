@@ -175,20 +175,71 @@ func (d *MetricsDecorator) SaveJobSource(ctx context.Context, src models.JobSour
 	return err
 }
 
-// MaintenanceLockHolder forwards to the wrapped storage if it keeps the maintenance lock
-// (see storage.MaintenanceLockReader); otherwise the lock is always free.
-func (d *MetricsDecorator) MaintenanceLockHolder(ctx context.Context) (*storage.MaintenanceLock, error) {
-	reader, ok := d.storage.(storage.MaintenanceLockReader)
+// errNoLocks is returned by the lock methods if the wrapped storage keeps no locks.
+var errNoLocks = errors.New("storage keeps no locks")
+
+func (d *MetricsDecorator) locker() (storage.Locker, error) {
+	l, ok := d.storage.(storage.Locker)
 	if !ok {
-		return nil, nil
+		return nil, errNoLocks
 	}
-	start := time.Now()
-	lock, err := reader.MaintenanceLockHolder(ctx)
+	return l, nil
+}
+
+// observeLock records one lock operation.
+func observeLock(op string, start time.Time, err error) {
 	status := "success"
 	if err != nil {
 		status = "error"
 	}
-	domains.DBOperationDuration.WithLabelValues("maintenance_lock_holder", status).Observe(time.Since(start).Seconds())
-	domains.DBOperationsTotal.WithLabelValues("maintenance_lock_holder", status).Inc()
-	return lock, err
+	domains.DBOperationDuration.WithLabelValues(op, status).Observe(time.Since(start).Seconds())
+	domains.DBOperationsTotal.WithLabelValues(op, status).Inc()
+}
+
+// ActiveLocks forwards to the wrapped storage (see storage.LockReader).
+func (d *MetricsDecorator) ActiveLocks(ctx context.Context, id string) ([]storage.Lock, error) {
+	l, err := d.locker()
+	if err != nil {
+		return nil, err
+	}
+	start := time.Now()
+	locks, err := l.ActiveLocks(ctx, id)
+	observeLock("active_locks", start, err)
+	return locks, err
+}
+
+// AcquireLock forwards to the wrapped storage (see storage.Locker).
+func (d *MetricsDecorator) AcquireLock(ctx context.Context, id, owner string, ttl time.Duration) (bool, *storage.Lock, error) {
+	l, err := d.locker()
+	if err != nil {
+		return false, nil, err
+	}
+	start := time.Now()
+	ok, holder, err := l.AcquireLock(ctx, id, owner, ttl)
+	observeLock("acquire_lock", start, err)
+	return ok, holder, err
+}
+
+// RenewLock forwards to the wrapped storage (see storage.Locker).
+func (d *MetricsDecorator) RenewLock(ctx context.Context, id, owner string, ttl time.Duration) (bool, error) {
+	l, err := d.locker()
+	if err != nil {
+		return false, err
+	}
+	start := time.Now()
+	ok, err := l.RenewLock(ctx, id, owner, ttl)
+	observeLock("renew_lock", start, err)
+	return ok, err
+}
+
+// ReleaseLock forwards to the wrapped storage (see storage.Locker).
+func (d *MetricsDecorator) ReleaseLock(ctx context.Context, id, owner string) error {
+	l, err := d.locker()
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	err = l.ReleaseLock(ctx, id, owner)
+	observeLock("release_lock", start, err)
+	return err
 }

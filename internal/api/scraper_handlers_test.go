@@ -409,17 +409,27 @@ func TestRunResultLogLevel(t *testing.T) {
 	}
 }
 
-// maintenanceLock reports a maintenance lock held by a reprocess command.
+// maintenanceLock is a storage.Locker whose maintenance lock is held by reprocess.
 type maintenanceLock struct{}
 
-func (maintenanceLock) MaintenanceLockHolder(context.Context) (*storage.MaintenanceLock, error) {
-	return &storage.MaintenanceLock{Owner: "job-scraper reprocess on host", ExpiresAt: time.Now().Add(time.Minute)}, nil
+func (maintenanceLock) ActiveLocks(_ context.Context, id string) ([]storage.Lock, error) {
+	if id != storage.MaintenanceLockID {
+		return nil, nil
+	}
+	return []storage.Lock{{ID: id, Owner: "job-scraper reprocess on host", ExpiresAt: time.Now().Add(time.Minute)}}, nil
 }
+func (maintenanceLock) AcquireLock(context.Context, string, string, time.Duration) (bool, *storage.Lock, error) {
+	return true, nil, nil
+}
+func (maintenanceLock) RenewLock(context.Context, string, string, time.Duration) (bool, error) {
+	return true, nil
+}
+func (maintenanceLock) ReleaseLock(context.Context, string, string) error { return nil }
 
 func TestScrapeConflictDuringMaintenance(t *testing.T) {
 	a := newGateScraper("a", 1)
 	svc := services.NewScraperService(context.Background(), &runStorage{}, passProcessor{}, 0,
-		services.WithMaintenanceLock(maintenanceLock{}))
+		services.WithLocks(maintenanceLock{}))
 	api := NewAPI(map[string]scraper.Scraper{"a": a}, &runStorage{}, passProcessor{}, svc, nil,
 		Options{ScraperConfigs: map[string]*config.ScraperConfig{"a": {DefaultPages: 1, MaxPages: 1}}})
 	env := &scrapeEnv{api: api, svc: svc}

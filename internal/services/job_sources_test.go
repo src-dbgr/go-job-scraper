@@ -135,21 +135,71 @@ func TestSourceIsSavedAfterCancel(t *testing.T) {
 	}
 }
 
-// fixedLock is a storage.MaintenanceLockReader with a fixed answer.
-type fixedLock struct {
-	lock *storage.MaintenanceLock
-	err  error
+// fakeLocks is a storage.Locker: a fixed maintenance lock (or read error) and leases
+// that are recorded.
+type fakeLocks struct {
+	maintenance *storage.Lock
+	readErr     error
+	acquireErr  error
+
+	mu       sync.Mutex
+	leases   map[string]string // held leases: id -> owner
+	acquired []string
 }
 
-func (f fixedLock) MaintenanceLockHolder(context.Context) (*storage.MaintenanceLock, error) {
-	return f.lock, f.err
+func (f *fakeLocks) ActiveLocks(_ context.Context, id string) ([]storage.Lock, error) {
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
+	if id == storage.MaintenanceLockID && f.maintenance != nil {
+		return []storage.Lock{*f.maintenance}, nil
+	}
+	return nil, nil
+}
+
+func (f *fakeLocks) AcquireLock(_ context.Context, id, owner string, _ time.Duration) (bool, *storage.Lock, error) {
+	if f.acquireErr != nil {
+		return false, nil, f.acquireErr
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.leases == nil {
+		f.leases = map[string]string{}
+	}
+	f.leases[id] = owner
+	f.acquired = append(f.acquired, id)
+	return true, nil, nil
+}
+
+func (f *fakeLocks) RenewLock(context.Context, string, string, time.Duration) (bool, error) {
+	return true, nil
+}
+
+func (f *fakeLocks) ReleaseLock(_ context.Context, id, owner string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.leases[id] == owner {
+		delete(f.leases, id)
+	}
+	return nil
+}
+
+func (f *fakeLocks) held() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.leases)
+}
+
+func heldMaintenance() *fakeLocks {
+	return &fakeLocks{maintenance: &storage.Lock{ID: storage.MaintenanceLockID,
+		Owner: "job-scraper reprocess on host", ExpiresAt: time.Now().Add(time.Minute)}}
 }
 
 func TestRunsDoNotStartDuringMaintenance(t *testing.T) {
-	held := fixedLock{lock: &storage.MaintenanceLock{Owner: "job-scraper reprocess on host", ExpiresAt: time.Now().Add(time.Minute)}}
+	locks := heldMaintenance()
 	store := &fakeStorage{}
 	svc := NewScraperService(context.Background(), store, &summarizingProcessor{*newScriptedProcessor()}, 0,
-		WithMaintenanceLock(held))
+		WithLocks(locks))
 	scr := &rawScraper{accountingScraper{outcomes: []string{outcomeOK}}}
 
 	_, err := svc.ExecuteScraping(context.Background(), "jobsch", scr, 1)
@@ -162,17 +212,65 @@ func TestRunsDoNotStartDuringMaintenance(t *testing.T) {
 	if store.saved.Load() != 0 || len(svc.Statuses()) != 0 {
 		t.Errorf("a run started during maintenance: saved %d, statuses %v", store.saved.Load(), svc.Statuses())
 	}
-
-	// A lock that cannot be read does not block scraping.
-	svc = NewScraperService(context.Background(), store, &summarizingProcessor{*newScriptedProcessor()}, 0,
-		WithMaintenanceLock(fixedLock{err: errors.New("mongo down")}))
-	if _, err := svc.ExecuteScraping(context.Background(), "jobsch", scr, 1); err != nil {
-		t.Fatalf("unreadable lock: %v", err)
+	if locks.held() != 0 {
+		t.Errorf("a refused run kept its lease: %v", locks.leases)
 	}
-	// A free lock neither.
-	svc = NewScraperService(context.Background(), store, &summarizingProcessor{*newScriptedProcessor()}, 0,
-		WithMaintenanceLock(fixedLock{}))
-	if _, err := svc.ExecuteScraping(context.Background(), "jobsch", scr, 1); err != nil {
-		t.Fatalf("free lock: %v", err)
+
+	// Unreadable or unwritable locks do not block scraping (fail-open).
+	for _, l := range []*fakeLocks{{readErr: errors.New("mongo down")}, {acquireErr: errors.New("mongo down")}, {}} {
+		svc = NewScraperService(context.Background(), store, &summarizingProcessor{*newScriptedProcessor()}, 0, WithLocks(l))
+		if _, err := svc.ExecuteScraping(context.Background(), "jobsch", scr, 1); err != nil {
+			t.Fatalf("locks %+v: %v", l, err)
+		}
 	}
 }
+
+// Shutdown wins over maintenance: the API must answer 503, not 409.
+func TestShutdownIsReportedBeforeMaintenance(t *testing.T) {
+	svc := NewScraperService(context.Background(), &fakeStorage{}, &summarizingProcessor{*newScriptedProcessor()}, 0,
+		WithLocks(heldMaintenance()))
+	if err := svc.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, err := svc.StartScraping(context.Background(), "jobsch", &rawScraper{accountingScraper{outcomes: []string{outcomeOK}}}, 1)
+	if !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("err = %v, want ErrShuttingDown", err)
+	}
+}
+
+// A run holds the lease scrape:<key> while it goes on and gives it back at its end,
+// also when it panics.
+func TestRunHoldsScrapeLease(t *testing.T) {
+	locks := &fakeLocks{}
+	proc := newScriptedProcessor()
+	svc := NewScraperService(context.Background(), &fakeStorage{}, proc, 0, WithLocks(locks))
+
+	wait, err := svc.StartScraping(context.Background(), "jobsch", &accountingScraper{outcomes: []string{outcomeBlocked}}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-proc.blocked
+	locks.mu.Lock()
+	owner := locks.leases[storage.ScrapeLockPrefix+"jobsch"]
+	locks.mu.Unlock()
+	if !strings.Contains(owner, "scrape jobsch") {
+		t.Fatalf("no lease while the run goes on: %v", locks.leases)
+	}
+	close(proc.gate)
+	if _, err := wait(); err != nil {
+		t.Fatal(err)
+	}
+	if locks.held() != 0 {
+		t.Errorf("lease kept after the run: %v", locks.leases)
+	}
+
+	svc = NewScraperService(context.Background(), &fakeStorage{}, panicProcessor{}, 0, WithLocks(locks))
+	_, _ = svc.ExecuteScraping(context.Background(), "jobsch", &accountingScraper{outcomes: []string{outcomeOK}}, 1)
+	if locks.held() != 0 {
+		t.Errorf("lease kept after a panic: %v", locks.leases)
+	}
+}
+
+type panicProcessor struct{}
+
+func (panicProcessor) Process(context.Context, models.Job) (models.Job, error) { panic("boom") }
