@@ -81,6 +81,9 @@ type ScraperService struct {
 	storage   storage.Storage
 	processor processor.JobProcessor
 	workers   int
+	// sources keeps the source data of every saved job (nil = not kept); see
+	// WithSourceStore.
+	sources storage.SourceStore
 
 	// base is the app-wide context; every run is cancelled when it ends or Shutdown is called.
 	base       context.Context
@@ -119,6 +122,13 @@ func WithFailureThreshold(threshold float64, minJobs int) Option {
 		s.failureMinJobs = int64(max(minJobs, 1))
 		s.checkFailures = true
 	}
+}
+
+// WithSourceStore makes the service store the scraped source data of every job it saves
+// (models.JobSource), so that the job can be processed again later without fetching it
+// from the portal. A failure to store it is logged; the saved job stays.
+func WithSourceStore(store storage.SourceStore) Option {
+	return func(s *ScraperService) { s.sources = store }
 }
 
 // ScrapingResult repräsentiert das Ergebnis eines Scraping-Durchlaufs

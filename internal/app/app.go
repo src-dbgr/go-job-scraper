@@ -38,7 +38,7 @@ func New(ctx context.Context) (*App, error) {
 
 	initLogger(cfg)
 
-	storage, err := initStorage(ctx, cfg)
+	store, err := initStorage(ctx, cfg)
 	if err != nil {
 		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "Failed to initialize storage", err)
 	}
@@ -48,14 +48,14 @@ func New(ctx context.Context) (*App, error) {
 	fail := func(err error) (*App, error) {
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storageShutdownTimeout)
 		defer cancel()
-		if closeErr := storage.Close(closeCtx); closeErr != nil {
+		if closeErr := store.Close(closeCtx); closeErr != nil {
 			log.Error().Err(closeErr).Msg("Failed to close storage after failed initialization")
 		}
 		return nil, err
 	}
 
 	scrapers := initScrapers(cfg)
-	initMetrics(ctx, storage)
+	initMetrics(ctx, store)
 
 	// Initialise the processor from the configuration
 	processor, err := initProcessor(cfg)
@@ -63,22 +63,27 @@ func New(ctx context.Context) (*App, error) {
 		return fail(apperrors.NewBaseError(apperrors.ErrCodeProcessing, "Failed to initialize processor", err))
 	}
 
-	scraperService := services.NewScraperService(ctx, storage, processor, cfg.ScrapeRunTimeout,
-		services.WithFailureThreshold(cfg.ScrapeFailureThreshold, cfg.ScrapeFailureMinJobs))
+	serviceOpts := []services.Option{
+		services.WithFailureThreshold(cfg.ScrapeFailureThreshold, cfg.ScrapeFailureMinJobs),
+	}
+	if sources, ok := store.(storage.SourceStore); ok {
+		serviceOpts = append(serviceOpts, services.WithSourceStore(sources))
+	}
+	scraperService := services.NewScraperService(ctx, store, processor, cfg.ScrapeRunTimeout, serviceOpts...)
 
 	sched, err := initScheduler(ctx, scraperService, scrapers, cfg)
 	if err != nil {
 		return fail(apperrors.NewBaseError(apperrors.ErrCodeInitialization, "Failed to initialize scheduler", err))
 	}
 
-	apiHandler := api.NewAPI(scrapers, storage, processor, scraperService, services.NewStatsServices(storage), api.Options{
+	apiHandler := api.NewAPI(scrapers, store, processor, scraperService, services.NewStatsServices(store), api.Options{
 		Token:          cfg.API.Token,
 		ScraperConfigs: cfg.Scrapers,
 	})
 
 	return &App{
 		cfg:            cfg,
-		storage:        storage,
+		storage:        store,
 		scheduler:      sched,
 		processor:      processor,
 		scraperService: scraperService,
