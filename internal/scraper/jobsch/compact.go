@@ -38,17 +38,30 @@ func CompactDetail(body []byte) []byte {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 }
 
-// hasVisibleText reports whether the HTML fragment s contains text outside of tags.
+// hasVisibleText reports whether the HTML fragment s contains text outside of tags,
+// not counting script and style content (which the LLM input drops as well).
 func hasVisibleText(s string) bool {
 	z := html.NewTokenizer(strings.NewReader(s))
+	hidden := 0
 	for {
 		switch z.Next() {
 		case html.ErrorToken:
 			return false
+		case html.StartTagToken:
+			if name, _ := z.TagName(); invisibleElements[string(name)] {
+				hidden++
+			}
+		case html.EndTagToken:
+			if name, _ := z.TagName(); invisibleElements[string(name)] && hidden > 0 {
+				hidden--
+			}
 		case html.TextToken:
-			if strings.TrimSpace(string(z.Text())) != "" {
+			if hidden == 0 && strings.TrimSpace(string(z.Text())) != "" {
 				return true
 			}
 		}
 	}
 }
+
+// invisibleElements hold no posting text.
+var invisibleElements = map[string]bool{"script": true, "style": true, "noscript": true, "template": true, "head": true}
