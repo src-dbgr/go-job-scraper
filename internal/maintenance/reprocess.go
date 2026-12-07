@@ -1,18 +1,22 @@
 package maintenance
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"job-scraper/internal/models"
 	"job-scraper/internal/processor"
+	"job-scraper/internal/scraper/jobsch"
 	"job-scraper/internal/storage"
 
 	"github.com/rs/zerolog/log"
@@ -30,21 +34,32 @@ type ReprocessStore interface {
 	UpdateJobFields(ctx context.Context, id primitive.ObjectID, match, set bson.D) (matched bool, err error)
 }
 
+// defaultPreviewLimit is the number of jobs a preview processes without --limit.
+const defaultPreviewLimit = 5
+
 // ReprocessOptions configure Reprocess.
 type ReprocessOptions struct {
-	DryRun  bool      // only count the candidates; no LLM call, nothing written
-	Limit   int64     // at most this many sources, newest first; 0 = all
-	Since   time.Time // only sources fetched at or after Since; zero = all
-	Scraper string    // only sources of this scraper key (e.g. jobsch); empty = all
+	DryRun bool // only count the candidates; no LLM call, nothing written
+	// Preview processes the jobs with the LLM but writes nothing; it prints the field
+	// changes per job. Without Limit it processes defaultPreviewLimit jobs.
+	Preview bool
+	// AllowEmpty lets an empty result value (empty string, 0, empty list, zero time)
+	// replace a non-empty stored one; by default the stored value is kept.
+	AllowEmpty bool
+	Limit      int64     // at most this many sources, newest first; 0 = all
+	Since      time.Time // only sources fetched at or after Since; zero = all
+	Scraper    string    // only sources of this scraper key (e.g. jobsch); empty = all
 }
 
-// ReprocessResult sums up a reprocess run. Candidates = OK + Skipped + Failed + NotDone.
+// ReprocessResult sums up a reprocess run. The counts add up to Candidates.
 type ReprocessResult struct {
-	Candidates int64
-	OK         int64 // processed again and updated
-	Skipped    int64 // left unchanged: the LLM marked the job not relevant, or no job or source is stored
-	Failed     int64 // LLM, parse or storage error; the job is left unchanged
-	NotDone    int64 // not processed because the run was interrupted
+	Candidates  int64
+	Updated     int64 // processed again and written (in a preview: would be written)
+	Unchanged   int64 // processed again, nothing to write
+	NotRelevant int64 // left unchanged: the LLM now marks the job as not relevant
+	Missing     int64 // left unchanged: job or source data no longer stored
+	Failed      int64 // LLM, parse or storage error; the job is left unchanged
+	NotDone     int64 // not processed because the run was interrupted
 }
 
 // ErrJobsFailed is returned by Normalize and Reprocess when at least one job failed.
@@ -55,44 +70,121 @@ type concurrencyLimiter interface {
 	Concurrency() int
 }
 
-// keptFields are the job fields Reprocess never overwrites: the identity of the job.
+// keptFields are the job fields Reprocess never writes: the identity of the job.
 var keptFields = map[string]bool{"_id": true, "url": true, "link": true}
 
-// structuredFields returns every stored field of job except keptFields, as a $set that
-// replaces the processed result in full (also fields that are empty now).
-func structuredFields(job models.Job) bson.D {
-	v := reflect.ValueOf(job)
-	t := v.Type()
-	set := make(bson.D, 0, t.NumField())
+// reprocessedFields are the job fields Reprocess writes: everything the processor
+// derives from the source data. A field added to models.Job must be put here or in
+// keptFields (a test enforces it); fields of the stored document outside both lists are
+// never touched.
+var reprocessedFields = []string{
+	"title", "sourceTitle", "description", "company", "location", "employmentType",
+	"postingDate", "expirationDate", "isActive", "jobCategories", "mustSkills",
+	"optionalSkills", "salary", "yearsOfExperience", "educationLevel", "benefits",
+	"companySize", "workCulture", "remote", "workModel", "languages",
+}
+
+// jobFieldIndex maps the BSON name of each stored models.Job field to its index.
+var jobFieldIndex = func() map[string]int {
+	t := reflect.TypeOf(models.Job{})
+	idx := make(map[string]int, t.NumField())
 	for i := 0; i < t.NumField(); i++ {
-		name, _, _ := strings.Cut(t.Field(i).Tag.Get("bson"), ",")
-		if name == "" || name == "-" || keptFields[name] {
+		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("bson"), ","); name != "" && name != "-" {
+			idx[name] = i
+		}
+	}
+	return idx
+}()
+
+// fieldValue returns the value of the job field stored as name.
+func fieldValue(job models.Job, name string) any {
+	return reflect.ValueOf(job).Field(jobFieldIndex[name]).Interface()
+}
+
+// isEmpty reports whether v is an empty value: "", 0, an empty list or the zero time.
+// A bool is never empty: false is a real answer.
+func isEmpty(v any) bool {
+	switch x := v.(type) {
+	case string:
+		return x == ""
+	case int:
+		return x == 0
+	case []string:
+		return len(x) == 0
+	case time.Time:
+		return x.IsZero()
+	}
+	return false
+}
+
+// sameValue compares two values of one job field; nil and empty lists are equal, times
+// are compared at the millisecond precision MongoDB stores.
+func sameValue(a, b any) bool {
+	switch x := a.(type) {
+	case []string:
+		y, _ := b.([]string)
+		return slices.Equal(x, y)
+	case time.Time:
+		y, _ := b.(time.Time)
+		return x.Truncate(time.Millisecond).Equal(y.Truncate(time.Millisecond))
+	}
+	return a == b
+}
+
+// reprocessChanges returns the fields of reprocessedFields that differ between the
+// stored job and the new result. Unless allowEmpty, an empty new value does not replace
+// a non-empty stored one; kept lists those fields.
+func reprocessChanges(stored, result models.Job, allowEmpty bool) (changes []fieldChange, kept []string) {
+	for _, name := range reprocessedFields {
+		before, after := fieldValue(stored, name), fieldValue(result, name)
+		if sameValue(before, after) {
 			continue
 		}
-		set = append(set, bson.E{Key: name, Value: v.Field(i).Interface()})
+		if !allowEmpty && isEmpty(after) && !isEmpty(before) {
+			kept = append(kept, name)
+			continue
+		}
+		changes = append(changes, fieldChange{name, before, after})
 	}
-	return set
+	return changes, kept
 }
 
 // jobOutcome is the result of reprocessing one job.
 type jobOutcome int
 
 const (
-	outcomeOK jobOutcome = iota
-	outcomeSkipped
+	outcomeUpdated jobOutcome = iota
+	outcomeUnchanged
+	outcomeNotRelevant
+	outcomeMissing
 	outcomeFailed
 	outcomeNotDone
 )
 
+// reprocessRun is one Reprocess call.
+type reprocessRun struct {
+	store ReprocessStore
+	proc  processor.JobProcessor
+	opts  ReprocessOptions
+
+	outMu sync.Mutex // guards out: workers print previews
+	out   io.Writer
+}
+
 // Reprocess runs the stored source data of the selected jobs through proc again, the
-// configured LLM processor with its request limit (concurrency) and metrics, and
-// overwrites the structured fields of each job with the new result; _id, url and link
-// stay. Jobs the LLM now marks as not relevant, and failed jobs, are left unchanged.
-// When ctx ends (SIGINT), no further job is started, jobs in flight are dropped and
-// the jobs updated so far stay updated; the summary is printed in any case. A dry run
-// only counts the candidates.
+// configured LLM processor with its request limit (concurrency) and metrics, and writes
+// the fields in reprocessedFields that changed; _id, url, link and any other field of
+// the stored document stay. Unless opts.AllowEmpty, an empty result value never
+// replaces a non-empty stored one. Jobs the LLM now marks as not relevant, and failed
+// jobs, are left unchanged. When ctx ends (SIGINT), no further job is started, jobs in
+// flight are dropped and the jobs updated so far stay updated; the summary is printed
+// in any case. A dry run only counts the candidates; a preview calls the LLM and prints
+// the changes but writes nothing.
 func Reprocess(ctx context.Context, store ReprocessStore, proc processor.JobProcessor, opts ReprocessOptions, out io.Writer) (ReprocessResult, error) {
 	var res ReprocessResult
+	if opts.Preview && opts.Limit == 0 {
+		opts.Limit = defaultPreviewLimit
+	}
 	urls, err := store.ListJobSourceURLs(ctx, storage.SourceFilter{Source: opts.Scraper, Since: opts.Since, Limit: opts.Limit})
 	if err != nil {
 		return res, fmt.Errorf("list job sources: %w", err)
@@ -110,9 +202,12 @@ func Reprocess(ctx context.Context, store ReprocessStore, proc processor.JobProc
 	stats := &processor.RunStats{}
 	ctx = processor.WithRunStats(ctx, stats)
 	start := time.Now()
-	log.Info().Int64("candidates", res.Candidates).Int("workers", workers).Msg("Reprocessing jobs from stored source data")
+	log.Info().Int64("candidates", res.Candidates).Int("workers", workers).Bool("preview", opts.Preview).
+		Msg("Reprocessing jobs from stored source data")
 
-	var ok, skipped, failed, done atomic.Int64
+	run := &reprocessRun{store: store, proc: proc, opts: opts, out: out}
+	var counts [outcomeNotDone + 1]atomic.Int64
+	var done atomic.Int64
 	urlCh := make(chan string)
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
@@ -120,15 +215,10 @@ func Reprocess(ctx context.Context, store ReprocessStore, proc processor.JobProc
 		go func() {
 			defer wg.Done()
 			for url := range urlCh {
-				switch reprocessOne(ctx, store, proc, url) {
-				case outcomeOK:
-					ok.Add(1)
-				case outcomeSkipped:
-					skipped.Add(1)
-				case outcomeFailed:
-					failed.Add(1)
-				case outcomeNotDone:
-					continue // interrupted: not counted as done
+				outcome := run.one(ctx, url)
+				counts[outcome].Add(1)
+				if outcome == outcomeNotDone {
+					continue
 				}
 				log.Info().
 					Int64("done", done.Add(1)).
@@ -149,11 +239,19 @@ feed:
 	close(urlCh)
 	wg.Wait()
 
-	res.OK, res.Skipped, res.Failed = ok.Load(), skipped.Load(), failed.Load()
-	res.NotDone = res.Candidates - res.OK - res.Skipped - res.Failed
-	logReprocessSummary(res, start, stats)
-	_, _ = fmt.Fprintf(out, "reprocess: %d selected, %d updated, %d skipped, %d failed, %d not done\n",
-		res.Candidates, res.OK, res.Skipped, res.Failed, res.NotDone)
+	res.Updated = counts[outcomeUpdated].Load()
+	res.Unchanged = counts[outcomeUnchanged].Load()
+	res.NotRelevant = counts[outcomeNotRelevant].Load()
+	res.Missing = counts[outcomeMissing].Load()
+	res.Failed = counts[outcomeFailed].Load()
+	res.NotDone = res.Candidates - res.Updated - res.Unchanged - res.NotRelevant - res.Missing - res.Failed
+	logReprocessSummary(res, opts.Preview, start, stats)
+	verb := "updated"
+	if opts.Preview {
+		verb = "would update (preview, nothing written)"
+	}
+	_, _ = fmt.Fprintf(out, "reprocess: %d selected, %d %s, %d unchanged, %d not relevant, %d missing, %d failed, %d not done\n",
+		res.Candidates, res.Updated, verb, res.Unchanged, res.NotRelevant, res.Missing, res.Failed, res.NotDone)
 
 	if err := ctx.Err(); err != nil {
 		return res, err
@@ -164,14 +262,14 @@ feed:
 	return res, nil
 }
 
-// reprocessOne processes the stored source of url again and updates its job.
-func reprocessOne(ctx context.Context, store ReprocessStore, proc processor.JobProcessor, url string) (outcome jobOutcome) {
+// one processes the stored source of url again and updates its job.
+func (r *reprocessRun) one(ctx context.Context, url string) (outcome jobOutcome) {
 	if ctx.Err() != nil {
 		return outcomeNotDone
 	}
 	defer func() {
-		if r := recover(); r != nil {
-			log.Error().Interface("panic", r).Str("job_url", url).Msg("Reprocessing job panicked")
+		if p := recover(); p != nil {
+			log.Error().Interface("panic", p).Str("job_url", url).Msg("Reprocessing job panicked")
 			outcome = outcomeFailed
 		}
 	}()
@@ -184,50 +282,111 @@ func reprocessOne(ctx context.Context, store ReprocessStore, proc processor.JobP
 		return outcomeFailed
 	}
 
-	src, err := store.GetJobSource(ctx, url)
+	src, err := r.store.GetJobSource(ctx, url)
 	if err != nil {
 		return failed(err, "Failed to read job source")
 	}
-	job, err := store.GetJobByURL(ctx, url)
+	job, err := r.store.GetJobByURL(ctx, url)
 	if err != nil {
 		return failed(err, "Failed to read job")
 	}
 	if src == nil || job == nil {
 		log.Warn().Str("job_url", url).Bool("source_found", src != nil).Bool("job_found", job != nil).
 			Msg("Job or source data no longer stored, skipping")
-		return outcomeSkipped
+		return outcomeMissing
 	}
 
 	link := job.Link
 	if link == "" {
 		link = src.Link
 	}
-	result, err := proc.Process(ctx, models.Job{ID: job.ID, URL: job.URL, Link: link, Description: src.Data})
+	// The processor gets the same compact input as during a scrape.
+	input := models.Job{ID: job.ID, URL: job.URL, Link: link, Description: string(jobsch.CompactDetail([]byte(src.Data)))}
+	result, err := r.proc.Process(ctx, input)
 	if errors.Is(err, processor.ErrSkipped) {
 		log.Info().Err(err).Str("job_url", url).Msg("LLM marked the job as not relevant now; left unchanged")
-		return outcomeSkipped
+		return outcomeNotRelevant
 	}
 	if err != nil {
 		return failed(err, "Failed to reprocess job")
 	}
-	matched, err := store.UpdateJobFields(ctx, job.ID, nil, structuredFields(result))
+
+	changes, kept := reprocessChanges(*job, result, r.opts.AllowEmpty)
+	if len(kept) > 0 {
+		log.Debug().Str("job_url", url).Strs("fields", kept).
+			Msg("Kept stored values the new result leaves empty (use --allow-empty to clear them)")
+	}
+	if len(changes) == 0 {
+		log.Info().Str("job_url", url).Msg("Reprocessed job, nothing changed")
+		return outcomeUnchanged
+	}
+	if r.opts.Preview {
+		r.printChanges(*job, changes)
+		return outcomeUpdated
+	}
+
+	set := make(bson.D, 0, len(changes))
+	names := make([]string, 0, len(changes))
+	for _, c := range changes {
+		set = append(set, bson.E{Key: c.field, Value: c.after})
+		names = append(names, c.field)
+	}
+	matched, err := r.store.UpdateJobFields(ctx, job.ID, nil, set)
 	if err != nil {
 		return failed(err, "Failed to update reprocessed job")
 	}
 	if !matched {
 		log.Warn().Str("job_url", url).Msg("Job deleted meanwhile, skipping")
-		return outcomeSkipped
+		return outcomeMissing
 	}
-	log.Info().Str("job_url", url).Str("job_title", result.Title).Msg("Reprocessed job")
-	return outcomeOK
+	log.Debug().Str("job_url", url).Strs("changed_fields", names).Msg("Wrote reprocessed fields")
+	log.Info().Str("job_url", url).Str("job_title", result.Title).Int("changed_fields", len(names)).Msg("Reprocessed job")
+	return outcomeUpdated
 }
 
-func logReprocessSummary(res ReprocessResult, start time.Time, stats *processor.RunStats) {
+// maxPreviewValueRunes caps a value in the preview output (descriptions are long).
+const maxPreviewValueRunes = 120
+
+// printChanges prints the field changes of one job as one block.
+func (r *reprocessRun) printChanges(job models.Job, changes []fieldChange) {
+	var b bytes.Buffer
+	_, _ = fmt.Fprintf(&b, "%s %s\n", job.ID.Hex(), job.URL)
+	for _, c := range changes {
+		_, _ = fmt.Fprintf(&b, "  %s: %s -> %s\n", c.field, previewValue(c.before), previewValue(c.after))
+	}
+	r.outMu.Lock()
+	defer r.outMu.Unlock()
+	_, _ = r.out.Write(b.Bytes())
+}
+
+func previewValue(v any) string {
+	var s string
+	switch x := v.(type) {
+	case time.Time:
+		if x.IsZero() {
+			return `""`
+		}
+		s = x.Format(time.DateOnly)
+	case string:
+		s = fmt.Sprintf("%q", x)
+	default:
+		s = fmt.Sprintf("%v", x)
+	}
+	if utf8.RuneCountInString(s) > maxPreviewValueRunes {
+		s = string([]rune(s)[:maxPreviewValueRunes]) + "…"
+	}
+	return s
+}
+
+func logReprocessSummary(res ReprocessResult, preview bool, start time.Time, stats *processor.RunStats) {
 	st := stats.Snapshot()
 	ev := log.Info().
+		Bool("preview", preview).
 		Int64("candidates", res.Candidates).
-		Int64("updated", res.OK).
-		Int64("skipped", res.Skipped).
+		Int64("updated", res.Updated).
+		Int64("unchanged", res.Unchanged).
+		Int64("skipped_not_relevant", res.NotRelevant).
+		Int64("skipped_missing", res.Missing).
 		Int64("failed", res.Failed).
 		Int64("not_done", res.NotDone).
 		Dur("run_duration", time.Since(start)).
