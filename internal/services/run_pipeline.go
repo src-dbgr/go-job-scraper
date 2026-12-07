@@ -94,6 +94,7 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 		}
 
 		var abortErr error // set when ScrapePage aborts the run
+		var lastPageErr error
 		for page := 1; page <= pages; page++ {
 			if ctx.Err() != nil {
 				return cancelled()
@@ -112,6 +113,7 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 			// fetch and no LLM call for them.
 			s.flushSeen(ctx, c, pageAt, page)
 			stampSeen(pageJobs, c.key, pageAt, page)
+			c.countPage(ctx, hitCount, pageErr)
 			if pageErr == nil && hitCount == 0 {
 				log.Info().Int("page", page).Msg("Empty search page, stopping pagination")
 				break
@@ -127,6 +129,7 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 				}
 			}
 			if pageErr != nil {
+				lastPageErr = pageErr
 				log.Error().Err(pageErr).Int("page", page).Msg("Failed to scrape page")
 				if errors.Is(pageErr, scraper.ErrAbortRun) {
 					abortErr = pageErr
@@ -136,7 +139,11 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 		}
 
 		stopWorkers()
-		// Workers drop queued jobs on cancel, and a failed last page only logs.
+		if abortErr == nil {
+			abortErr = c.pagesErr(lastPageErr) // no search page reached: the run failed
+		}
+		// Workers drop queued jobs on cancel, and a failed page next to fetched ones only
+		// counts in failed_pages.
 		return c.finish(ctx, result, abortErr)
 	}
 

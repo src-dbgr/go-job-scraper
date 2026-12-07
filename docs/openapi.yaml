@@ -1492,7 +1492,7 @@ components:
     RunStatus:
       type: object
       description: Current or last run of one scraper.
-      required: [name, status, pages, jobs, total_jobs, saved, skipped_known, skipped_non_it, failed, started_at]
+      required: [name, status, pages, jobs, total_jobs, saved, skipped_known, skipped_non_it, failed, failed_pages, started_at]
       properties:
         name:
           type: string
@@ -1528,6 +1528,10 @@ components:
           type: integer
           minimum: 0
           description: Lost to a failed detail fetch, an LLM or storage error, or a panic
+        failed_pages:
+          type: integer
+          minimum: 0
+          description: Search pages that could not be fetched. If no page could be fetched at all, the run ends as `Failed` (`scrape failed`).
         started_at:
           type: string
           format: date-time

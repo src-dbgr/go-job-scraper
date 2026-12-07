@@ -199,6 +199,10 @@ Read these before you update an existing installation.
 
 ### Fixed
 
+- A scrape run in which no search page could be fetched (portal unreachable, DNS error,
+  5xx after the retries) ended as `Completed` with 0 jobs; it now ends as `Failed`
+  (`scrape failed`). `GET /api/v1/scrapers/status` reports lost search pages in the new
+  field `failed_pages`.
 - `GET /api/v1/jobs/urls` was answered by `/jobs/{id}`.
 - Skill path parameters are escaped in MongoDB regex queries (`C++`, `C#`, `.NET` work;
   no regex injection).

@@ -63,6 +63,9 @@ type runCounters struct {
 	failed       atomic.Int64 // jobs lost to a fetch, LLM or storage error or a panic
 	panics       atomic.Int64 // jobs whose processing panicked
 
+	fetchedPages atomic.Int64 // search pages fetched (an empty page counts)
+	failedPages  atomic.Int64 // search pages that could not be fetched
+
 	seen seenURLs // stored jobs found again, whose lastSeen is still to be updated
 
 	savedList savedJobs // jobs saved, for the new-jobs handler
@@ -98,6 +101,7 @@ func (c *runCounters) fillStatus(st *RunStatus) {
 	st.Failed = int(c.failed.Load())
 	st.TotalJobs = int(c.total.Load())
 	st.Jobs = st.Saved
+	st.FailedPages = int(c.failedPages.Load())
 }
 
 // fillResult copies the job counts into r.
@@ -109,6 +113,35 @@ func (c *runCounters) fillResult(r *ScrapingResult) {
 	r.SkippedKnown = st.SkippedKnown
 	r.SkippedNonIT = st.SkippedNonIT
 	r.FailedJobs = st.Failed
+	r.FailedPages = st.FailedPages
+}
+
+// errNoSearchPage is wrapped by the error of a run in which no search page could be
+// fetched (portal unreachable, 5xx after retries, ...): it found nothing because it
+// reached nothing, so it fails ("scrape failed") instead of completing with 0 jobs.
+var errNoSearchPage = errors.New("no search page could be fetched")
+
+// countPage counts the outcome of one search page: failed if it returned an error
+// without any hit (the search request itself failed), fetched otherwise. A page lost
+// to the cancellation of the run is not counted.
+func (c *runCounters) countPage(ctx context.Context, hitCount int, pageErr error) {
+	switch {
+	case pageErr == nil || hitCount > 0:
+		c.fetchedPages.Add(1)
+	case ctx.Err() == nil:
+		c.failedPages.Add(1)
+	}
+}
+
+// pagesErr returns an error wrapping errNoSearchPage and lastErr if search pages failed
+// and none was fetched; otherwise nil. Single failed pages next to fetched ones only
+// show in the failed_pages count.
+func (c *runCounters) pagesErr(lastErr error) error {
+	failed := c.failedPages.Load()
+	if failed == 0 || c.fetchedPages.Load() > 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %d search page(s) failed, last: %w", errNoSearchPage, failed, lastErr)
 }
 
 // failureErr returns an error wrapping ErrTooManyJobsFailed if jobs failed and either

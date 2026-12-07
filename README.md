@@ -731,7 +731,7 @@ is kept can be reprocessed; older jobs can still be normalized.
 | `invalid duration "20" (use a unit ...)` | Durations need a unit (`20s`). |
 | Runs end as `CompletedWithErrors`/`Failed`, log shows `Client.Timeout` or `connection refused` to the LLM | Ollama is not running or not reachable from the container (`curl http://localhost:11434/api/tags` on the host), the model is not pulled, or it is too slow: raise `ollama.timeout`, use a smaller model. |
 | Every job of a run counts as `skipped_known` | The jobs are already stored; nothing to do. |
-| A run ends `Failed` with `scrape failed` | The portal failed `max_consecutive_failures` times in a row (blocked, down, network); see the log and retry later. |
+| A run ends `Failed` with `scrape failed` | No search page could be fetched (`failed_pages` in the status), or the portal failed `max_consecutive_failures` times in a row (blocked, down, DNS, network); see the log and retry later. |
 | `POST /scrape/...` returns 409 | That scraper is already running (also scheduled runs); check `/api/v1/scrapers/status`. |
 | `POST /scrape/...` returns 409 "maintenance" | A `reprocess` holds the maintenance lock; wait for it, or see "Reworking stored jobs". |
 | `POST /scrape/...` returns 401 | `API_TOKEN` is set; send `Authorization: Bearer <token>`. |
