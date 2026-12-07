@@ -29,3 +29,10 @@ type Storage interface {
 	Close(ctx context.Context) error
 	AggregateJobs(ctx context.Context, pipeline mongo.Pipeline) ([]bson.M, error)
 }
+
+// SourceStore keeps the source data of stored jobs (see models.JobSource). It is
+// separate from Storage, so that fakes of Storage need not implement it.
+type SourceStore interface {
+	// SaveJobSource stores src under its URL, replacing an older record of that URL.
+	SaveJobSource(ctx context.Context, src models.JobSource) error
+}

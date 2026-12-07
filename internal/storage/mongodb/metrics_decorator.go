@@ -151,3 +151,25 @@ func (d *MetricsDecorator) AggregateJobs(ctx context.Context, pipeline mongo.Pip
 
 	return results, err
 }
+
+// SaveJobSource forwards to the wrapped storage if it keeps job sources (see
+// storage.SourceStore); otherwise it does nothing.
+func (d *MetricsDecorator) SaveJobSource(ctx context.Context, src models.JobSource) error {
+	store, ok := d.storage.(storage.SourceStore)
+	if !ok {
+		return nil
+	}
+	start := time.Now()
+	err := store.SaveJobSource(ctx, src)
+	duration := time.Since(start).Seconds()
+
+	status := "success"
+	if err != nil {
+		status = "error"
+	}
+
+	domains.DBOperationDuration.WithLabelValues("save_job_source", status).Observe(duration)
+	domains.DBOperationsTotal.WithLabelValues("save_job_source", status).Inc()
+
+	return err
+}

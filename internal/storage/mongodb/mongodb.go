@@ -3,6 +3,7 @@ package mongodb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
 	"job-scraper/internal/storage"
@@ -49,6 +50,12 @@ func NewClient(ctx context.Context, uri, dbName string) (*Client, error) {
 	return c, nil
 }
 
+// Collection names.
+const (
+	jobsCollection    = "jobs"
+	sourcesCollection = "job_sources"
+)
+
 // jobIndexes are created at startup. uniq_url makes SaveJob idempotent per URL;
 // posting_date_id serves the sorted, paginated ListJobs (both directions).
 func jobIndexes() []mongo.IndexModel {
@@ -64,17 +71,37 @@ func jobIndexes() []mongo.IndexModel {
 	}
 }
 
+// sourceIndexes are created at startup. uniq_url keeps one source record per job URL;
+// source_fetched_at serves the --scraper/--since selection of the reprocess command.
+func sourceIndexes() []mongo.IndexModel {
+	return []mongo.IndexModel{
+		{
+			Keys:    bson.D{{Key: "url", Value: 1}},
+			Options: options.Index().SetUnique(true).SetName("uniq_url"),
+		},
+		{
+			Keys:    bson.D{{Key: "source", Value: 1}, {Key: "fetchedAt", Value: 1}},
+			Options: options.Index().SetName("source_fetched_at"),
+		},
+	}
+}
+
 func (c *Client) ensureIndexes(ctx context.Context) error {
 	// One call per index: a failing uniq_url (duplicate URLs in old data) must not
 	// prevent the other indexes.
 	var errs []error
-	for _, model := range jobIndexes() {
-		name, err := c.db.Collection("jobs").Indexes().CreateOne(ctx, model)
-		if err != nil {
-			errs = append(errs, err)
-			continue
+	for coll, indexes := range map[string][]mongo.IndexModel{
+		jobsCollection:    jobIndexes(),
+		sourcesCollection: sourceIndexes(),
+	} {
+		for _, model := range indexes {
+			name, err := c.db.Collection(coll).Indexes().CreateOne(ctx, model)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", coll, err))
+				continue
+			}
+			log.Info().Str("collection", coll).Str("index", name).Msg("Ensured index")
 		}
-		log.Info().Str("index", name).Msg("Ensured index on jobs")
 	}
 	return errors.Join(errs...)
 }
@@ -99,7 +126,7 @@ func jobListFindOptions(opts storage.JobListOptions) *options.FindOptions {
 }
 
 func (c *Client) ListJobs(ctx context.Context, opts storage.JobListOptions) ([]models.Job, int64, error) {
-	coll := c.db.Collection("jobs")
+	coll := c.db.Collection(jobsCollection)
 	total, err := coll.CountDocuments(ctx, bson.D{})
 	if err != nil {
 		return nil, 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to count jobs", err)
@@ -125,7 +152,7 @@ func (c *Client) GetJobByID(ctx context.Context, id string) (*models.Job, error)
 	}
 
 	var job models.Job
-	err = c.db.Collection("jobs").FindOne(ctx, bson.M{"_id": objectID}).Decode(&job)
+	err = c.db.Collection(jobsCollection).FindOne(ctx, bson.M{"_id": objectID}).Decode(&job)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return nil, apperrors.NewNotFoundError("Job", id)
 	}
@@ -136,7 +163,7 @@ func (c *Client) GetJobByID(ctx context.Context, id string) (*models.Job, error)
 }
 
 func (c *Client) SaveJob(ctx context.Context, job models.Job) error {
-	_, err := c.db.Collection("jobs").InsertOne(ctx, job)
+	_, err := c.db.Collection(jobsCollection).InsertOne(ctx, job)
 	if err != nil {
 		// Never overwrite existing documents; treat duplicate URL as a no-op.
 		if mongo.IsDuplicateKeyError(err) {
@@ -144,6 +171,18 @@ func (c *Client) SaveJob(ctx context.Context, job models.Job) error {
 			return nil
 		}
 		return apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to save job", err)
+	}
+	return nil
+}
+
+// SaveJobSource upserts src by its URL: a job fetched again replaces the older record.
+func (c *Client) SaveJobSource(ctx context.Context, src models.JobSource) error {
+	_, err := c.db.Collection(sourcesCollection).UpdateOne(ctx,
+		bson.D{{Key: "url", Value: src.URL}},
+		bson.D{{Key: "$set", Value: src}},
+		options.Update().SetUpsert(true))
+	if err != nil {
+		return apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to save job source", err)
 	}
 	return nil
 }
@@ -161,7 +200,7 @@ func jobCountByCategoryPipeline() mongo.Pipeline {
 }
 
 func (c *Client) GetJobCountByCategory(ctx context.Context) (map[string]int, error) {
-	cursor, err := c.db.Collection("jobs").Aggregate(ctx, jobCountByCategoryPipeline())
+	cursor, err := c.db.Collection(jobsCollection).Aggregate(ctx, jobCountByCategoryPipeline())
 	if err != nil {
 		return nil, err
 	}
@@ -183,12 +222,12 @@ func (c *Client) GetJobCountByCategory(ctx context.Context) (map[string]int, err
 }
 
 func (c *Client) GetTotalJobCount(ctx context.Context) (int, error) {
-	count, err := c.db.Collection("jobs").CountDocuments(ctx, bson.M{})
+	count, err := c.db.Collection(jobsCollection).CountDocuments(ctx, bson.M{})
 	return int(count), err
 }
 
 func (c *Client) GetExistingURLs(ctx context.Context) (map[string]bool, error) {
-	cursor, err := c.db.Collection("jobs").Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"url": 1}))
+	cursor, err := c.db.Collection(jobsCollection).Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"url": 1}))
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +256,7 @@ func (c *Client) Close(ctx context.Context) error {
 }
 
 func (c *Client) AggregateJobs(ctx context.Context, pipeline mongo.Pipeline) ([]bson.M, error) {
-	cursor, err := c.db.Collection("jobs").Aggregate(ctx, pipeline)
+	cursor, err := c.db.Collection(jobsCollection).Aggregate(ctx, pipeline)
 	if err != nil {
 		return nil, err
 	}

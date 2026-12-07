@@ -519,6 +519,47 @@ func TestJobScraper(t *testing.T) {
 		assert.Empty(t, upstream.unexpectedRequests(), "fake upstream got unexpected requests")
 	})
 
+	t.Run("Job Sources", func(t *testing.T) {
+		// Every saved job keeps its scraped detail data in job_sources (not in jobs), so
+		// that it can be reprocessed without the portal; skipped and failed jobs do not.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+
+		cur, err := mc.Database("jobsdb_test").Collection("job_sources").Find(ctx, bson.D{})
+		require.NoError(t, err)
+		var sources []models.JobSource
+		require.NoError(t, cur.All(ctx, &sources))
+		require.Len(t, sources, len(fakeJobs), "one source record per saved job")
+
+		byID := map[string]fakeJob{}
+		for _, j := range fakeJobs {
+			byID[j.id] = j
+		}
+		for _, src := range sources {
+			id := path.Base(src.URL)
+			fj, ok := byID[id]
+			require.True(t, ok, "source for unsaved job %s", src.URL)
+			want, err := json.Marshal(fj.detail)
+			require.NoError(t, err)
+			assert.JSONEq(t, string(want), src.Data, "source data of %s is the portal's detail JSON", id)
+			assert.Equal(t, "jobsch", src.Source)
+			assert.Equal(t, upstream.URL+"/de/stellenangebote/detail/"+id+"/", src.Link)
+			assert.Len(t, src.Hash, 64)
+			assert.WithinDuration(t, time.Now(), src.FetchedAt, time.Minute)
+		}
+
+		idx, err := mc.Database("jobsdb_test").Collection("job_sources").Indexes().ListSpecifications(ctx)
+		require.NoError(t, err)
+		unique := false
+		for _, spec := range idx {
+			if spec.Name == "uniq_url" && spec.Unique != nil && *spec.Unique {
+				unique = true
+			}
+		}
+		assert.True(t, unique, "job_sources has a unique index on url")
+	})
+
 	t.Run("Job List Pagination", func(t *testing.T) {
 		resp, err := client.Get(baseURL + "/api/v1/jobs?limit=1&sort=postingDate")
 		require.NoError(t, err)

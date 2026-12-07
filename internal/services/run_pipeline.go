@@ -226,11 +226,24 @@ func (s *ScraperService) processJob(
 
 	markKnown(mu, existingURLs, job.URL)
 	c.count(&c.saved, resultSaved)
+	s.saveSource(ctx, job, c.key)
 
 	log.Info().
 		Str("job_url", processedJob.URL).
 		Str("job_title", processedJob.Title).
 		Msg("Successfully processed and saved job")
+}
+
+// saveSource stores the source data of the saved job (job as scraped, before
+// processing) under the scraper key, if the service keeps sources. A failure only logs:
+// the job itself is saved, it just cannot be reprocessed from stored data.
+func (s *ScraperService) saveSource(ctx context.Context, job models.Job, key string) {
+	if s.sources == nil || job.Description == "" {
+		return
+	}
+	if err := s.sources.SaveJobSource(ctx, models.NewJobSource(job, key, time.Now())); err != nil {
+		log.Warn().Err(err).Str("job_url", job.URL).Msg("Failed to save job source data; the job is saved")
+	}
 }
 
 // isKnown reports under mu whether url is in urls.

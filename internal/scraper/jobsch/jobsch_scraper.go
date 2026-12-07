@@ -307,7 +307,7 @@ func (f *JobsChFetcher) FetchJob(ctx context.Context, jobID string) (*models.Job
 	return &models.Job{
 		URL:         detailURL,
 		Link:        JobLink(f.baseURL, jobID),
-		Description: string(body),
+		Description: string(CompactDetail(body)),
 	}, nil
 }
 
