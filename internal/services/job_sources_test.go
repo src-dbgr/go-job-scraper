@@ -3,8 +3,10 @@ package services
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"job-scraper/internal/models"
 	"job-scraper/internal/storage"
@@ -130,5 +132,47 @@ func TestSourceIsSavedAfterCancel(t *testing.T) {
 	svc.saveSource(ctx, models.Job{URL: "u", SourceData: "raw"}, "jobsch")
 	if sources.srcs["u"].Data != "raw" {
 		t.Errorf("source not saved with a cancelled run context: %v", sources.srcs)
+	}
+}
+
+// fixedLock is a storage.MaintenanceLockReader with a fixed answer.
+type fixedLock struct {
+	lock *storage.MaintenanceLock
+	err  error
+}
+
+func (f fixedLock) MaintenanceLockHolder(context.Context) (*storage.MaintenanceLock, error) {
+	return f.lock, f.err
+}
+
+func TestRunsDoNotStartDuringMaintenance(t *testing.T) {
+	held := fixedLock{lock: &storage.MaintenanceLock{Owner: "job-scraper reprocess on host", ExpiresAt: time.Now().Add(time.Minute)}}
+	store := &fakeStorage{}
+	svc := NewScraperService(context.Background(), store, &summarizingProcessor{*newScriptedProcessor()}, 0,
+		WithMaintenanceLock(held))
+	scr := &rawScraper{accountingScraper{outcomes: []string{outcomeOK}}}
+
+	_, err := svc.ExecuteScraping(context.Background(), "jobsch", scr, 1)
+	if !errors.Is(err, ErrMaintenanceRunning) || !strings.Contains(err.Error(), "reprocess on host") {
+		t.Fatalf("ExecuteScraping: err = %v, want ErrMaintenanceRunning naming the holder", err)
+	}
+	if _, err := svc.StartScraping(context.Background(), "jobsch", scr, 1); !errors.Is(err, ErrMaintenanceRunning) {
+		t.Fatalf("StartScraping: err = %v, want ErrMaintenanceRunning", err)
+	}
+	if store.saved.Load() != 0 || len(svc.Statuses()) != 0 {
+		t.Errorf("a run started during maintenance: saved %d, statuses %v", store.saved.Load(), svc.Statuses())
+	}
+
+	// A lock that cannot be read does not block scraping.
+	svc = NewScraperService(context.Background(), store, &summarizingProcessor{*newScriptedProcessor()}, 0,
+		WithMaintenanceLock(fixedLock{err: errors.New("mongo down")}))
+	if _, err := svc.ExecuteScraping(context.Background(), "jobsch", scr, 1); err != nil {
+		t.Fatalf("unreadable lock: %v", err)
+	}
+	// A free lock neither.
+	svc = NewScraperService(context.Background(), store, &summarizingProcessor{*newScriptedProcessor()}, 0,
+		WithMaintenanceLock(fixedLock{}))
+	if _, err := svc.ExecuteScraping(context.Background(), "jobsch", scr, 1); err != nil {
+		t.Fatalf("free lock: %v", err)
 	}
 }

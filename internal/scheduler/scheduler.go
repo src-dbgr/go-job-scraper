@@ -90,6 +90,10 @@ func (s *Scheduler) runScraper(ctx context.Context, scraper scraper.Scraper, scr
 		log.Info().Str("scraper", scraperType).Msg("Scheduled scraping skipped, already running")
 		return
 	}
+	if errors.Is(err, services.ErrMaintenanceRunning) {
+		log.Info().Err(err).Str("scraper", scraperType).Msg("Scheduled scraping skipped, maintenance running")
+		return
+	}
 	// ctx is the app-wide context: when it has ended, the app is shutting down, even if
 	// the run saw the plain context.Canceled of ctx before ErrShuttingDown.
 	if errors.Is(err, services.ErrShuttingDown) || (err != nil && ctx.Err() != nil) {

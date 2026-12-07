@@ -93,6 +93,7 @@ func (c *Client) ensureIndexes(ctx context.Context) error {
 	for coll, indexes := range map[string][]mongo.IndexModel{
 		jobsCollection:    jobIndexes(),
 		sourcesCollection: sourceIndexes(),
+		locksCollection:   lockIndexes(),
 	} {
 		for _, model := range indexes {
 			name, err := c.db.Collection(coll).Indexes().CreateOne(ctx, model)

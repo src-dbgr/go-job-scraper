@@ -174,3 +174,21 @@ func (d *MetricsDecorator) SaveJobSource(ctx context.Context, src models.JobSour
 
 	return err
 }
+
+// MaintenanceLockHolder forwards to the wrapped storage if it keeps the maintenance lock
+// (see storage.MaintenanceLockReader); otherwise the lock is always free.
+func (d *MetricsDecorator) MaintenanceLockHolder(ctx context.Context) (*storage.MaintenanceLock, error) {
+	reader, ok := d.storage.(storage.MaintenanceLockReader)
+	if !ok {
+		return nil, nil
+	}
+	start := time.Now()
+	lock, err := reader.MaintenanceLockHolder(ctx)
+	status := "success"
+	if err != nil {
+		status = "error"
+	}
+	domains.DBOperationDuration.WithLabelValues("maintenance_lock_holder", status).Observe(time.Since(start).Seconds())
+	domains.DBOperationsTotal.WithLabelValues("maintenance_lock_holder", status).Inc()
+	return lock, err
+}
