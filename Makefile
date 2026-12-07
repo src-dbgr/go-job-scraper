@@ -1,6 +1,6 @@
 # Makefile for job-scraper project
 
-.PHONY: all clean build check test test-unit test-integration lint deps docker-up docker-down run cover sec-check
+.PHONY: all clean build check test test-unit test-integration lint deps docker-up docker-down run cover sec-check k8s-manifests
 
 # Default target
 all: clean deps test build
@@ -64,3 +64,8 @@ cover:
 # go install golang.org/x/vuln/cmd/govulncheck@latest)
 sec-check:
 	govulncheck ./...
+# Render the Kubernetes manifests (no cluster needed). The ConfigMaps are generated from
+# configs/config.yaml and prompts/, which lie outside deployments/kubernetes, hence the
+# disabled load restrictor. Deploy with: make -s k8s-manifests | kubectl apply -f -
+k8s-manifests:
+	@kubectl kustomize --load-restrictor LoadRestrictionsNone deployments/kubernetes

@@ -1,0 +1,4 @@
+# Known findings in published history: demo credentials (admin/password) of the former
+# deployments/kubernetes/secrets.yaml, replaced by secrets.example.yaml. Not in use anywhere.
+097679cfc0bd5c94bdd1a608e001a39ff86bb5df:deployments/kubernetes/secrets.yaml:kubernetes-secret-yaml:11
+f120b41d27d55e6008995cadf5319fb8af697d25:deployments/kubernetes/secrets.yaml:kubernetes-secret-yaml:2
