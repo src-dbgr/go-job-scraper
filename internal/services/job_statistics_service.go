@@ -16,6 +16,15 @@ import (
 // ErrInvalidSizeType is returned for a size type other than small, medium or large.
 var ErrInvalidSizeType = errors.New("invalid size type: use small, medium or large")
 
+// Timeouts of one aggregation. Each is derived from the caller's ctx, so a request that
+// is cancelled (client gone, server shutdown) also cancels its MongoDB query.
+const (
+	queryTimeout      = 10 * time.Second // plain aggregations over all jobs
+	devQueryTimeout   = 15 * time.Second // aggregations over Dev jobs
+	heavyQueryTimeout = 20 * time.Second // facets and unwinds over skills, metros and windows
+	trendQueryTimeout = 30 * time.Second // monthly skill shares over all Dev jobs
+)
+
 type JobStatisticsService struct {
 	storage storage.Storage
 }
@@ -44,8 +53,8 @@ func companySizeBucket() bson.D {
 	}}}
 }
 
-func (s *JobStatisticsService) GetTopJobCategories() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetTopJobCategories(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -61,8 +70,8 @@ func (s *JobStatisticsService) GetTopJobCategories() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetAvgExperienceByCategory() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetAvgExperienceByCategory(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -78,8 +87,8 @@ func (s *JobStatisticsService) GetAvgExperienceByCategory() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetRemoteVsOnsite() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetRemoteVsOnsite(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -100,8 +109,8 @@ func (s *JobStatisticsService) GetRemoteVsOnsite() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetTopSkills() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetTopSkills(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -117,8 +126,8 @@ func (s *JobStatisticsService) GetTopSkills() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetTopOptionalSkills() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetTopOptionalSkills(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -134,8 +143,8 @@ func (s *JobStatisticsService) GetTopOptionalSkills() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetBenefitsByCompanySize() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetBenefitsByCompanySize(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -155,8 +164,8 @@ func (s *JobStatisticsService) GetBenefitsByCompanySize() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetAvgSalaryByEducation() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetAvgSalaryByEducation(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	// salary is free text. Only values that convert to a positive number count; ranges
@@ -181,8 +190,8 @@ func (s *JobStatisticsService) GetAvgSalaryByEducation() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetJobPostingsTrend() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetJobPostingsTrend(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -202,8 +211,8 @@ func (s *JobStatisticsService) GetJobPostingsTrend() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetLanguagesByLocation() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetLanguagesByLocation(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -218,8 +227,8 @@ func (s *JobStatisticsService) GetLanguagesByLocation() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetEmploymentTypes() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetEmploymentTypes(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -233,8 +242,8 @@ func (s *JobStatisticsService) GetEmploymentTypes() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetRemoteWorkByCategory() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetRemoteWorkByCategory(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -249,8 +258,8 @@ func (s *JobStatisticsService) GetRemoteWorkByCategory() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetTechnologyTrends() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetTechnologyTrends(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -272,8 +281,8 @@ func (s *JobStatisticsService) GetTechnologyTrends() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetJobRequirementsByLocation() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetJobRequirementsByLocation(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -288,8 +297,8 @@ func (s *JobStatisticsService) GetJobRequirementsByLocation() ([]bson.M, error) 
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetRemoteVsOnsiteByIndustry() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetRemoteVsOnsiteByIndustry(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -313,8 +322,8 @@ func (s *JobStatisticsService) GetRemoteVsOnsiteByIndustry() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetJobCategoriesByCompanySize() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetJobCategoriesByCompanySize(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -334,8 +343,8 @@ func (s *JobStatisticsService) GetJobCategoriesByCompanySize() ([]bson.M, error)
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetSkillsByExperienceLevel() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetSkillsByExperienceLevel(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -361,8 +370,8 @@ func (s *JobStatisticsService) GetSkillsByExperienceLevel() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetCompaniesBySize() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetCompaniesBySize(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	// A company with only unknown sizes (0) gets companySize null; a known size of
@@ -387,8 +396,8 @@ func (s *JobStatisticsService) GetCompaniesBySize() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetCompaniesBySizeAndType(sizeType string) ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetCompaniesBySizeAndType(ctx context.Context, sizeType string) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	var sizeCriteria bson.D
@@ -431,8 +440,8 @@ func (s *JobStatisticsService) GetCompaniesBySizeAndType(sizeType string) ([]bso
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetCompanySizeDistribution() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetCompanySizeDistribution(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	// Buckets start at 1: 0 (the LLM's "not stated"), negative, null, missing and
@@ -489,8 +498,8 @@ func (s *JobStatisticsService) GetCompanySizeDistribution() ([]bson.M, error) {
 	return results, nil
 }
 
-func (s *JobStatisticsService) GetJobPostingsPerDay() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetJobPostingsPerDay(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -512,8 +521,8 @@ func (s *JobStatisticsService) GetJobPostingsPerDay() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetJobPostingsPerMonth() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetJobPostingsPerMonth(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -535,8 +544,8 @@ func (s *JobStatisticsService) GetJobPostingsPerMonth() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetJobPostingsPerCompany() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetJobPostingsPerCompany(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -561,16 +570,16 @@ func (s *JobStatisticsService) GetJobPostingsPerCompany() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetMustSkillFrequencyPerDay(skill string) ([]bson.M, error) {
-	return s.getSkillFrequencyPerDay(skill, "mustSkills")
+func (s *JobStatisticsService) GetMustSkillFrequencyPerDay(ctx context.Context, skill string) ([]bson.M, error) {
+	return s.getSkillFrequencyPerDay(ctx, skill, "mustSkills")
 }
 
-func (s *JobStatisticsService) GetOptionalSkillFrequencyPerDay(skill string) ([]bson.M, error) {
-	return s.getSkillFrequencyPerDay(skill, "optionalSkills")
+func (s *JobStatisticsService) GetOptionalSkillFrequencyPerDay(ctx context.Context, skill string) ([]bson.M, error) {
+	return s.getSkillFrequencyPerDay(ctx, skill, "optionalSkills")
 }
 
-func (s *JobStatisticsService) getSkillFrequencyPerDay(skill, skillField string) ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) getSkillFrequencyPerDay(ctx context.Context, skill, skillField string) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 	pipeline := mongo.Pipeline{
 		{{
@@ -609,8 +618,8 @@ func (s *JobStatisticsService) getSkillFrequencyPerDay(skill, skillField string)
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetJobCategoryCounts() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *JobStatisticsService) GetJobCategoryCounts(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{

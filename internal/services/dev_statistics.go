@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"time"
 
 	"job-scraper/internal/models"
 
@@ -40,8 +39,8 @@ func metroExpr() bson.D {
 	}}}
 }
 
-func (s *JobStatisticsService) GetDevRoleMix() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func (s *JobStatisticsService) GetDevRoleMix(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -62,16 +61,16 @@ func (s *JobStatisticsService) GetDevRoleMix() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevTopSkills() ([]bson.M, error) {
-	return s.devTopSkills("mustSkills")
+func (s *JobStatisticsService) GetDevTopSkills(ctx context.Context) ([]bson.M, error) {
+	return s.devTopSkills(ctx, "mustSkills")
 }
 
-func (s *JobStatisticsService) GetDevTopOptionalSkills() ([]bson.M, error) {
-	return s.devTopSkills("optionalSkills")
+func (s *JobStatisticsService) GetDevTopOptionalSkills(ctx context.Context) ([]bson.M, error) {
+	return s.devTopSkills(ctx, "optionalSkills")
 }
 
-func (s *JobStatisticsService) devTopSkills(field string) ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func (s *JobStatisticsService) devTopSkills(ctx context.Context, field string) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -98,8 +97,8 @@ func (s *JobStatisticsService) devTopSkills(field string) ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevRemoteVsOnsite() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func (s *JobStatisticsService) GetDevRemoteVsOnsite(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -121,8 +120,8 @@ func (s *JobStatisticsService) GetDevRemoteVsOnsite() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevRemoteByRole() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func (s *JobStatisticsService) GetDevRemoteByRole(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -151,8 +150,8 @@ func (s *JobStatisticsService) GetDevRemoteByRole() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevPostingsPerMonth() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func (s *JobStatisticsService) GetDevPostingsPerMonth(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -178,8 +177,8 @@ func (s *JobStatisticsService) GetDevPostingsPerMonth() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevPostingsPerDay() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func (s *JobStatisticsService) GetDevPostingsPerDay(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -205,8 +204,8 @@ func (s *JobStatisticsService) GetDevPostingsPerDay() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevEmployers() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func (s *JobStatisticsService) GetDevEmployers(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -228,8 +227,8 @@ func (s *JobStatisticsService) GetDevEmployers() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevJobsByMetro() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func (s *JobStatisticsService) GetDevJobsByMetro(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -249,8 +248,8 @@ func (s *JobStatisticsService) GetDevJobsByMetro() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevLanguagesByMetro() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func (s *JobStatisticsService) GetDevLanguagesByMetro(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -277,8 +276,8 @@ func (s *JobStatisticsService) GetDevLanguagesByMetro() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevSkillsByMetro() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+func (s *JobStatisticsService) GetDevSkillsByMetro(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, heavyQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -311,8 +310,8 @@ func (s *JobStatisticsService) GetDevSkillsByMetro() ([]bson.M, error) {
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevMustSkillFrequencyPerDay(skill string) ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func (s *JobStatisticsService) GetDevMustSkillFrequencyPerDay(ctx context.Context, skill string) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{

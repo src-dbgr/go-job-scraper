@@ -48,7 +48,7 @@ func captureLog(t *testing.T) *bytes.Buffer {
 
 func TestJobCollector_Success(t *testing.T) {
 	fs := &fakeStorage{categories: map[string]int{"Backend": 3, "Frontend": 2}, total: 4}
-	c := NewJobCollector(fs)
+	c := NewJobCollector(context.Background(), fs)
 
 	expected := `
 # HELP jobs_by_category Number of jobs by category
@@ -70,7 +70,7 @@ total_jobs 4
 func TestJobCollector_ErrorIsLoggedAndDoesNotPanic(t *testing.T) {
 	buf := captureLog(t)
 	fs := &fakeStorage{err: errors.New("mongo down")}
-	c := NewJobCollector(fs)
+	c := NewJobCollector(context.Background(), fs)
 
 	if n := testutil.CollectAndCount(c, "total_jobs"); n != 1 {
 		t.Errorf("total_jobs series = %d, want 1", n)
@@ -85,7 +85,7 @@ func TestJobCollector_ErrorIsLoggedAndDoesNotPanic(t *testing.T) {
 
 func TestJobCollector_CachesResults(t *testing.T) {
 	fs := &fakeStorage{categories: map[string]int{"Backend": 1}, total: 1}
-	c := NewJobCollector(fs)
+	c := NewJobCollector(context.Background(), fs)
 
 	testutil.CollectAndCount(c)
 	testutil.CollectAndCount(c)
@@ -102,7 +102,7 @@ func TestJobCollector_CachesResults(t *testing.T) {
 
 func TestJobCollector_DropsVanishedCategories(t *testing.T) {
 	fs := &fakeStorage{categories: map[string]int{"Backend": 1, "Old": 5}, total: 6}
-	c := NewJobCollector(fs)
+	c := NewJobCollector(context.Background(), fs)
 	c.cacheTTL = 0
 	testutil.CollectAndCount(c)
 

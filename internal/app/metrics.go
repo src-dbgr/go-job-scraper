@@ -17,9 +17,9 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-func initMetrics(storage storage.Storage) {
+func initMetrics(ctx context.Context, storage storage.Storage) {
 	// Register existing collectors
-	if err := registerJobCollector(prometheus.DefaultRegisterer, metrics.NewJobCollector(storage)); err != nil {
+	if err := registerJobCollector(prometheus.DefaultRegisterer, metrics.NewJobCollector(ctx, storage)); err != nil {
 		log.Error().Err(err).Msg("Failed to register job metrics collector")
 	}
 

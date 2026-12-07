@@ -58,8 +58,8 @@ func (s *JobStatisticsService) cohortMatch(cohort string) (bson.D, error) {
 }
 
 // GetDevSkillShareByMonth returns monthly whitelist skill shares among Dev jobs.
-func (s *JobStatisticsService) GetDevSkillShareByMonth() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func (s *JobStatisticsService) GetDevSkillShareByMonth(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, trendQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -157,9 +157,9 @@ func (s *JobStatisticsService) GetDevSkillShareByMonth() ([]bson.M, error) {
 }
 
 // GetDevSkillShareForSkill returns monthly share series for one whitelist skill.
-func (s *JobStatisticsService) GetDevSkillShareForSkill(skill string) ([]bson.M, error) {
+func (s *JobStatisticsService) GetDevSkillShareForSkill(ctx context.Context, skill string) ([]bson.M, error) {
 	skill = strings.ToLower(strings.TrimSpace(skill))
-	all, err := s.GetDevSkillShareByMonth()
+	all, err := s.GetDevSkillShareByMonth(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -305,7 +305,7 @@ func windowLabel(from, to time.Time) string {
 }
 
 func (s *JobStatisticsService) skillWindowStats(ctx context.Context, from, to time.Time) (map[string]float64, map[string]int, int, error) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, heavyQueryTimeout)
 	defer cancel()
 
 	pipeline := skillWindowPipeline(from, to)
@@ -370,8 +370,8 @@ func skillWindowPipeline(from, to time.Time) mongo.Pipeline {
 	}
 }
 
-func (s *JobStatisticsService) GetDevRoleShareByMonth() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+func (s *JobStatisticsService) GetDevRoleShareByMonth(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, heavyQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -461,8 +461,8 @@ func (s *JobStatisticsService) GetDevRoleShareByMonth() ([]bson.M, error) {
 	return out, nil
 }
 
-func (s *JobStatisticsService) GetDevRemoteShareByMonth() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+func (s *JobStatisticsService) GetDevRemoteShareByMonth(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, heavyQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -530,8 +530,8 @@ func (s *JobStatisticsService) GetDevRemoteShareByMonth() ([]bson.M, error) {
 	return out, nil
 }
 
-func (s *JobStatisticsService) GetDevContractShareByMonth() ([]bson.M, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+func (s *JobStatisticsService) GetDevContractShareByMonth(ctx context.Context) ([]bson.M, error) {
+	ctx, cancel := context.WithTimeout(ctx, heavyQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -582,12 +582,12 @@ func (s *JobStatisticsService) GetDevContractShareByMonth() ([]bson.M, error) {
 	return out, nil
 }
 
-func (s *JobStatisticsService) GetDevCohortTopSkills(cohort string) ([]bson.M, error) {
+func (s *JobStatisticsService) GetDevCohortTopSkills(ctx context.Context, cohort string) ([]bson.M, error) {
 	match, err := s.cohortMatch(cohort)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, heavyQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -614,12 +614,12 @@ func (s *JobStatisticsService) GetDevCohortTopSkills(cohort string) ([]bson.M, e
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevCohortRemote(cohort string) ([]bson.M, error) {
+func (s *JobStatisticsService) GetDevCohortRemote(ctx context.Context, cohort string) ([]bson.M, error) {
 	match, err := s.cohortMatch(cohort)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -641,12 +641,12 @@ func (s *JobStatisticsService) GetDevCohortRemote(cohort string) ([]bson.M, erro
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevCohortLanguages(cohort string) ([]bson.M, error) {
+func (s *JobStatisticsService) GetDevCohortLanguages(ctx context.Context, cohort string) ([]bson.M, error) {
 	match, err := s.cohortMatch(cohort)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -667,12 +667,12 @@ func (s *JobStatisticsService) GetDevCohortLanguages(cohort string) ([]bson.M, e
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevCohortMetros(cohort string) ([]bson.M, error) {
+func (s *JobStatisticsService) GetDevCohortMetros(ctx context.Context, cohort string) ([]bson.M, error) {
 	match, err := s.cohortMatch(cohort)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -692,12 +692,12 @@ func (s *JobStatisticsService) GetDevCohortMetros(cohort string) ([]bson.M, erro
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevCohortEmployers(cohort string) ([]bson.M, error) {
+func (s *JobStatisticsService) GetDevCohortEmployers(ctx context.Context, cohort string) ([]bson.M, error) {
 	match, err := s.cohortMatch(cohort)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -719,12 +719,12 @@ func (s *JobStatisticsService) GetDevCohortEmployers(cohort string) ([]bson.M, e
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevCohortEmploymentTypes(cohort string) ([]bson.M, error) {
+func (s *JobStatisticsService) GetDevCohortEmploymentTypes(ctx context.Context, cohort string) ([]bson.M, error) {
 	match, err := s.cohortMatch(cohort)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
@@ -744,12 +744,12 @@ func (s *JobStatisticsService) GetDevCohortEmploymentTypes(cohort string) ([]bso
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevCohortExperience(cohort string) ([]bson.M, error) {
+func (s *JobStatisticsService) GetDevCohortExperience(ctx context.Context, cohort string) ([]bson.M, error) {
 	match, err := s.cohortMatch(cohort)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, devQueryTimeout)
 	defer cancel()
 
 	// Only yearsOfExperience > 0 — 0 is usually LLM "unknown", not junior.
@@ -780,12 +780,12 @@ func (s *JobStatisticsService) GetDevCohortExperience(cohort string) ([]bson.M, 
 	return s.aggregateResults(ctx, pipeline)
 }
 
-func (s *JobStatisticsService) GetDevCohortSummary(cohort string) ([]bson.M, error) {
+func (s *JobStatisticsService) GetDevCohortSummary(ctx context.Context, cohort string) ([]bson.M, error) {
 	match, err := s.cohortMatch(cohort)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, heavyQueryTimeout)
 	defer cancel()
 
 	pipeline := mongo.Pipeline{
