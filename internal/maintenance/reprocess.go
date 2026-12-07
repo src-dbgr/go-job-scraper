@@ -3,6 +3,7 @@ package maintenance
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -132,15 +133,21 @@ func sameValue(a, b any) bool {
 }
 
 // reprocessChanges returns the fields of reprocessedFields that differ between the
-// stored job and the new result. Unless allowEmpty, an empty new value does not replace
-// a non-empty stored one; kept lists those fields.
-func reprocessChanges(stored, result models.Job, allowEmpty bool) (changes []fieldChange, kept []string) {
+// stored job and the new result. Unless allowEmpty, a result value that may only be a
+// default is not written; kept lists those fields:
+//   - an empty value (see isEmpty) does not replace a non-empty stored one;
+//   - isActive only counts if the source data has is_active (sourceIsActive): otherwise
+//     false is just the LLM's guess;
+//   - remote only counts with a work model: without one, false means "not stated".
+func reprocessChanges(stored, result models.Job, allowEmpty, sourceIsActive bool) (changes []fieldChange, kept []string) {
 	for _, name := range reprocessedFields {
 		before, after := fieldValue(stored, name), fieldValue(result, name)
 		if sameValue(before, after) {
 			continue
 		}
-		if !allowEmpty && isEmpty(after) && !isEmpty(before) {
+		if !allowEmpty && ((isEmpty(after) && !isEmpty(before)) ||
+			(name == "isActive" && !sourceIsActive) ||
+			(name == "remote" && result.WorkModel == "")) {
 			kept = append(kept, name)
 			continue
 		}
@@ -311,7 +318,7 @@ func (r *reprocessRun) one(ctx context.Context, url string) (outcome jobOutcome)
 		return failed(err, "Failed to reprocess job")
 	}
 
-	changes, kept := reprocessChanges(*job, result, r.opts.AllowEmpty)
+	changes, kept := reprocessChanges(*job, result, r.opts.AllowEmpty, hasIsActive(src.Data))
 	if len(kept) > 0 {
 		log.Debug().Str("job_url", url).Strs("fields", kept).
 			Msg("Kept stored values the new result leaves empty (use --allow-empty to clear them)")
@@ -342,6 +349,14 @@ func (r *reprocessRun) one(ctx context.Context, url string) (outcome jobOutcome)
 	log.Debug().Str("job_url", url).Strs("changed_fields", names).Msg("Wrote reprocessed fields")
 	log.Info().Str("job_url", url).Str("job_title", result.Title).Int("changed_fields", len(names)).Msg("Reprocessed job")
 	return outcomeUpdated
+}
+
+// hasIsActive reports whether the JobCloud source data states is_active (true or false).
+func hasIsActive(data string) bool {
+	var src struct {
+		IsActive *bool `json:"is_active"`
+	}
+	return json.Unmarshal([]byte(data), &src) == nil && src.IsActive != nil
 }
 
 // maxPreviewValueRunes caps a value in the preview output (descriptions are long).

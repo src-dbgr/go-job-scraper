@@ -353,7 +353,7 @@ func TestReprocessChangesOnlyWritesDifferences(t *testing.T) {
 	result.WorkModel = ""   // empty: kept
 	result.IsActive = true  // a bool is never empty: written
 	result.Languages = []string{}
-	changes, kept := reprocessChanges(stored, result, false)
+	changes, kept := reprocessChanges(stored, result, false, true)
 	var names []string
 	for _, c := range changes {
 		names = append(names, c.field)
@@ -390,4 +390,44 @@ func TestReprocessGivesTheLLMTheCompactSource(t *testing.T) {
 	require.Len(t, llm.inputs, 1)
 	assert.NotContains(t, llm.inputs[0].Description, "template\":", "CompactDetail is applied")
 	assert.Contains(t, llm.inputs[0].Description, "template_text")
+}
+
+func TestReprocessBoolsOnlyFromStatedValues(t *testing.T) {
+	stored := storedJob("u", "Go Dev")
+	stored.IsActive = true
+	stored.Remote = true
+	result := stored
+	result.IsActive = false // the LLM's default, unless the source states it
+	result.Remote = false
+	result.WorkModel = ""
+
+	changes, kept := reprocessChanges(stored, result, false, false)
+	assert.Empty(t, changes)
+	assert.ElementsMatch(t, []string{"isActive", "remote", "workModel"}, kept)
+
+	// The source states is_active, the result has a work model: both are written.
+	result.WorkModel = "onsite"
+	changes, _ = reprocessChanges(stored, result, false, true)
+	var names []string
+	for _, c := range changes {
+		names = append(names, c.field)
+	}
+	assert.ElementsMatch(t, []string{"isActive", "remote"}, names)
+
+	// --allow-empty writes them as before.
+	result.WorkModel = ""
+	changes, _ = reprocessChanges(stored, result, true, false)
+	names = nil
+	for _, c := range changes {
+		names = append(names, c.field)
+	}
+	assert.ElementsMatch(t, []string{"isActive", "remote", "workModel"}, names)
+}
+
+func TestHasIsActive(t *testing.T) {
+	assert.True(t, hasIsActive(`{"is_active":false}`))
+	assert.True(t, hasIsActive(`{"is_active":true,"title":"x"}`))
+	assert.False(t, hasIsActive(`{"is_active":null}`))
+	assert.False(t, hasIsActive(`{"title":"x"}`))
+	assert.False(t, hasIsActive(`title=plain text`))
 }
