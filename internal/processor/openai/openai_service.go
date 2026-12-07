@@ -57,9 +57,11 @@ type Processor struct {
 	jobParser *parser.JobParser
 	// sem limits the LLM requests in flight (Config.Concurrency). Jobs wait for a slot
 	// before the request starts, so the HTTP timeout covers only the request itself.
-	sem           chan struct{}
-	retryBackoff  time.Duration
-	maxRetryAfter time.Duration
+	sem chan struct{}
+	// responseFormat is the marshalled response_format; nil = none sent.
+	responseFormat json.RawMessage
+	retryBackoff   time.Duration
+	maxRetryAfter  time.Duration
 }
 
 type HTTPClient interface {
@@ -88,6 +90,9 @@ type Config struct {
 	PresPenalty float64
 	// ForceJSON asks the provider for JSON-only output (Ollama / OpenAI json_object).
 	ForceJSON bool
+	// StructuredOutput sends the output schema (JobSchema) as response_format json_schema
+	// instead of json_object; it takes precedence over ForceJSON.
+	StructuredOutput bool
 	// DisableThink turns off reasoning/thinking modes (needed for Gemma etc. on Ollama).
 	DisableThink bool
 	Provider     string // for logs: "openai", "ollama", ...
@@ -117,17 +122,24 @@ func NewProcessor(config Config, promptRepo PromptRepository) (*Processor, error
 	if config.Concurrency < 1 {
 		config.Concurrency = 1
 	}
+	var format json.RawMessage
+	if rf := responseFormat(config, promptCategories(prompt)); rf != nil {
+		if format, err = json.Marshal(rf); err != nil {
+			return nil, fmt.Errorf("marshal response_format: %w", err)
+		}
+	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = config.Concurrency // keep one connection per slot
 	return &Processor{
 		// The timeout starts with Do, i.e. after the slot has been acquired.
-		client:        &http.Client{Timeout: timeout, Transport: transport},
-		config:        config,
-		prompt:        prompt,
-		jobParser:     parser.NewJobParser(),
-		sem:           make(chan struct{}, config.Concurrency),
-		retryBackoff:  defaultRetryBackoff,
-		maxRetryAfter: defaultMaxRetryAfter,
+		client:         &http.Client{Timeout: timeout, Transport: transport},
+		config:         config,
+		prompt:         prompt,
+		jobParser:      parser.NewJobParser(),
+		sem:            make(chan struct{}, config.Concurrency),
+		responseFormat: format,
+		retryBackoff:   defaultRetryBackoff,
+		maxRetryAfter:  defaultMaxRetryAfter,
 	}, nil
 }
 
@@ -221,8 +233,8 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 	if p.config.PresPenalty != 0 {
 		payload["presence_penalty"] = p.config.PresPenalty
 	}
-	if p.config.ForceJSON {
-		payload["response_format"] = map[string]string{"type": "json_object"}
+	if p.responseFormat != nil {
+		payload["response_format"] = p.responseFormat
 	}
 	if p.config.DisableThink {
 		payload["think"] = false

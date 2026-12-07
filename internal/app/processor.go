@@ -51,6 +51,8 @@ func initOpenAIProcessor(cfg *config.Config) (processor.JobProcessor, error) {
 		PresPenalty: cfg.OpenAI.PresPenalty,
 		ForceJSON:   true,
 		Provider:    "openai",
+
+		StructuredOutput: cfg.Processor.StructuredOutput,
 	}
 	return newLLMProcessor(cfg, openaiConfig)
 }
@@ -76,6 +78,8 @@ func initOllamaProcessor(cfg *config.Config) (processor.JobProcessor, error) {
 		ForceJSON:    true,
 		DisableThink: true,
 		Provider:     "ollama",
+
+		StructuredOutput: cfg.Processor.StructuredOutput,
 	}
 	return newLLMProcessor(cfg, ollamaConfig)
 }
@@ -93,6 +97,10 @@ func newLLMProcessor(cfg *config.Config, llmConfig openai.Config) (processor.Job
 		return nil, fmt.Errorf("processor.prompt_dir is required")
 	}
 	warnIfRunsMayTimeOut(cfg, llmConfig)
+	log.Info().
+		Str("provider", llmConfig.Provider).
+		Bool("structured_output", llmConfig.StructuredOutput).
+		Msg("LLM output format: JSON schema (response_format json_schema) if structured_output, else json_object")
 	p, err := openai.NewProcessor(llmConfig, openai.NewFilePromptRepository(cfg.Processor.PromptDir))
 	if err != nil {
 		return nil, err
