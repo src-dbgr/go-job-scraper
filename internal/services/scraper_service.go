@@ -30,6 +30,11 @@ var ErrShuttingDown = errors.New("scraper service is shutting down")
 // same key (scheduled or API-triggered) is still going on.
 var ErrAlreadyRunning = errors.New("scraper is already running")
 
+// ErrMaintenanceRunning is returned by ExecuteScraping and StartScraping while a
+// maintenance command (reprocess) holds the maintenance lock: it keeps the LLM busy, so
+// no run starts meanwhile. See WithMaintenanceLock.
+var ErrMaintenanceRunning = errors.New("maintenance running")
+
 // ErrStorage wraps storage failures that end a run.
 var ErrStorage = errors.New("storage error")
 
@@ -65,7 +70,7 @@ type RunStatus struct {
 	// jobs not yet done (still running, or dropped by a cancellation).
 	TotalJobs    int        `json:"total_jobs"`
 	Saved        int        `json:"saved"`          // processed and saved
-	SkippedKnown int        `json:"skipped_known"`  // already stored, not processed again
+	SkippedKnown int        `json:"skipped_known"`  // already stored (before processing, or meanwhile)
 	SkippedNonIT int        `json:"skipped_non_it"` // skipped as not relevant (non-IT, apprenticeship, ...)
 	Failed       int        `json:"failed"`         // detail fetch, LLM or storage error, or a panic
 	StartedAt    time.Time  `json:"started_at"`
@@ -81,6 +86,12 @@ type ScraperService struct {
 	storage   storage.Storage
 	processor processor.JobProcessor
 	workers   int
+	// sources keeps the source data of every saved job (nil = not kept); see
+	// WithSourceStore.
+	sources storage.SourceStore
+	// locks holds a lease per running scrape and tells whether a maintenance command
+	// holds its lock (nil = no locks); see WithLocks.
+	locks storage.Locker
 
 	// base is the app-wide context; every run is cancelled when it ends or Shutdown is called.
 	base       context.Context
@@ -101,7 +112,9 @@ type ScraperService struct {
 	closing bool
 	runs    sync.WaitGroup
 	running map[string]*runCounters // counters of the runs in progress, by key
-	last    map[string]RunStatus    // last run per key
+	// starting holds the keys whose run is being set up (lease, maintenance check).
+	starting map[string]bool
+	last     map[string]RunStatus // last run per key
 }
 
 // Option configures a ScraperService.
@@ -119,6 +132,22 @@ func WithFailureThreshold(threshold float64, minJobs int) Option {
 		s.failureMinJobs = int64(max(minJobs, 1))
 		s.checkFailures = true
 	}
+}
+
+// WithSourceStore makes the service store the scraped source data of every job it saves
+// (models.JobSource), so that the job can be processed again later without fetching it
+// from the portal. A failure to store it is logged; the saved job stays.
+func WithSourceStore(store storage.SourceStore) Option {
+	return func(s *ScraperService) { s.sources = store }
+}
+
+// WithLocks coordinates runs with the maintenance commands through locks: every run
+// holds a lease (storage.ScrapeLockPrefix + key) while it goes on, so that reprocess
+// does not start, and no run starts (ErrMaintenanceRunning) while reprocess holds the
+// maintenance lock. Both fail open: if the locks cannot be read or written, the run
+// starts anyway and only a warning is logged.
+func WithLocks(locks storage.Locker) Option {
+	return func(s *ScraperService) { s.locks = locks }
 }
 
 // ScrapingResult repräsentiert das Ergebnis eines Scraping-Durchlaufs
@@ -153,6 +182,7 @@ func NewScraperService(ctx context.Context, storage storage.Storage, processor p
 		cancelBase: cancel,
 		runTimeout: runTimeout,
 		running:    make(map[string]*runCounters),
+		starting:   make(map[string]bool),
 		last:       make(map[string]RunStatus),
 	}
 	for _, opt := range opts {
@@ -164,8 +194,8 @@ func NewScraperService(ctx context.Context, storage storage.Storage, processor p
 // ExecuteScraping führt den Scraping-Workflow aus (page-by-page, skip known, parallel LLM).
 // key names the scraper in its config (e.g. "jobsch"); only one run per key runs at a
 // time. The run ends early when ctx or the service's base context is cancelled or the
-// run timeout expires. Without doing any work it returns ErrShuttingDown after Shutdown
-// and ErrAlreadyRunning while key runs.
+// run timeout expires. Without doing any work it returns ErrShuttingDown after Shutdown,
+// ErrAlreadyRunning while key runs and ErrMaintenanceRunning during maintenance.
 func (s *ScraperService) ExecuteScraping(ctx context.Context, key string, scr scraper.Scraper, pages int) (result *ScrapingResult, err error) {
 	ctx, counters, endRun, err := s.beginRun(ctx, key, pages)
 	if err != nil {
@@ -178,7 +208,8 @@ func (s *ScraperService) ExecuteScraping(ctx context.Context, key string, scr sc
 
 // StartScraping registers a run synchronously and executes it in the background, so the
 // caller knows whether the run was accepted before it answers. Like ExecuteScraping it
-// fails (with no wait func) with ErrShuttingDown or ErrAlreadyRunning. Otherwise wait
+// fails (with no wait func) with ErrShuttingDown, ErrAlreadyRunning or
+// ErrMaintenanceRunning. Otherwise wait
 // blocks until the run has ended and returns what ExecuteScraping would have returned;
 // it may be called more than once.
 func (s *ScraperService) StartScraping(ctx context.Context, key string, scr scraper.Scraper, pages int) (wait func() (*ScrapingResult, error), err error) {

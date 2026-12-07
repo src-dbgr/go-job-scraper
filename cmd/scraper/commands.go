@@ -1,0 +1,180 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"time"
+
+	"job-scraper/internal/app"
+	"job-scraper/internal/maintenance"
+)
+
+// Exit codes of the binary.
+const (
+	exitOK          = 0
+	exitFailed      = 1
+	exitUsage       = 2   // unknown command or bad flags
+	exitInterrupted = 130 // SIGINT/SIGTERM ended a command; its progress is kept
+)
+
+// normalizeExamples is the number of changed jobs normalize prints.
+const normalizeExamples = 5
+
+const usageText = `Usage:
+  job-scraper                 start the server (API, scheduler, metrics)
+  job-scraper normalize [--dry-run] [--limit N]
+                              apply the current normalization rules to stored jobs
+  job-scraper reprocess [--dry-run | --preview] [--allow-empty] [--limit N]
+                        [--since DATE] [--scraper NAME]
+                              run the stored source data through the LLM again
+  job-scraper help            show this help
+
+All commands read the same configuration as the server (configs/config.yaml and
+environment). Back up the database (mongodump) before normalize or reprocess without
+--dry-run. reprocess keeps the LLM busy for about jobs x 30 s with a local Ollama.
+Run "job-scraper <command> -h" for the flags of a command.
+`
+
+// runners are the actions behind the commands; tests replace them.
+type runners struct {
+	server    func(ctx context.Context) int
+	normalize func(ctx context.Context, opts maintenance.NormalizeOptions, out io.Writer) error
+	reprocess func(ctx context.Context, opts maintenance.ReprocessOptions, out io.Writer) error
+}
+
+func defaultRunners(stop context.CancelFunc) runners {
+	return runners{
+		server:    func(ctx context.Context) int { return runServer(ctx, stop) },
+		normalize: app.RunNormalize,
+		reprocess: app.RunReprocess,
+	}
+}
+
+// dispatch runs the command named by args[0]; without arguments it starts the server.
+// An unknown command prints the help to stderr and returns exitUsage.
+func dispatch(ctx context.Context, args []string, r runners, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		return r.server(ctx)
+	}
+	switch args[0] {
+	case "normalize":
+		opts, err := parseNormalizeFlags(args[1:], stderr)
+		if err != nil {
+			return flagExit(err)
+		}
+		return commandExit(ctx, r.normalize(ctx, opts, stdout), stderr)
+	case "reprocess":
+		opts, err := parseReprocessFlags(args[1:], stderr)
+		if err != nil {
+			return flagExit(err)
+		}
+		return commandExit(ctx, r.reprocess(ctx, opts, stdout), stderr)
+	case "help", "-h", "-help", "--help":
+		_, _ = fmt.Fprint(stdout, usageText)
+		return exitOK
+	default:
+		_, _ = fmt.Fprintf(stderr, "unknown command %q\n\n%s", args[0], usageText)
+		return exitUsage
+	}
+}
+
+func parseNormalizeFlags(args []string, stderr io.Writer) (maintenance.NormalizeOptions, error) {
+	fs := flag.NewFlagSet("normalize", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dryRun := fs.Bool("dry-run", false, "count and show the changes, write nothing")
+	limit := fs.Int64("limit", 0, "look at no more than N jobs (0 = all)")
+	if err := parseFlags(fs, args); err != nil {
+		return maintenance.NormalizeOptions{}, err
+	}
+	if *limit < 0 {
+		return maintenance.NormalizeOptions{}, usageError(fs, "--limit must not be negative")
+	}
+	return maintenance.NormalizeOptions{DryRun: *dryRun, Limit: *limit, Examples: normalizeExamples}, nil
+}
+
+func parseReprocessFlags(args []string, stderr io.Writer) (maintenance.ReprocessOptions, error) {
+	fs := flag.NewFlagSet("reprocess", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dryRun := fs.Bool("dry-run", false, "only count the selected jobs; no LLM call, nothing written")
+	preview := fs.Bool("preview", false, "call the LLM, write nothing, print the field changes per job (5 jobs unless --limit)")
+	allowEmpty := fs.Bool("allow-empty", false,
+		"let an empty result value replace a non-empty stored one, and write isActive and remote even if the source does not state them")
+	limit := fs.Int64("limit", 0, "process at most N jobs, newest source data first (0 = all)")
+	since := fs.String("since", "", "only source data fetched on or after DATE (YYYY-MM-DD in UTC, or RFC 3339)")
+	scraper := fs.String("scraper", "", "only jobs of this scraper key from the config (e.g. jobsch)")
+	if err := parseFlags(fs, args); err != nil {
+		return maintenance.ReprocessOptions{}, err
+	}
+	if *limit < 0 {
+		return maintenance.ReprocessOptions{}, usageError(fs, "--limit must not be negative")
+	}
+	if *dryRun && *preview {
+		return maintenance.ReprocessOptions{}, usageError(fs, "--dry-run and --preview exclude each other")
+	}
+	opts := maintenance.ReprocessOptions{
+		DryRun: *dryRun, Preview: *preview, AllowEmpty: *allowEmpty, Limit: *limit, Scraper: *scraper,
+	}
+	if *since != "" {
+		t, err := parseSince(*since)
+		if err != nil {
+			return maintenance.ReprocessOptions{}, usageError(fs, err.Error())
+		}
+		opts.Since = t
+	}
+	return opts, nil
+}
+
+// parseSince reads a date (YYYY-MM-DD, midnight UTC) or an RFC 3339 time.
+func parseSince(s string) (time.Time, error) {
+	if t, err := time.Parse(time.DateOnly, s); err == nil {
+		return t, nil
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UTC(), nil
+	}
+	return time.Time{}, fmt.Errorf("--since %q is neither YYYY-MM-DD nor RFC 3339", s)
+}
+
+// parseFlags parses args into fs and rejects positional arguments.
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return usageError(fs, fmt.Sprintf("unexpected argument %q", fs.Arg(0)))
+	}
+	return nil
+}
+
+func usageError(fs *flag.FlagSet, msg string) error {
+	_, _ = fmt.Fprintf(fs.Output(), "%s: %s\n", fs.Name(), msg)
+	fs.Usage()
+	return errBadUsage
+}
+
+var errBadUsage = errors.New("bad usage")
+
+// flagExit maps a flag parsing error to the exit code: -h is no error.
+func flagExit(err error) int {
+	if errors.Is(err, flag.ErrHelp) {
+		return exitOK
+	}
+	return exitUsage
+}
+
+// commandExit maps the result of a command to the exit code. A command that finished
+// without error exits with 0, even if a signal arrived after it was done.
+func commandExit(ctx context.Context, err error, stderr io.Writer) int {
+	switch {
+	case err == nil:
+		return exitOK
+	case ctx.Err() != nil:
+		_, _ = fmt.Fprintln(stderr, "interrupted; the work done so far is kept")
+		return exitInterrupted
+	}
+	_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+	return exitFailed
+}

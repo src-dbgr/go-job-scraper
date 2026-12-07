@@ -7,6 +7,7 @@ import (
 	"job-scraper/internal/models"
 	"job-scraper/internal/processor"
 	"job-scraper/internal/scraper"
+	"job-scraper/internal/storage"
 	"sync"
 	"time"
 
@@ -215,6 +216,14 @@ func (s *ScraperService) processJob(
 	if err == nil {
 		err = s.storage.SaveJob(ctx, processedJob)
 	}
+	if errors.Is(err, storage.ErrJobExists) {
+		// Stored in the meantime (e.g. by another instance or by hand): counted as known
+		// like a job skipped before processing; its stored source data stays.
+		markKnown(mu, existingURLs, job.URL)
+		c.count(&c.skippedKnown, resultSkippedKnown)
+		log.Info().Str("job_url", job.URL).Msg("Job stored meanwhile, counted as known")
+		return
+	}
 	if err != nil {
 		// A job dropped by the cancellation of the run is not a failure of that job.
 		if ctx.Err() == nil {
@@ -226,11 +235,30 @@ func (s *ScraperService) processJob(
 
 	markKnown(mu, existingURLs, job.URL)
 	c.count(&c.saved, resultSaved)
+	s.saveSource(ctx, job, c.key)
 
 	log.Info().
 		Str("job_url", processedJob.URL).
 		Str("job_title", processedJob.Title).
 		Msg("Successfully processed and saved job")
+}
+
+// sourceSaveTimeout bounds saving the source data of a saved job.
+const sourceSaveTimeout = 5 * time.Second
+
+// saveSource stores the source data of a newly saved job under the scraper key, if the
+// service keeps sources. It runs even if the run was cancelled right after the job was
+// saved, so that job and source data stay together. A failure only logs: the job
+// itself is saved, it just cannot be reprocessed from stored data.
+func (s *ScraperService) saveSource(ctx context.Context, job models.Job, key string) {
+	if s.sources == nil || (job.SourceData == "" && job.Description == "") {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sourceSaveTimeout)
+	defer cancel()
+	if err := s.sources.SaveJobSource(ctx, models.NewJobSource(job, key, time.Now())); err != nil {
+		log.Warn().Err(err).Str("job_url", job.URL).Msg("Failed to save job source data; the job is saved")
+	}
 }
 
 // isKnown reports under mu whether url is in urls.

@@ -16,6 +16,7 @@ import (
 	"job-scraper/internal/models"
 	"job-scraper/internal/scraper"
 	"job-scraper/internal/services"
+	"job-scraper/internal/storage"
 
 	"github.com/rs/zerolog"
 )
@@ -405,5 +406,46 @@ func TestRunResultLogLevel(t *testing.T) {
 	}
 	if _, msg := runResultLog(services.StatusCompletedWithErrors, services.ErrTooManyJobsFailed); msg != "API-triggered scraping completed with errors" {
 		t.Errorf("message = %q", msg)
+	}
+}
+
+// maintenanceLock is a storage.Locker whose maintenance lock is held by reprocess.
+type maintenanceLock struct{}
+
+func (maintenanceLock) ActiveLocks(_ context.Context, id string) ([]storage.Lock, error) {
+	if id != storage.MaintenanceLockID {
+		return nil, nil
+	}
+	return []storage.Lock{{ID: id, Owner: "job-scraper reprocess on host", ExpiresAt: time.Now().Add(time.Minute)}}, nil
+}
+func (maintenanceLock) AcquireLock(context.Context, string, string, time.Duration) (bool, *storage.Lock, error) {
+	return true, nil, nil
+}
+func (maintenanceLock) RenewLock(context.Context, string, string, time.Duration) (bool, error) {
+	return true, nil
+}
+func (maintenanceLock) ReleaseLock(context.Context, string, string) error { return nil }
+
+func TestScrapeConflictDuringMaintenance(t *testing.T) {
+	a := newGateScraper("a", 1)
+	svc := services.NewScraperService(context.Background(), &runStorage{}, passProcessor{}, 0,
+		services.WithLocks(maintenanceLock{}))
+	api := NewAPI(map[string]scraper.Scraper{"a": a}, &runStorage{}, passProcessor{}, svc, nil,
+		Options{ScraperConfigs: map[string]*config.ScraperConfig{"a": {DefaultPages: 1, MaxPages: 1}}})
+	env := &scrapeEnv{api: api, svc: svc}
+
+	rec := env.post("/api/v1/scrape/a", "")
+	wantCode(t, rec, http.StatusConflict)
+	var body struct{ Error, Code string }
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body.Error, "maintenance") || !strings.Contains(body.Error, "reprocess on host") {
+		t.Errorf("error = %q, want a clear maintenance message naming the holder", body.Error)
+	}
+	select {
+	case <-a.started:
+		t.Fatal("the scraper ran during maintenance")
+	default:
 	}
 }

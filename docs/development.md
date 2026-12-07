@@ -9,7 +9,7 @@ in seconds and needs no Docker. `make test-integration` runs the testcontainers 
 
 | Path | Content |
 |------|---------|
-| `cmd/scraper` | entry point; loads `.env` outside containers, handles signals |
+| `cmd/scraper` | entry point; loads `.env` outside containers, handles signals, dispatches the commands (`normalize`, `reprocess`; none = server) |
 | `internal/app` | wiring: config → storage, scrapers, processor, scheduler, API, metrics; shutdown |
 | `internal/config` | loads `configs/config.yaml` plus env overrides and validates every key |
 | `internal/httpx` | outbound HTTP client of the scrapers (User-Agent, retries, request delay) |
@@ -17,7 +17,9 @@ in seconds and needs no Docker. `make test-integration` runs the testcontainers 
 | `internal/processor` | LLM processor (OpenAI-compatible, used for Ollama and OpenAI) |
 | `internal/parser` | tolerant parsing of the LLM output |
 | `internal/services` | scrape run lifecycle (`scraper_service.go`, `run_*.go`) and statistics services |
-| `internal/storage/mongodb` | MongoDB storage, indexes created at startup |
+| `internal/storage/mongodb` | MongoDB storage (`jobs`, `job_sources`, `locks`), indexes created at startup |
+| `internal/maintenance` | `normalize` and `reprocess` commands on stored jobs, maintenance lock |
+| `internal/lease` | leases in the `locks` collection (take, heartbeat, release) for scrapes and reprocess |
 | `internal/api` | gorilla/mux router (`api.go`) and handlers |
 | `internal/metrics` | Prometheus metrics (`domains/`) and the job collector |
 | `configs/`, `prompts/` | defaults, Grafana provisioning and dashboards, LLM prompt |
@@ -25,6 +27,9 @@ in seconds and needs no Docker. `make test-integration` runs the testcontainers 
 
 ## Rules that are easy to break
 
+- **A new `models.Job` field must be classified** for `reprocess`: add its BSON name to
+  `reprocessedFields` (derived from the source data) or `keptFields` (identity) in
+  `internal/maintenance/reprocess.go`; `TestEveryJobFieldIsClassified` fails otherwise.
 - **Defaults live only in `configs/config.yaml`.** No hardcoded fallbacks for model, query or
   page size in code. A new key needs a row in the README configuration table.
 - **Route order:** gorilla/mux takes the first match, so register fixed segments such as
