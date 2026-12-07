@@ -619,6 +619,86 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/v1/stats/salary-bands:
+    get:
+      operationId: getSalaryBands
+      tags: [Statistics]
+      summary: Salary bands (p25, median, p75 per year in CHF), overall and per category
+      description: |
+        Percentiles of the yearly gross salary midpoint `(salaryMin + salaryMax) / 2` of the
+        jobs with a CHF salary range stated per year or month (both bounds). Left out:
+        other currencies (never converted), hourly and daily rates (counted in
+        `salary-coverage`) and open ranges ("ab CHF 100'000"). MongoDB groups the
+        midpoints into 1000-CHF buckets; the percentiles are interpolated between the
+        closest ranks and rounded to 100 CHF. A group needs at least `minGroupSize` (5)
+        jobs of at least `minCompanies` (3) different companies (by name,
+        case-insensitive), with or without filters: below that the overall percentiles
+        are `null` and a category is left out (counted in `hiddenCategories`). A job
+        counts in each of its categories.
+      parameters:
+        - name: category
+          in: query
+          required: false
+          description: Only jobs of this category (case-insensitive); `byCategory` then holds only it.
+          schema:
+            type: string
+            examples: [SOFTWARE_DEVELOPER]
+        - name: experienceMin
+          in: query
+          required: false
+          description: Only jobs that ask for at least this many years of experience.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 50
+        - name: location
+          in: query
+          required: false
+          description: Only jobs whose location contains any term (case-insensitive, literal, as in `location-count`); up to 10 terms of 1 to 100 bytes.
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 10
+            items:
+              type: string
+              minLength: 1
+              maxLength: 100
+      responses:
+        '200':
+          description: Salary bands
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalaryBands'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/stats/salary-coverage:
+    get:
+      operationId: getSalaryCoverage
+      tags: [Statistics]
+      summary: Share of jobs with a structured salary, overall, per category and per month
+      description: |
+        `withSalary` counts jobs with `salaryMin` or `salaryMax` (any currency),
+        `withSalaryText` jobs with a non-empty `salary` text, readable or not;
+        `withHourlyOrDailyRate` the jobs of `withSalary` stated per hour or day (left out
+        of `salary-bands`);
+        `percentage` is `withSalary / total` in percent (one decimal). Categories: most
+        jobs first, a job counts in each of its categories. Months: by `postingDate`,
+        oldest first; jobs without a posting date are left out of the months.
+      responses:
+        '200':
+          description: Salary coverage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalaryCoverage'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   # --- Dev statistics -----------------------------------------------------------------
 
   /api/v1/stats/dev/role-mix:
@@ -1536,6 +1616,37 @@ components:
         salary:
           type: string
           description: Free text as stated in the posting
+        salaryMin:
+          type: integer
+          minimum: 20000
+          maximum: 500000
+          description: |
+            Lower bound of the structured salary: gross per year at 100 % in
+            `salaryCurrency` (monthly amounts x12, or x13 with a 13th monthly salary; daily
+            x260; hourly x2080). Missing = unknown (no salary, or only an upper bound).
+          examples: [110000]
+        salaryMax:
+          type: integer
+          minimum: 20000
+          maximum: 500000
+          description: Upper bound, as `salaryMin`; missing = unknown (no salary, or only a lower bound)
+          examples: [130000]
+        salaryCurrency:
+          type: string
+          enum: [CHF, EUR, USD, GBP]
+          description: Currency of the structured salary, never converted; missing if not recognisable
+        salaryPeriod:
+          type: string
+          enum: [year, month, day, hour]
+          description: Period the posting stated the amounts in
+        salarySource:
+          type: string
+          enum: [source, llm, parsed]
+          description: |
+            Where the structured salary comes from: `source` (portal data; JobCloud has
+            none today), `llm` (amounts the LLM read, written in the posting and within
+            10 % of the parsed `salary` text) or `parsed` (the `salary` text, by the
+            deterministic parser or `normalize`). A net salary has no structured salary.
         yearsOfExperience:
           type: integer
           description: 0 = not stated
@@ -1653,6 +1764,126 @@ components:
         p90Days: 33.1
         byCategory:
           - {category: SOFTWARE_DEVELOPER, count: 211, medianDays: 17.0, p75Days: 25.5, p90Days: 34.2}
+
+    SalaryBand:
+      type: object
+      required: [count, companies, p25, median, p75]
+      properties:
+        count:
+          type: integer
+          minimum: 0
+          description: Jobs with a CHF salary range in the group
+        companies:
+          type: integer
+          minimum: 0
+          description: Different named companies among them (case-insensitive)
+        p25:
+          type: [integer, 'null']
+          description: CHF per year; `null` below `minGroupSize` jobs or `minCompanies` companies
+        median:
+          type: [integer, 'null']
+        p75:
+          type: [integer, 'null']
+
+    CategorySalaryBand:
+      allOf:
+        - $ref: '#/components/schemas/SalaryBand'
+        - type: object
+          required: [category]
+          properties:
+            category:
+              type: string
+
+    SalaryBands:
+      allOf:
+        - $ref: '#/components/schemas/SalaryBand'
+        - type: object
+          required: [currency, period, minGroupSize, minCompanies, byCategory, hiddenCategories]
+          properties:
+            currency:
+              type: string
+              const: CHF
+            period:
+              type: string
+              const: year
+            minGroupSize:
+              type: integer
+              description: Groups with fewer jobs get no percentiles (overall) or are left out (categories)
+            minCompanies:
+              type: integer
+              description: Groups with fewer different companies, likewise
+            byCategory:
+              type: array
+              items:
+                $ref: '#/components/schemas/CategorySalaryBand'
+            hiddenCategories:
+              type: integer
+              minimum: 0
+              description: Categories left out for having fewer than `minGroupSize` jobs or `minCompanies` companies
+      example:
+        currency: CHF
+        period: year
+        minGroupSize: 5
+        minCompanies: 3
+        count: 212
+        companies: 118
+        p25: 105000
+        median: 120000
+        p75: 136500
+        byCategory:
+          - {category: SOFTWARE_DEVELOPER, count: 97, companies: 61, p25: 108000, median: 121500, p75: 138000}
+        hiddenCategories: 6
+
+    SalaryCoverageGroup:
+      type: object
+      required: [total, withSalary, percentage, withSalaryText, withHourlyOrDailyRate]
+      properties:
+        total:
+          type: integer
+          minimum: 0
+        withSalary:
+          type: integer
+          minimum: 0
+          description: Jobs with a structured salary (any currency)
+        percentage:
+          type: number
+          description: '`withSalary / total` in percent, one decimal; 0 without jobs'
+        withSalaryText:
+          type: integer
+          minimum: 0
+          description: Jobs with a salary text, readable or not
+        withHourlyOrDailyRate:
+          type: integer
+          minimum: 0
+          description: Jobs of `withSalary` stated per hour or day; not in `salary-bands`
+
+    SalaryCoverage:
+      allOf:
+        - $ref: '#/components/schemas/SalaryCoverageGroup'
+        - type: object
+          required: [byCategory, byMonth]
+          properties:
+            byCategory:
+              type: array
+              items:
+                allOf:
+                  - $ref: '#/components/schemas/SalaryCoverageGroup'
+                  - type: object
+                    required: [category]
+                    properties:
+                      category:
+                        type: string
+            byMonth:
+              type: array
+              items:
+                allOf:
+                  - $ref: '#/components/schemas/SalaryCoverageGroup'
+                  - type: object
+                    required: [month]
+                    properties:
+                      month:
+                        type: string
+                        pattern: '^\d{4}-\d{2}$'
 
     JobUrlSet:
       type: object

@@ -179,6 +179,8 @@ func TestRouteMatching(t *testing.T) {
 		{http.MethodGet, "/api/v1/stats/dev/cohort/senior/experience", "/api/v1/stats/dev/cohort/{cohort}/experience"},
 		{http.MethodGet, "/api/v1/stats/new-postings-per-day", "/api/v1/stats/new-postings-per-day"},
 		{http.MethodGet, "/api/v1/stats/listing-duration", "/api/v1/stats/listing-duration"},
+		{http.MethodGet, "/api/v1/stats/salary-bands", "/api/v1/stats/salary-bands"},
+		{http.MethodGet, "/api/v1/stats/salary-coverage", "/api/v1/stats/salary-coverage"},
 		{http.MethodGet, "/health", "/health"},
 	}
 
