@@ -9,7 +9,7 @@ in seconds and needs no Docker. `make test-integration` runs the testcontainers 
 
 | Path | Content |
 |------|---------|
-| `cmd/scraper` | entry point; loads `.env` outside containers, handles signals, dispatches the commands (`normalize`, `reprocess`; none = server) |
+| `cmd/scraper` | entry point; loads `.env` outside containers, handles signals, dispatches the commands (`normalize`, `reprocess`, `backfill-seen`; none = server) |
 | `internal/app` | wiring: config → storage, scrapers, processor, scheduler, API, metrics; shutdown |
 | `internal/config` | loads `configs/config.yaml` plus env overrides and validates every key |
 | `internal/httpx` | outbound HTTP client of the scrapers (User-Agent, retries, request delay) |
@@ -18,7 +18,7 @@ in seconds and needs no Docker. `make test-integration` runs the testcontainers 
 | `internal/parser` | tolerant parsing of the LLM output |
 | `internal/services` | scrape run lifecycle (`scraper_service.go`, `run_*.go`) and statistics services |
 | `internal/storage/mongodb` | MongoDB storage (`jobs`, `job_sources`, `locks`), indexes created at startup |
-| `internal/maintenance` | `normalize` and `reprocess` commands on stored jobs, maintenance lock |
+| `internal/maintenance` | `normalize`, `reprocess` and `backfill-seen` commands on stored jobs, maintenance lock |
 | `internal/lease` | leases in the `locks` collection (take, heartbeat, release) for scrapes and reprocess |
 | `internal/api` | gorilla/mux router (`api.go`) and handlers |
 | `internal/metrics` | Prometheus metrics (`domains/`) and the job collector |
@@ -30,6 +30,7 @@ in seconds and needs no Docker. `make test-integration` runs the testcontainers 
 - **A new `models.Job` field must be classified** for `reprocess`: add its BSON name to
   `reprocessedFields` (derived from the source data) or `keptFields` (identity) in
   `internal/maintenance/reprocess.go`; `TestEveryJobFieldIsClassified` fails otherwise.
+  Fields the scrape run sets (`source`, `firstSeen`, `lastSeen`, `lastSeenPage`) are kept.
 - **Defaults live only in `configs/config.yaml`.** No hardcoded fallbacks for model, query or
   page size in code. A new key needs a row in the README configuration table.
 - **Route order:** gorilla/mux takes the first match, so register fixed segments such as
@@ -55,6 +56,8 @@ in seconds and needs no Docker. `make test-integration` runs the testcontainers 
    `ScrapePages` and `Name`. Use an `*httpx.Client` for every request, return
    `scraper.ErrAbortRun` (wrapped) for errors that should end the run, and report hits you
    do not return through `scraper.RunObserverFrom(ctx)` so the run counts stay complete.
+   Report a hit skipped as known with its URL (`KnownSkipped(url)`): the run updates its
+   `lastSeen` from these reports, one bulk write per page.
 2. Register it in `initScrapers` (`internal/app/scraper.go`) and wrap it with
    `scraper.NewPaginatedMetricsDecorator`, as the JobCloud scrapers are.
 3. Add a `scrapers.<name>` section to `configs/config.yaml` (at least `base_url`,

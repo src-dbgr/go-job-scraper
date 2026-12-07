@@ -63,6 +63,22 @@ Read these before you update an existing installation.
 
 ### Added
 
+- Listing lifecycle: every job records `source` (scraper key), `firstSeen`, `lastSeen`
+  (UTC; first and last time a scrape run found it among its search hits) and
+  `lastSeenPage`. Known hits only get a new `lastSeen`/`lastSeenPage`, one bulk update per
+  search page, without detail request or LLM call. New config keys `listing_stale_after`
+  (default `7d`) and `listing_safe_page_margin` (default `1`): a job unseen for longer
+  counts as delisted only if it was last seen well inside the scraped pages, otherwise
+  as uncertain; derived at query time.
+- `GET /api/v1/jobs` accepts `active=true|false|uncertain` and `sort` by `[-]lastSeen`
+  and `[-]firstSeen`; new indexes `last_seen_id` and `first_seen_id`.
+- `GET /api/v1/stats/new-postings-per-day` (by `firstSeen`, days in Europe/Zurich) and
+  `GET /api/v1/stats/listing-duration?window=180d` (median, p75, p90 of the listing
+  duration of safely delisted jobs from 0.1-day histograms, overall and per category;
+  uncertain, seen-once and left-censored jobs only counted).
+- Command `job-scraper backfill-seen [--dry-run] [--limit N]`: fills `firstSeen` and
+  `source` of jobs stored before they existed (ObjectID time, base URL; `lastSeen` stays
+  unknown); no LLM, idempotent. `reprocess` never writes the lifecycle fields.
 - OpenAPI 3.1 description of the REST API in `docs/openapi.yaml`: every route with its
   parameters (types, bounds, defaults), response schemas, error format, status codes,
   `X-Total-Count`, `Retry-After` and the optional bearer token. A unit test fails when a

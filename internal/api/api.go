@@ -25,6 +25,7 @@ type API struct {
 	jobStats       *services.JobStatsService
 	devStats       *services.DevStatsService
 	devTrends      *services.DevTrendsService
+	listing        *services.ListingStatsService
 	now            func() time.Time // clock for date windows; replaced in tests
 }
 
@@ -58,6 +59,7 @@ func NewAPI(
 	}
 	if stats != nil {
 		api.jobStats, api.devStats, api.devTrends = stats.Jobs, stats.Dev, stats.Trends
+		api.listing = stats.Listing
 	}
 	api.setupRoutes()
 	return api
@@ -122,6 +124,8 @@ func (a *API) setupRoutes() {
 	v1Router.HandleFunc("/stats/optionalskills/{skill}", a.getOptionalSkillFrequencyPerDay).Methods("GET")
 	v1Router.HandleFunc("/stats/job-categories-counts", a.getJobCategoryCounts).Methods("GET")
 	v1Router.HandleFunc("/stats/location-count", a.getLocationCount).Methods("GET")
+	v1Router.HandleFunc("/stats/new-postings-per-day", a.getNewPostingsPerDay).Methods("GET")
+	v1Router.HandleFunc("/stats/listing-duration", a.getListingDuration).Methods("GET")
 
 	// Dev / Architect focused stats (filtered role family + tech skill whitelist)
 	v1Router.HandleFunc("/stats/dev/role-mix", a.getDevRoleMix).Methods("GET")

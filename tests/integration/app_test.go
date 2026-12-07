@@ -34,6 +34,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
@@ -195,6 +196,26 @@ type fakeUpstream struct {
 
 	portalRequests atomic.Int64 // search and detail requests
 	llmRequests    atomic.Int64
+	// detailRequests and llmJobs count the detail fetches per job ID and the LLM
+	// requests per company.
+	detailRequests map[string]int
+	llmJobs        map[string]int
+}
+
+// requestCounts returns the detail fetches of job id and the LLM requests for company.
+func (f *fakeUpstream) requestCounts(id, company string) (details, llm int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.detailRequests[id], f.llmJobs[company]
+}
+
+func (f *fakeUpstream) countRequest(m *map[string]int, key string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if *m == nil {
+		*m = map[string]int{}
+	}
+	(*m)[key]++
 }
 
 // setLLMReply makes the fake LLM answer reply for postings of company from now on, as a
@@ -250,6 +271,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 	mux.HandleFunc("/api/v1/public/search/job/", func(w http.ResponseWriter, r *http.Request) {
 		f.portalRequests.Add(1)
 		id := path.Base(r.URL.Path)
+		f.countRequest(&f.detailRequests, id)
 		for _, j := range portalJobs() {
 			if j.id == id {
 				writeJSON(w, j.detail)
@@ -280,6 +302,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 		}
 		for _, j := range portalJobs() {
 			if strings.Contains(prompt, j.company) {
+				f.countRequest(&f.llmJobs, j.company)
 				writeJSON(w, map[string]interface{}{
 					"choices": []map[string]interface{}{
 						{"message": map[string]interface{}{"content": f.llmReply(j)}},
@@ -382,8 +405,8 @@ scrapers:
   jobsch:
     base_url: %[3]q
     api_key: test-key
-    default_pages: 1
-    max_pages: 1
+    default_pages: 5
+    max_pages: 5
     schedule: "0 0 1 1 *"
 logging:
   level: info
@@ -430,6 +453,42 @@ func getJSON(client *http.Client, url string, out interface{}) error {
 		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// startScrape starts a jobsch run of one page over the API.
+func startScrape(ctx context.Context, t *testing.T, client *http.Client, baseURL string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/v1/scrape/jobsch?pages=1", nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusAccepted, resp.StatusCode, "scraping request should be accepted")
+}
+
+// waitForRunEnd waits until the jobsch run started after since has ended and returns
+// its skipped_known count.
+func waitForRunEnd(t *testing.T, client *http.Client, baseURL string, since time.Time) (skippedKnown int) {
+	t.Helper()
+	eventually(t, 30*time.Second, 200*time.Millisecond, func() error {
+		var statuses []struct {
+			Name         string    `json:"name"`
+			Status       string    `json:"status"`
+			StartedAt    time.Time `json:"started_at"`
+			SkippedKnown int       `json:"skipped_known"`
+		}
+		if err := getJSON(client, baseURL+"/api/v1/scrapers/status", &statuses); err != nil {
+			return err
+		}
+		for _, st := range statuses {
+			if st.Name == "jobsch" && !st.StartedAt.Before(since.Truncate(time.Second)) && st.Status != "Running" {
+				skippedKnown = st.SkippedKnown
+				return nil
+			}
+		}
+		return fmt.Errorf("jobsch run not finished: %+v", statuses)
+	})
+	return skippedKnown
 }
 
 func validateJobProperties(t *testing.T, job models.Job) {
@@ -550,6 +609,79 @@ func TestJobScraper(t *testing.T) {
 			assert.Equal(t, upstream.URL+"/de/stellenangebote/detail/"+id+"/", job.Link, "public posting link")
 		}
 		assert.Empty(t, upstream.unexpectedRequests(), "fake upstream got unexpected requests")
+	})
+
+	t.Run("Second Run Updates LastSeen", func(t *testing.T) {
+		// The jobs saved by the first run carry firstSeen = lastSeen and their scraper.
+		var first []models.Job
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/jobs", &first))
+		require.Len(t, first, len(fakeJobs))
+		firstByURL := map[string]models.Job{}
+		for _, job := range first {
+			require.NotNil(t, job.FirstSeen, "%s has no firstSeen", job.URL)
+			require.NotNil(t, job.LastSeen, "%s has no lastSeen", job.URL)
+			assert.Equal(t, *job.FirstSeen, *job.LastSeen)
+			assert.WithinDuration(t, time.Now(), *job.FirstSeen, time.Minute)
+			assert.Equal(t, "jobsch", job.Source)
+			firstByURL[job.URL] = job
+		}
+		before := map[string][2]int{}
+		for _, j := range fakeJobs {
+			d, l := upstream.requestCounts(j.id, j.company)
+			before[j.id] = [2]int{d, l}
+		}
+
+		// The search page lists the same jobs again: the known ones only get a new
+		// lastSeen, without a detail fetch or an LLM call.
+		time.Sleep(10 * time.Millisecond) // lastSeen must be measurably later
+		started := time.Now()
+		startScrape(ctx, t, client, baseURL)
+		assert.Equal(t, len(fakeJobs), waitForRunEnd(t, client, baseURL, started))
+		for _, j := range fakeJobs {
+			d, l := upstream.requestCounts(j.id, j.company)
+			assert.Equal(t, before[j.id], [2]int{d, l}, "%s: detail fetches/LLM requests changed in the second run", j.id)
+		}
+
+		var second []models.Job
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/jobs", &second))
+		require.Len(t, second, len(fakeJobs), "no job is stored twice")
+		for _, job := range second {
+			prev := firstByURL[job.URL]
+			require.NotNil(t, job.LastSeen)
+			assert.Equal(t, *prev.FirstSeen, *job.FirstSeen, "%s: firstSeen stays", job.URL)
+			assert.True(t, job.LastSeen.After(*prev.LastSeen), "%s: lastSeen %v not after %v", job.URL, job.LastSeen, prev.LastSeen)
+			assert.False(t, job.LastSeen.Before(started.Truncate(time.Millisecond)), "%s: lastSeen %v before the second run", job.URL, job.LastSeen)
+			assert.Equal(t, 1, job.LastSeenPage, "%s: found on search page 1", job.URL)
+		}
+		assert.Empty(t, upstream.unexpectedRequests())
+
+		// Directly on MongoDB: an older sighting (a delayed write) changes neither
+		// lastSeen nor lastSeenPage; a newer one moves both, page 0 removes the page.
+		store, err := mongodb.NewClient(ctx, mongoURI, "jobsdb_test")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close(context.Background()) })
+		job := second[0]
+		n, err := store.MarkJobsSeen(ctx, []string{job.URL, upstream.URL + "/not-stored"}, job.LastSeen.Add(-time.Hour), 4)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), n)
+		got, err := store.GetJobByURL(ctx, job.URL)
+		require.NoError(t, err)
+		assert.True(t, got.LastSeen.Equal(*job.LastSeen))
+		assert.Equal(t, 1, got.LastSeenPage, "an older sighting keeps the page")
+		later := job.LastSeen.Add(time.Second)
+		_, err = store.MarkJobsSeen(ctx, []string{job.URL}, later, 3)
+		require.NoError(t, err)
+		got, err = store.GetJobByURL(ctx, job.URL)
+		require.NoError(t, err)
+		assert.True(t, got.LastSeen.Equal(later))
+		assert.Equal(t, 3, got.LastSeenPage)
+		_, err = store.MarkJobsSeen(ctx, []string{job.URL}, later.Add(time.Second), 0)
+		require.NoError(t, err)
+		got, err = store.GetJobByURL(ctx, job.URL)
+		require.NoError(t, err)
+		assert.Equal(t, 0, got.LastSeenPage, "page 0 removes lastSeenPage")
+		_, err = store.MarkJobsSeen(ctx, []string{job.URL}, later.Add(2*time.Second), 1)
+		require.NoError(t, err)
 	})
 
 	t.Run("Job Sources", func(t *testing.T) {
@@ -771,6 +903,192 @@ func TestJobScraper(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("Backfill Seen Command", func(t *testing.T) {
+		// A job stored before firstSeen/lastSeen/source existed gets them from its
+		// ObjectID time and its URL; the jobs of the scrape runs keep theirs.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		jobs := mc.Database("jobsdb_test").Collection("jobs")
+		created := time.Date(2025, 5, 6, 7, 8, 9, 0, time.UTC)
+		legacyID := primitive.NewObjectIDFromTimestamp(created)
+		_, err = jobs.InsertOne(ctx, bson.M{
+			"_id":           legacyID,
+			"title":         "Legacy Seen Engineer",
+			"url":           upstream.URL + "/api/v1/public/search/job/legacy-seen",
+			"jobCategories": []string{"SOFTWARE_DEVELOPER"},
+			"postingDate":   time.Date(2024, 10, 22, 0, 0, 0, 0, time.UTC),
+		})
+		require.NoError(t, err)
+		missing, err := jobs.CountDocuments(ctx, bson.M{"firstSeen": nil})
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, missing, int64(1))
+		var scraped models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"company": "Tech Corp"}).Decode(&scraped))
+
+		var out strings.Builder
+		require.NoError(t, app.RunBackfillSeen(ctx, maintenance.BackfillSeenOptions{DryRun: true}, &out))
+		assert.Contains(t, out.String(), fmt.Sprintf("%d would change", missing))
+		n, err := jobs.CountDocuments(ctx, bson.M{"firstSeen": nil})
+		require.NoError(t, err)
+		assert.Equal(t, missing, n, "a dry run writes nothing")
+
+		out.Reset()
+		require.NoError(t, app.RunBackfillSeen(ctx, maintenance.BackfillSeenOptions{}, &out))
+		t.Logf("backfill-seen:\n%s", out.String())
+		assert.Contains(t, out.String(), fmt.Sprintf("%d changed, %d updated, 0 changed concurrently, 0 failed", missing, missing))
+		// The job of "Unknown Company Size" has a URL outside the jobsch base_url.
+		assert.Contains(t, out.String(), "1 jobs without source match no scraper base_url")
+		var legacy models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": legacyID}).Decode(&legacy))
+		require.NotNil(t, legacy.FirstSeen)
+		assert.True(t, legacy.FirstSeen.Equal(created), "firstSeen %v, want the ObjectID time %v", legacy.FirstSeen, created)
+		assert.Nil(t, legacy.LastSeen, "when an old job was last listed is unknown")
+		assert.Equal(t, "jobsch", legacy.Source, "source from the jobsch base_url")
+		assert.Equal(t, "Legacy Seen Engineer", legacy.Title)
+
+		var after models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": scraped.ID}).Decode(&after))
+		assert.Equal(t, scraped.FirstSeen, after.FirstSeen, "set fields are not touched")
+		assert.Equal(t, scraped.LastSeen, after.LastSeen)
+
+		out.Reset()
+		require.NoError(t, app.RunBackfillSeen(ctx, maintenance.BackfillSeenOptions{}, &out))
+		assert.Contains(t, out.String(), " 0 changed", "backfill-seen is idempotent")
+		// The legacy job stays for the listing statistics below.
+	})
+
+	t.Run("Listing Lifecycle", func(t *testing.T) {
+		// Jobs with known listing times. default_pages is 5 and listing_safe_page_margin
+		// 1, so a job last seen on page 1..3 and not for 7 days is safely delisted; one
+		// last seen on page 4..5 or on an unknown page is uncertain.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		jobs := mc.Database("jobsdb_test").Collection("jobs")
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		days := func(n float64) time.Time { return now.Add(-time.Duration(n * 24 * float64(time.Hour))) }
+		job := func(title string, cats []string, first, last float64, page int, posted float64) bson.M {
+			doc := bson.M{"title": title, "url": upstream.URL + "/lifecycle-" + title, "source": "jobsch",
+				"jobCategories": cats, "firstSeen": days(first), "lastSeen": days(last), "postingDate": days(posted)}
+			if page > 0 {
+				doc["lastSeenPage"] = page
+			}
+			return doc
+		}
+		sw, ops := []string{"SOFTWARE_DEVELOPER"}, []string{"DEVOPS_ENGINEER"}
+		docs := []interface{}{
+			job("A", sw, 40, 30, 1, 40), // delisted, 10 days
+			job("B", []string{"SOFTWARE_DEVELOPER", "DEVOPS_ENGINEER"}, 50, 20, 3, 51), // delisted, 30 days
+			job("C", ops, 3, 0.05, 5, 3),   // still listed
+			job("D", sw, 30, 15, 5, 30),    // uncertain: last page
+			job("E", sw, 30, 15, 0, 30),    // uncertain: page unknown
+			job("F", sw, 60, 25, 2, 70),    // left-censored: posted 10 days before firstSeen
+			job("G", sw, 12, 12, 2, 12),    // seen once
+			job("H", sw, 110, 100, 1, 110), // delisted 10 days, outside a 30d window
+		}
+		ins, err := jobs.InsertMany(ctx, docs)
+		require.NoError(t, err)
+		t.Cleanup(func() { _, _ = jobs.DeleteMany(context.Background(), bson.M{"_id": bson.M{"$in": ins.InsertedIDs}}) })
+
+		cutoff := now.Add(-7 * 24 * time.Hour)
+		wantActive, err := jobs.CountDocuments(ctx, bson.M{"lastSeen": bson.M{"$gte": cutoff}})
+		require.NoError(t, err)
+		for _, tc := range []struct {
+			query string
+			want  []string // titles of the inserted jobs; nil = check the count only
+			count int64
+		}{
+			{"active=true", nil, wantActive},
+			{"active=false", []string{"G", "A", "B", "F", "H"}, 5},
+			{"active=uncertain", []string{"D", "E"}, 2},
+		} {
+			resp, err := client.Get(baseURL + "/api/v1/jobs?" + tc.query + "&sort=-lastSeen&limit=500")
+			require.NoError(t, err)
+			var page []models.Job
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&page))
+			_ = resp.Body.Close()
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, strconv.FormatInt(tc.count, 10), resp.Header.Get("X-Total-Count"), tc.query)
+			require.Len(t, page, int(tc.count), tc.query)
+			var titles []string
+			for i, j := range page {
+				require.NotNil(t, j.LastSeen, tc.query)
+				assert.Equal(t, tc.query == "active=true", !j.LastSeen.Before(cutoff), "%s in %s", j.Title, tc.query)
+				if i > 0 {
+					assert.False(t, j.LastSeen.After(*page[i-1].LastSeen), "sorted by lastSeen, newest first")
+				}
+				titles = append(titles, j.Title)
+			}
+			if tc.want != nil {
+				assert.ElementsMatch(t, tc.want, titles, tc.query)
+			}
+		}
+
+		type durStats struct {
+			Count        int      `json:"count"`
+			MedianDays   *float64 `json:"medianDays"`
+			P90Days      *float64 `json:"p90Days"`
+			WindowDays   float64  `json:"windowDays"`
+			Uncertain    int      `json:"uncertain"`
+			SeenOnce     int      `json:"seenOnce"`
+			LeftCensored int      `json:"leftCensored"`
+			ByCategory   []struct {
+				Category   string   `json:"category"`
+				Count      int      `json:"count"`
+				MedianDays *float64 `json:"medianDays"`
+			} `json:"byCategory"`
+		}
+		var dur durStats
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/listing-duration", &dur))
+		t.Logf("listing duration (180d): %+v", dur)
+		assert.Equal(t, 180.0, dur.WindowDays)
+		assert.Equal(t, 3, dur.Count, "A (10), B (30), H (10)")
+		assert.Equal(t, 2, dur.Uncertain, "D and E")
+		assert.Equal(t, 1, dur.SeenOnce, "G")
+		assert.Equal(t, 1, dur.LeftCensored, "F")
+		require.NotNil(t, dur.MedianDays)
+		assert.Equal(t, 10.0, *dur.MedianDays)
+		assert.Equal(t, 26.0, *dur.P90Days)
+
+		dur = durStats{}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/listing-duration?window=30d", &dur))
+		t.Logf("listing duration (30d): %+v", dur)
+		assert.Equal(t, 2, dur.Count, "H was last seen before the window")
+		require.NotNil(t, dur.MedianDays)
+		assert.Equal(t, 20.0, *dur.MedianDays)
+		assert.Equal(t, 28.0, *dur.P90Days)
+		cats := map[string]float64{}
+		for _, c := range dur.ByCategory {
+			require.NotNil(t, c.MedianDays)
+			cats[c.Category] = *c.MedianDays
+		}
+		assert.Equal(t, map[string]float64{"SOFTWARE_DEVELOPER": 20, "DEVOPS_ENGINEER": 30}, cats)
+
+		resp, err := client.Get(baseURL + "/api/v1/stats/listing-duration?window=180")
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "a window without unit is rejected")
+
+		var perDay []struct {
+			Day   string `json:"day"`
+			Count int    `json:"count"`
+		}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/new-postings-per-day", &perDay))
+		got, sum := map[string]int{}, 0
+		for _, d := range perDay {
+			got[d.Day] = d.Count
+			sum += d.Count
+		}
+		zurich, err := time.LoadLocation("Europe/Zurich")
+		require.NoError(t, err)
+		assert.Equal(t, 1, got[days(110).In(zurich).Format(time.DateOnly)], "H by its firstSeen day in Zurich: %v", perDay)
+		assert.Equal(t, 1, got["2025-05-06"], "the backfilled legacy job by its ObjectID day")
+		withFirstSeen, err := jobs.CountDocuments(ctx, bson.M{"firstSeen": bson.M{"$type": "date"}})
+		require.NoError(t, err)
+		assert.Equal(t, int(withFirstSeen), sum, "every job with firstSeen is counted once")
+	})
+
 	t.Run("API Responses", func(t *testing.T) {
 		resp, err := client.Get(baseURL + "/api/v1/jobs/doesnotexist")
 		require.NoError(t, err)
@@ -878,6 +1196,9 @@ func TestJobScraper(t *testing.T) {
 		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": before.ID}).Decode(&after))
 		assert.Equal(t, before.URL, after.URL)
 		assert.Equal(t, before.Link, after.Link)
+		assert.Equal(t, before.Source, after.Source, "reprocess keeps source")
+		assert.Equal(t, before.FirstSeen, after.FirstSeen, "reprocess keeps firstSeen")
+		assert.Equal(t, before.LastSeen, after.LastSeen, "reprocess keeps lastSeen")
 		assert.Equal(t, "Staff Software Engineer", after.Title)
 		assert.Equal(t, "Reprocessed description", after.Description)
 		assert.Equal(t, []string{"Rust", "Go"}, after.MustSkills, "the new result is normalized")

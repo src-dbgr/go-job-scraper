@@ -7,6 +7,7 @@ import (
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
 	"job-scraper/internal/storage"
+	"time"
 
 	"github.com/rs/zerolog/log"
 	"go.mongodb.org/mongo-driver/bson"
@@ -56,8 +57,10 @@ const (
 	sourcesCollection = "job_sources"
 )
 
-// jobIndexes are created at startup. uniq_url makes SaveJob idempotent per URL;
-// posting_date_id serves the sorted, paginated ListJobs (both directions).
+// jobIndexes are created at startup. uniq_url makes SaveJob idempotent per URL (and
+// serves the bulk lastSeen update); posting_date_id, last_seen_id and first_seen_id
+// serve the sorted, paginated ListJobs (both directions), last_seen_id also its
+// active filter and the listing statistics.
 func jobIndexes() []mongo.IndexModel {
 	return []mongo.IndexModel{
 		{
@@ -67,6 +70,14 @@ func jobIndexes() []mongo.IndexModel {
 		{
 			Keys:    bson.D{{Key: "postingDate", Value: -1}, {Key: "_id", Value: -1}},
 			Options: options.Index().SetName("posting_date_id"),
+		},
+		{
+			Keys:    bson.D{{Key: "lastSeen", Value: -1}, {Key: "_id", Value: -1}},
+			Options: options.Index().SetName("last_seen_id"),
+		},
+		{
+			Keys:    bson.D{{Key: "firstSeen", Value: -1}, {Key: "_id", Value: -1}},
+			Options: options.Index().SetName("first_seen_id"),
 		},
 	}
 }
@@ -111,16 +122,28 @@ func (c *Client) GetMongoClient() *mongo.Client {
 	return c.client
 }
 
-// jobListFindOptions turns a page request into Mongo find options: sort by postingDate
-// with _id as tie-breaker (stable pages), skip/limit on the server and no description,
-// the only large field.
+// jobListFilter returns the filter of ListJobs: opts.Filter, or all jobs.
+func jobListFilter(opts storage.JobListOptions) bson.D {
+	if opts.Filter == nil {
+		return bson.D{}
+	}
+	return opts.Filter
+}
+
+// jobListFindOptions turns a page request into Mongo find options: sort by the date
+// field (postingDate unless set) with _id as tie-breaker (stable pages), skip/limit on
+// the server and no description, the only large field.
 func jobListFindOptions(opts storage.JobListOptions) *options.FindOptions {
 	dir := -1
 	if opts.Ascending {
 		dir = 1
 	}
+	field := opts.SortBy
+	if field == "" {
+		field = storage.SortPostingDate
+	}
 	return options.Find().
-		SetSort(bson.D{{Key: "postingDate", Value: dir}, {Key: "_id", Value: dir}}).
+		SetSort(bson.D{{Key: field, Value: dir}, {Key: "_id", Value: dir}}).
 		SetSkip(opts.Skip).
 		SetLimit(opts.Limit).
 		SetProjection(bson.D{{Key: "description", Value: 0}})
@@ -128,12 +151,13 @@ func jobListFindOptions(opts storage.JobListOptions) *options.FindOptions {
 
 func (c *Client) ListJobs(ctx context.Context, opts storage.JobListOptions) ([]models.Job, int64, error) {
 	coll := c.db.Collection(jobsCollection)
-	total, err := coll.CountDocuments(ctx, bson.D{})
+	filter := jobListFilter(opts)
+	total, err := coll.CountDocuments(ctx, filter)
 	if err != nil {
 		return nil, 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to count jobs", err)
 	}
 
-	cursor, err := coll.Find(ctx, bson.D{}, jobListFindOptions(opts))
+	cursor, err := coll.Find(ctx, filter, jobListFindOptions(opts))
 	if err != nil {
 		return nil, 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to fetch jobs", err)
 	}
@@ -187,6 +211,44 @@ func (c *Client) SaveJobSource(ctx context.Context, src models.JobSource) error 
 		return apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to save job source", err)
 	}
 	return nil
+}
+
+// markSeenUpdate returns filter and pipeline update of MarkJobsSeen. lastSeen becomes
+// the later of the stored value and at ($max: never moves back, set if missing);
+// lastSeenPage follows only if at is not older than the stored lastSeen, so both always
+// describe the same sighting (page 0 = unknown removes it). Both expressions read the
+// document as it was before the update. firstSeen is left alone.
+func markSeenUpdate(urls []string, at time.Time, page int) (filter bson.D, update mongo.Pipeline) {
+	at = at.UTC()
+	var pageValue interface{} = page
+	if page <= 0 {
+		pageValue = "$$REMOVE"
+	}
+	filter = bson.D{{Key: "url", Value: bson.D{{Key: "$in", Value: urls}}}}
+	update = mongo.Pipeline{{{Key: "$set", Value: bson.D{
+		{Key: "lastSeenPage", Value: bson.D{{Key: "$cond", Value: bson.A{
+			// A missing lastSeen sorts before any date, so the first sighting wins too.
+			bson.D{{Key: "$gte", Value: bson.A{at, "$lastSeen"}}},
+			pageValue,
+			"$lastSeenPage",
+		}}}},
+		{Key: "lastSeen", Value: bson.D{{Key: "$max", Value: bson.A{"$lastSeen", at}}}},
+	}}}}
+	return filter, update
+}
+
+// MarkJobsSeen sets lastSeen and lastSeenPage of the jobs stored under urls (see
+// storage.SeenStore) with one UpdateMany, served by the unique url index.
+func (c *Client) MarkJobsSeen(ctx context.Context, urls []string, at time.Time, page int) (int64, error) {
+	if len(urls) == 0 {
+		return 0, nil
+	}
+	filter, update := markSeenUpdate(urls, at, page)
+	res, err := c.db.Collection(jobsCollection).UpdateMany(ctx, filter, update)
+	if err != nil {
+		return 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to mark jobs as seen", err)
+	}
+	return res.MatchedCount, nil
 }
 
 // jobCountByCategoryPipeline counts jobs per category. jobCategories is an array,

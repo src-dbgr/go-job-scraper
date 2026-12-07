@@ -69,6 +69,9 @@ func New(ctx context.Context) (*App, error) {
 	if sources, ok := store.(storage.SourceStore); ok {
 		serviceOpts = append(serviceOpts, services.WithSourceStore(sources))
 	}
+	if seen, ok := store.(storage.SeenStore); ok {
+		serviceOpts = append(serviceOpts, services.WithSeenStore(seen))
+	}
 	if locks, ok := store.(storage.Locker); ok {
 		serviceOpts = append(serviceOpts, services.WithLocks(locks))
 	}
@@ -79,7 +82,7 @@ func New(ctx context.Context) (*App, error) {
 		return fail(apperrors.NewBaseError(apperrors.ErrCodeInitialization, "Failed to initialize scheduler", err))
 	}
 
-	apiHandler := api.NewAPI(scrapers, store, processor, scraperService, services.NewStatsServices(store), api.Options{
+	apiHandler := api.NewAPI(scrapers, store, processor, scraperService, services.NewStatsServices(store, listingOptions(cfg)), api.Options{
 		Token:          cfg.API.Token,
 		ScraperConfigs: cfg.Scrapers,
 	})
@@ -93,6 +96,20 @@ func New(ctx context.Context) (*App, error) {
 		api:            apiHandler,
 		server:         newAPIServer(cfg.API.Port, apiHandler),
 	}, nil
+}
+
+// listingOptions takes the listing settings and each scraper's default_pages (the
+// window a scheduled run scrapes) from cfg.
+func listingOptions(cfg *config.Config) services.ListingOptions {
+	pages := make(map[string]int, len(cfg.Scrapers))
+	for key, sc := range cfg.Scrapers {
+		pages[key] = sc.DefaultPages
+	}
+	return services.ListingOptions{
+		StaleAfter:     cfg.ListingStaleAfter,
+		SafePageMargin: cfg.ListingSafePageMargin,
+		Pages:          pages,
+	}
 }
 
 // API server timeouts. readHeaderTimeout must stay well below serverShutdownTimeout:

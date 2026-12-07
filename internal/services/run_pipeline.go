@@ -27,6 +27,8 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 	ctx = processor.WithRunStats(ctx, stats)
 	ctx = scraper.WithRunObserver(ctx, c)
 	defer logLLMSummary(scr.Name(), time.Now(), c, stats)
+	// Last: jobs found stored meanwhile by the workers (after stopWorkers below).
+	defer func() { s.flushSeen(ctx, c, s.now(), 0) }()
 
 	existingURLs, err := s.storage.GetExistingURLs(ctx)
 	if err != nil {
@@ -104,7 +106,12 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 			}
 			mu.Unlock()
 
+			pageAt := s.now()
 			pageJobs, hitCount, pageErr := ps.ScrapePage(ctx, page, skipSnapshot)
+			// One bulk update of lastSeen for the known hits of this page; no detail
+			// fetch and no LLM call for them.
+			s.flushSeen(ctx, c, pageAt, page)
+			stampSeen(pageJobs, c.key, pageAt, page)
 			if pageErr == nil && hitCount == 0 {
 				log.Info().Int("page", page).Msg("Empty search page, stopping pagination")
 				break
@@ -135,6 +142,7 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 
 	// Fallback: legacy full scrape then process
 	var jobs []models.Job
+	scrapeAt := s.now()
 	if pScraper, ok := scr.(interface {
 		ScrapePages(ctx context.Context, pages int) ([]models.Job, error)
 	}); ok && pages > 0 {
@@ -142,6 +150,9 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 	} else {
 		jobs, err = scr.Scrape(ctx)
 	}
+	// ScrapePages hides on which page a hit was: lastSeenPage stays unknown (0).
+	s.flushSeen(ctx, c, scrapeAt, 0)
+	stampSeen(jobs, c.key, scrapeAt, 0)
 	var abortErr error
 	if err != nil {
 		if ctx.Err() != nil {
@@ -197,12 +208,18 @@ func (s *ScraperService) processJob(
 	c *runCounters,
 ) {
 	if isKnown(mu, existingURLs, job.URL) {
+		// Returned although stored (fallback path, or stored by an earlier page of this
+		// run): still found, so its lastSeen moves on.
 		c.count(&c.skippedKnown, resultSkippedKnown)
+		c.seen.add(job.URL, job.LastSeenPage)
 		log.Info().Str("job_url", job.URL).Msg("Job already exists, skipping processing")
 		return
 	}
 
 	processedJob, err := s.processor.Process(ctx, job)
+	// What the run observed, not what the LLM derived (see stampSeen).
+	processedJob.Source, processedJob.FirstSeen, processedJob.LastSeen = job.Source, job.FirstSeen, job.LastSeen
+	processedJob.LastSeenPage = job.LastSeenPage
 	if errors.Is(err, processor.ErrSkipped) {
 		c.count(&c.skippedNonIT, resultSkippedNonIT)
 		ev := log.Info().Str("job_url", job.URL)
@@ -221,6 +238,7 @@ func (s *ScraperService) processJob(
 		// like a job skipped before processing; its stored source data stays.
 		markKnown(mu, existingURLs, job.URL)
 		c.count(&c.skippedKnown, resultSkippedKnown)
+		c.seen.add(job.URL, job.LastSeenPage)
 		log.Info().Str("job_url", job.URL).Msg("Job stored meanwhile, counted as known")
 		return
 	}

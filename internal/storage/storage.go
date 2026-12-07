@@ -18,13 +18,25 @@ var ErrJobExists = errors.New("job URL already stored")
 type JobListOptions struct {
 	Limit int64 // > 0
 	Skip  int64 // >= 0
-	// Ascending sorts by postingDate oldest first; the default is newest first.
+	// SortBy is the date field to sort by: SortPostingDate (also ""), SortLastSeen or
+	// SortFirstSeen.
+	SortBy string
+	// Ascending sorts oldest first; the default is newest first.
 	Ascending bool
+	// Filter selects the jobs (e.g. by listing status); nil = all jobs.
+	Filter bson.D
 }
+
+// Sort fields of JobListOptions.
+const (
+	SortPostingDate = "postingDate"
+	SortLastSeen    = "lastSeen"
+	SortFirstSeen   = "firstSeen"
+)
 
 type Storage interface {
 	// ListJobs returns one page of jobs without the description field (fetch a single
-	// job for the full document) and the total number of jobs in the collection.
+	// job for the full document) and the number of all jobs that match opts.Filter.
 	ListJobs(ctx context.Context, opts JobListOptions) ([]models.Job, int64, error)
 	GetJobByID(ctx context.Context, id string) (*models.Job, error)
 	// SaveJob inserts job. If its URL is stored already, it changes nothing and returns
@@ -42,6 +54,16 @@ type Storage interface {
 type SourceStore interface {
 	// SaveJobSource stores src under its URL, replacing an older record of that URL.
 	SaveJobSource(ctx context.Context, src models.JobSource) error
+}
+
+// SeenStore records that stored jobs are still listed on their portal. It is separate
+// from Storage, so that fakes of Storage need not implement it.
+type SeenStore interface {
+	// MarkJobsSeen sets lastSeen of the jobs stored under urls to at and lastSeenPage
+	// to page (0 = unknown: lastSeenPage is removed), unless their lastSeen is later
+	// already, in one bulk update. It returns the number of stored jobs among urls.
+	// URLs that are not stored are ignored.
+	MarkJobsSeen(ctx context.Context, urls []string, at time.Time, page int) (matched int64, err error)
 }
 
 // SourceFilter selects stored job sources (see models.JobSource).
