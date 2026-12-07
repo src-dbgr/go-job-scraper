@@ -1,0 +1,112 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"job-scraper/internal/models"
+	"job-scraper/internal/scraper"
+	"job-scraper/internal/services"
+
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
+)
+
+// fakeStorage is an in-memory storage.Storage with only GetExistingURLs doing work.
+type fakeStorage struct{}
+
+func (fakeStorage) GetJobs(context.Context) ([]models.Job, error)                 { return nil, nil }
+func (fakeStorage) GetJobByID(context.Context, string) (*models.Job, error)       { return nil, nil }
+func (fakeStorage) SaveJob(context.Context, models.Job) error                     { return nil }
+func (fakeStorage) GetJobCountByCategory(context.Context) (map[string]int, error) { return nil, nil }
+func (fakeStorage) GetTotalJobCount(context.Context) (int, error)                 { return 0, nil }
+func (fakeStorage) GetExistingURLs(context.Context) (map[string]bool, error) {
+	return map[string]bool{}, nil
+}
+func (fakeStorage) Close(context.Context) error { return nil }
+func (fakeStorage) AggregateJobs(context.Context, mongo.Pipeline) ([]bson.M, error) {
+	return nil, nil
+}
+
+// blockingScraper blocks in ScrapePage until its ctx ends and reports that ctx's error.
+type blockingScraper struct {
+	started chan struct{}
+	ended   chan error
+}
+
+func (b *blockingScraper) Name() string                                 { return "blocking" }
+func (b *blockingScraper) Scrape(context.Context) ([]models.Job, error) { return nil, nil }
+func (b *blockingScraper) ScrapePage(ctx context.Context, _ int, _ map[string]bool) ([]models.Job, int, error) {
+	b.started <- struct{}{}
+	<-ctx.Done()
+	b.ended <- ctx.Err()
+	return nil, 0, ctx.Err()
+}
+
+// onceSchedule fires once, shortly after the scheduler starts.
+type onceSchedule struct{ fired atomic.Bool }
+
+func (o *onceSchedule) Next(t time.Time) time.Time {
+	if o.fired.Swap(true) {
+		return time.Time{} // never again
+	}
+	return t.Add(10 * time.Millisecond)
+}
+
+func newTestScheduler(svc *services.ScraperService, scr *blockingScraper) *Scheduler {
+	return NewScheduler(svc,
+		map[string]scraper.Scraper{"blocking": scr},
+		[]ScraperConfig{{Type: "blocking", Schedule: &onceSchedule{}, Pages: 1}},
+	)
+}
+
+func TestScheduledRunUsesStartContext(t *testing.T) {
+	svc := services.NewScraperService(context.Background(), fakeStorage{}, nil)
+	scr := &blockingScraper{started: make(chan struct{}, 1), ended: make(chan error, 1)}
+	s := newTestScheduler(svc, scr)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.Start(ctx) // must not block
+	defer s.Stop()
+
+	select {
+	case <-scr.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("scheduled run did not start")
+	}
+
+	cancel()
+	select {
+	case err := <-scr.ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("want context.Canceled in the run, got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("scheduled run did not see the cancelled start context")
+	}
+
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), time.Second)
+	defer cancelShutdown()
+	if err := svc.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+}
+
+func TestStartAfterStopDoesNothing(t *testing.T) {
+	svc := services.NewScraperService(context.Background(), fakeStorage{}, nil)
+	scr := &blockingScraper{started: make(chan struct{}, 1), ended: make(chan error, 1)}
+	s := newTestScheduler(svc, scr)
+
+	s.Stop()
+	s.Start(context.Background())
+
+	select {
+	case <-scr.started:
+		t.Fatal("scheduler ran a job after Stop")
+	case <-time.After(100 * time.Millisecond):
+	}
+}

@@ -42,20 +42,30 @@ func New(ctx context.Context) (*App, error) {
 		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "Failed to initialize storage", err)
 	}
 
+	// From here on, a failure must close the storage opened above.
+	fail := func(err error) (*App, error) {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storageShutdownTimeout)
+		defer cancel()
+		if closeErr := storage.Close(closeCtx); closeErr != nil {
+			log.Error().Err(closeErr).Msg("Failed to close storage after failed initialization")
+		}
+		return nil, err
+	}
+
 	scrapers := initScrapers(cfg)
 	initMetrics(storage)
 
 	// Initialisiere den Prozessor basierend auf der Konfiguration
 	processor, err := initProcessor(cfg)
 	if err != nil {
-		return nil, apperrors.NewBaseError(apperrors.ErrCodeProcessing, "Failed to initialize processor", err)
+		return fail(apperrors.NewBaseError(apperrors.ErrCodeProcessing, "Failed to initialize processor", err))
 	}
 
 	scraperService := services.NewScraperService(ctx, storage, processor)
 
 	sched, err := initScheduler(ctx, scraperService, scrapers, cfg)
 	if err != nil {
-		return nil, apperrors.NewBaseError(apperrors.ErrCodeInitialization, "Failed to initialize scheduler", err)
+		return fail(apperrors.NewBaseError(apperrors.ErrCodeInitialization, "Failed to initialize scheduler", err))
 	}
 
 	jobStatsService := services.NewJobStatisticsService(storage)
@@ -91,8 +101,8 @@ func (a *App) Run(ctx context.Context) error {
 		return fmt.Errorf("application startup failed: %w", err)
 	}
 
-	// Start scheduler
-	go a.scheduler.Start(ctx)
+	// Start scheduler (does not block; a no-op if Shutdown already stopped it)
+	a.scheduler.Start(ctx)
 
 	// Wait for context cancellation
 	<-ctx.Done()
@@ -164,38 +174,72 @@ func (a *App) verifyAPIServer(ctx context.Context) error {
 	return nil
 }
 
+// Shutdown time budget: worst case runs + server + storage = 15 s + 5 s + 5 s = 25 s.
+// The container stop grace period must be longer (docker-compose.yml stop_grace_period
+// and Kubernetes terminationGracePeriodSeconds are both 30 s), or the process is killed
+// mid-shutdown.
 const (
 	runsShutdownTimeout    = 15 * time.Second
 	serverShutdownTimeout  = 5 * time.Second
 	storageShutdownTimeout = 5 * time.Second
 )
 
+// shutdownSteps are the parts of the app that Shutdown stops, in this order.
+type shutdownSteps struct {
+	stopScheduler func()
+	awaitRuns     func(context.Context) error
+	stopServer    func(context.Context) error
+	closeStorage  func(context.Context) error
+}
+
+type shutdownTimeouts struct {
+	runs, server, storage time.Duration
+}
+
+var defaultShutdownTimeouts = shutdownTimeouts{
+	runs:    runsShutdownTimeout,
+	server:  serverShutdownTimeout,
+	storage: storageShutdownTimeout,
+}
+
 // Shutdown stops the app in dependency order: no new scheduled runs, cancel and await
 // running scrapes, stop the HTTP server, close storage last. ctx may already be
 // cancelled (it usually is the signal context); each step gets its own timeout.
 func (a *App) Shutdown(ctx context.Context) error {
+	return shutdown(ctx, shutdownSteps{
+		stopScheduler: a.scheduler.Stop,
+		awaitRuns:     a.scraperService.Shutdown,
+		stopServer:    a.server.Shutdown,
+		closeStorage:  a.storage.Close,
+	}, defaultShutdownTimeouts)
+}
+
+// shutdown runs every step even if an earlier one fails and returns all errors joined.
+func shutdown(ctx context.Context, steps shutdownSteps, timeouts shutdownTimeouts) error {
 	base := context.WithoutCancel(ctx)
 	var errs []error
 
-	a.scheduler.Stop()
+	steps.stopScheduler()
 
-	runsCtx, cancelRuns := context.WithTimeout(base, runsShutdownTimeout)
+	runsCtx, cancelRuns := context.WithTimeout(base, timeouts.runs)
 	defer cancelRuns()
-	if err := a.scraperService.Shutdown(runsCtx); err != nil {
+	if err := steps.awaitRuns(runsCtx); err != nil {
 		log.Error().Err(err).Msg("Running scrapes did not finish before the shutdown timeout")
 		errs = append(errs, fmt.Errorf("wait for running scrapes: %w", err))
 	}
 
-	serverCtx, cancelServer := context.WithTimeout(base, serverShutdownTimeout)
+	serverCtx, cancelServer := context.WithTimeout(base, timeouts.server)
 	defer cancelServer()
-	if err := a.server.Shutdown(serverCtx); err != nil {
+	if err := steps.stopServer(serverCtx); err != nil {
 		log.Error().Err(err).Msg("Failed to shutdown API server gracefully")
 		errs = append(errs, fmt.Errorf("shutdown API server: %w", err))
 	}
 
-	storageCtx, cancelStorage := context.WithTimeout(base, storageShutdownTimeout)
+	// Storage is closed even if runs timed out above: their pending saves may then fail.
+	// That is accepted, because the process exits right after Shutdown anyway.
+	storageCtx, cancelStorage := context.WithTimeout(base, timeouts.storage)
 	defer cancelStorage()
-	if err := a.storage.Close(storageCtx); err != nil {
+	if err := steps.closeStorage(storageCtx); err != nil {
 		log.Error().Err(err).Msg("Failed to close storage")
 		errs = append(errs, fmt.Errorf("close storage: %w", err))
 	}

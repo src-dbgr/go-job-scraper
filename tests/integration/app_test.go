@@ -368,10 +368,12 @@ func TestJobScraper(t *testing.T) {
 
 	// Run application
 	t.Log("Starting application...")
-	go application.Run(ctx)
+	runCtx, cancelRun := context.WithCancel(ctx)
+	go application.Run(runCtx)
 	defer func() {
 		t.Log("Shutting down application...")
-		application.Shutdown(ctx)
+		cancelRun()
+		require.NoError(t, application.Shutdown(ctx))
 	}()
 
 	// Wait for application to start and be ready

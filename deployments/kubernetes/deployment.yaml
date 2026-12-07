@@ -18,6 +18,7 @@ spec:
         prometheus.io/scrape: "true"
         prometheus.io/port: "2112"
     spec:
+      terminationGracePeriodSeconds: 30
       containers:
       - name: job-scraper
         image: job-scraper:latest

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"job-scraper/internal/models"
 	"job-scraper/internal/processor"
 	"job-scraper/internal/scraper"
@@ -15,7 +16,9 @@ import (
 
 const defaultProcessWorkers = 3
 
-// ErrShuttingDown is returned by ExecuteScraping once Shutdown has been called.
+// ErrShuttingDown is returned by ExecuteScraping once Shutdown has been called. It is
+// also the context.Cause of runs cancelled by Shutdown, and the error of such a run
+// wraps it (next to context.Canceled).
 var ErrShuttingDown = errors.New("scraper service is shutting down")
 
 // ScraperService kapselt die Scraping-Logik
@@ -26,7 +29,7 @@ type ScraperService struct {
 
 	// base is the app-wide context; every run is cancelled when it ends or Shutdown is called.
 	base       context.Context
-	cancelBase context.CancelFunc
+	cancelBase context.CancelCauseFunc
 
 	mu      sync.Mutex
 	closing bool
@@ -44,7 +47,7 @@ type ScrapingResult struct {
 // NewScraperService creates the service. ctx is the app-wide base context: when it is
 // cancelled (SIGINT/SIGTERM), all running scrapes are cancelled too.
 func NewScraperService(ctx context.Context, storage storage.Storage, processor processor.JobProcessor) *ScraperService {
-	base, cancel := context.WithCancel(ctx)
+	base, cancel := context.WithCancelCause(ctx)
 	return &ScraperService{
 		storage:    storage,
 		processor:  processor,
@@ -55,7 +58,8 @@ func NewScraperService(ctx context.Context, storage storage.Storage, processor p
 }
 
 // beginRun registers a run and returns its context, which ends when ctx or the base
-// context ends. The returned func must be called when the run is over.
+// context ends; in the latter case it carries the base context's cause (ErrShuttingDown
+// after Shutdown). The returned func must be called when the run is over.
 func (s *ScraperService) beginRun(ctx context.Context) (context.Context, func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -63,11 +67,11 @@ func (s *ScraperService) beginRun(ctx context.Context) (context.Context, func(),
 		return nil, nil, ErrShuttingDown
 	}
 	s.runs.Add(1)
-	runCtx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(s.base, cancel)
+	runCtx, cancel := context.WithCancelCause(ctx)
+	stop := context.AfterFunc(s.base, func() { cancel(context.Cause(s.base)) })
 	return runCtx, func() {
 		stop()
-		cancel()
+		cancel(nil)
 		s.runs.Done()
 	}, nil
 }
@@ -78,7 +82,7 @@ func (s *ScraperService) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	s.closing = true
 	s.mu.Unlock()
-	s.cancelBase()
+	s.cancelBase(ErrShuttingDown)
 
 	done := make(chan struct{})
 	go func() {
@@ -91,6 +95,28 @@ func (s *ScraperService) Shutdown(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// runCancelled marks result as cancelled and returns the run's error. The error wraps
+// ctx.Err() and, if it differs, context.Cause(ctx), so callers can tell a shutdown
+// (errors.Is(err, ErrShuttingDown)) from their own cancellation.
+func runCancelled(ctx context.Context, result *ScrapingResult) (*ScrapingResult, error) {
+	err := ctx.Err()
+	if cause := context.Cause(ctx); cause != nil && cause != err {
+		err = fmt.Errorf("%w: %w", err, cause)
+	}
+	result.Status = "Cancelled"
+	result.Error = err
+
+	msg := "Scrape run cancelled"
+	if errors.Is(err, ErrShuttingDown) {
+		msg = "Scrape run cancelled by shutdown"
+	}
+	log.Info().Err(err).
+		Int("total_jobs", result.TotalJobs).
+		Int("processed_jobs", result.ProcessedJobs).
+		Msg(msg)
+	return result, err
 }
 
 // pageScraper can scrape one page at a time and skip known URLs before detail fetch.
@@ -115,6 +141,9 @@ func (s *ScraperService) ExecuteScraping(ctx context.Context, scr scraper.Scrape
 
 	existingURLs, err := s.storage.GetExistingURLs(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return runCancelled(ctx, result)
+		}
 		log.Error().Err(err).Msg("Failed to fetch existing URLs")
 		result.Status = "Failed"
 		result.Error = err
@@ -158,10 +187,9 @@ func (s *ScraperService) ExecuteScraping(ctx context.Context, scr scraper.Scrape
 		cancelled := func() (*ScrapingResult, error) {
 			close(jobsCh)
 			wg.Wait()
-			result.Status = "Cancelled"
 			result.TotalJobs = int(atomic.LoadInt64(&totalAtomic))
 			result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
-			return result, ctx.Err()
+			return runCancelled(ctx, result)
 		}
 
 		for page := 1; page <= pages; page++ {
@@ -214,6 +242,9 @@ func (s *ScraperService) ExecuteScraping(ctx context.Context, scr scraper.Scrape
 		jobs, err = scr.Scrape(ctx)
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return runCancelled(ctx, result)
+		}
 		log.Error().Err(err).Msg("Failed to scrape jobs")
 		result.Status = "Failed"
 		result.Error = err
@@ -224,7 +255,7 @@ func (s *ScraperService) ExecuteScraping(ctx context.Context, scr scraper.Scrape
 		select {
 		case <-ctx.Done():
 			result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
-			return result, ctx.Err()
+			return runCancelled(ctx, result)
 		default:
 			processOne(job)
 		}
