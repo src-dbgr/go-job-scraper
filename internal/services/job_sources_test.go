@@ -281,3 +281,58 @@ func TestRunHoldsScrapeLease(t *testing.T) {
 type panicProcessor struct{}
 
 func (panicProcessor) Process(context.Context, models.Job) (models.Job, error) { panic("boom") }
+
+// blockingLocks blocks AcquireLock until gate closes, like a slow MongoDB.
+type blockingLocks struct {
+	fakeLocks
+	entered chan struct{}
+	gate    chan struct{}
+}
+
+func (b *blockingLocks) AcquireLock(ctx context.Context, id, owner string, ttl time.Duration) (bool, *storage.Lock, error) {
+	b.entered <- struct{}{}
+	<-b.gate
+	return b.fakeLocks.AcquireLock(ctx, id, owner, ttl)
+}
+
+// Shutdown during the setup of a run waits for it: the run is refused and its lease
+// given back before Shutdown returns.
+func TestShutdownWaitsForRunSetup(t *testing.T) {
+	locks := &blockingLocks{entered: make(chan struct{}, 1), gate: make(chan struct{})}
+	svc := NewScraperService(context.Background(), &fakeStorage{}, &summarizingProcessor{*newScriptedProcessor()}, 0,
+		WithLocks(locks))
+
+	startErr := make(chan error, 1)
+	go func() {
+		_, err := svc.StartScraping(context.Background(), "jobsch", &rawScraper{accountingScraper{outcomes: []string{outcomeOK}}}, 1)
+		startErr <- err
+	}()
+	<-locks.entered
+
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- svc.Shutdown(context.Background()) }()
+	select {
+	case <-shutdownDone:
+		t.Fatal("Shutdown returned while a run was being set up")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(locks.gate)
+	if err := <-startErr; !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("StartScraping: err = %v, want ErrShuttingDown", err)
+	}
+	select {
+	case err := <-shutdownDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Shutdown did not return after the setup ended")
+	}
+	if locks.held() != 0 {
+		t.Errorf("lease kept after the refused run: %v", locks.leases)
+	}
+	if len(svc.Statuses()) != 0 {
+		t.Errorf("refused run left a status: %v", svc.Statuses())
+	}
+}
