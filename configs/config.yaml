@@ -130,3 +130,24 @@ ollama:
   temperature: 0
   max_tokens: 2048
   top_p: 1
+
+# Job alerts: saved searches ("profiles"). After every scrape run the jobs saved in that
+# run are checked against each profile; matches are sent as one message per profile.
+# Empty list = no alerts. Profiles live here on purpose, not behind an API endpoint.
+# Every list matches if any entry matches, except mustSkills (all required); an omitted
+# key does not filter. Unknown categories, workModel values or keys are a config error.
+alerts:
+  profiles: []
+  # Example (see README, "Job alerts"):
+  # profiles:
+  #   - name: go-zurich                  # letters, digits, _ . -; unique
+  #     scrapers: [jobsch, jobup]        # scraper keys above; omitted = all
+  #     categories: [BACKEND_DEVELOPER, SOFTWARE_DEVELOPER]
+  #     mustSkills: [Go]                 # all required; synonyms count (golang = Go)
+  #     anySkills: [Kubernetes, AWS]     # at least one
+  #     locations: [Zürich, Winterthur]  # substring of the location; Zurich finds Zürich
+  #     workModel: [hybrid, remote]      # onsite, hybrid, remote
+  #     salaryMinCHF: 120000             # yearly; structured CHF salaries only
+  #     includeWithoutSalary: true       # also jobs without a structured CHF salary
+  #     experienceMax: 5                 # years asked for at most
+  #     keywords: [Senior, Backend]      # substring of the title
