@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"job-scraper/internal/config"
+	"job-scraper/internal/lease"
 	"job-scraper/internal/logging"
 	"job-scraper/internal/maintenance"
 	"job-scraper/internal/storage/mongodb"
@@ -78,15 +79,14 @@ func RunReprocess(ctx context.Context, opts maintenance.ReprocessOptions, out io
 	if err != nil {
 		return fmt.Errorf("initialize processor: %w", err)
 	}
-	lockCtx, release, err := maintenance.HoldLock(ctx, env.store, maintenance.LockOwner("job-scraper reprocess"),
-		maintenance.LockTTL, maintenance.LockHeartbeat)
+	lockCtx, release, err := maintenance.HoldMaintenanceLock(ctx, env.store, lease.Owner("job-scraper reprocess"))
 	if err != nil {
 		return err
 	}
 	defer release()
 	_, err = maintenance.Reprocess(lockCtx, env.store, proc, opts, out)
-	if cause := context.Cause(lockCtx); ctx.Err() == nil && errors.Is(cause, maintenance.ErrLockLost) {
-		return fmt.Errorf("reprocess stopped: %w", cause)
+	if cause := context.Cause(lockCtx); ctx.Err() == nil && errors.Is(cause, lease.ErrLost) {
+		return fmt.Errorf("reprocess stopped, maintenance lock lost: %w", cause)
 	}
 	return err
 }

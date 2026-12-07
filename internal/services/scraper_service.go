@@ -89,8 +89,9 @@ type ScraperService struct {
 	// sources keeps the source data of every saved job (nil = not kept); see
 	// WithSourceStore.
 	sources storage.SourceStore
-	// maintenance tells whether a maintenance command holds the lock (nil = never).
-	maintenance storage.MaintenanceLockReader
+	// locks holds a lease per running scrape and tells whether a maintenance command
+	// holds its lock (nil = no locks); see WithLocks.
+	locks storage.Locker
 
 	// base is the app-wide context; every run is cancelled when it ends or Shutdown is called.
 	base       context.Context
@@ -111,7 +112,9 @@ type ScraperService struct {
 	closing bool
 	runs    sync.WaitGroup
 	running map[string]*runCounters // counters of the runs in progress, by key
-	last    map[string]RunStatus    // last run per key
+	// starting holds the keys whose run is being set up (lease, maintenance check).
+	starting map[string]bool
+	last     map[string]RunStatus // last run per key
 }
 
 // Option configures a ScraperService.
@@ -138,11 +141,13 @@ func WithSourceStore(store storage.SourceStore) Option {
 	return func(s *ScraperService) { s.sources = store }
 }
 
-// WithMaintenanceLock makes the service refuse to start runs (ErrMaintenanceRunning)
-// while a maintenance command holds the lock read through reader. If the lock cannot be
-// read, the run starts anyway.
-func WithMaintenanceLock(reader storage.MaintenanceLockReader) Option {
-	return func(s *ScraperService) { s.maintenance = reader }
+// WithLocks coordinates runs with the maintenance commands through locks: every run
+// holds a lease (storage.ScrapeLockPrefix + key) while it goes on, so that reprocess
+// does not start, and no run starts (ErrMaintenanceRunning) while reprocess holds the
+// maintenance lock. Both fail open: if the locks cannot be read or written, the run
+// starts anyway and only a warning is logged.
+func WithLocks(locks storage.Locker) Option {
+	return func(s *ScraperService) { s.locks = locks }
 }
 
 // ScrapingResult repräsentiert das Ergebnis eines Scraping-Durchlaufs
@@ -177,6 +182,7 @@ func NewScraperService(ctx context.Context, storage storage.Storage, processor p
 		cancelBase: cancel,
 		runTimeout: runTimeout,
 		running:    make(map[string]*runCounters),
+		starting:   make(map[string]bool),
 		last:       make(map[string]RunStatus),
 	}
 	for _, opt := range opts {

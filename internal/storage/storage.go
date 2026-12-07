@@ -51,30 +51,39 @@ type SourceFilter struct {
 	Limit  int64     // at most this many, newest first; 0 = all
 }
 
-// MaintenanceLock is the lock a maintenance command (reprocess) holds while it keeps the
-// LLM busy; scrape runs do not start meanwhile. It ends at ExpiresAt unless renewed, so
-// the lock of a crashed process frees itself.
-type MaintenanceLock struct {
+// Lock is a lease in the locks collection: the maintenance lock a reprocess command
+// holds while it keeps the LLM busy (ID MaintenanceLockID), or the lease of a running
+// scrape (ID ScrapeLockPrefix + scraper key). It ends at ExpiresAt unless renewed, so
+// the lock of a crashed process frees itself. Times come from the clock of the process
+// that writes them.
+type Lock struct {
+	ID         string    `bson:"_id"`
 	Owner      string    `bson:"owner"`
 	AcquiredAt time.Time `bson:"acquiredAt"`
 	ExpiresAt  time.Time `bson:"expiresAt"`
 }
 
-// MaintenanceLockReader tells whether a maintenance command holds the lock.
-type MaintenanceLockReader interface {
-	// MaintenanceLockHolder returns the current, unexpired lock, or nil if it is free.
-	MaintenanceLockHolder(ctx context.Context) (*MaintenanceLock, error)
+// Lock IDs.
+const (
+	MaintenanceLockID = "maintenance"
+	ScrapeLockPrefix  = "scrape:"
+)
+
+// LockReader tells which locks are held.
+type LockReader interface {
+	// ActiveLocks returns the unexpired locks whose ID is id or, if id ends with ":",
+	// starts with id.
+	ActiveLocks(ctx context.Context, id string) ([]Lock, error)
 }
 
-// MaintenanceLocker takes, renews and gives back the maintenance lock.
-type MaintenanceLocker interface {
-	MaintenanceLockReader
-	// AcquireMaintenanceLock takes the lock for owner until now+ttl if it is free or
-	// expired. Otherwise acquired is false and holder is the current lock.
-	AcquireMaintenanceLock(ctx context.Context, owner string, ttl time.Duration) (acquired bool, holder *MaintenanceLock, err error)
-	// RenewMaintenanceLock extends the lock of owner to now+ttl; false if owner no
-	// longer holds it.
-	RenewMaintenanceLock(ctx context.Context, owner string, ttl time.Duration) (bool, error)
-	// ReleaseMaintenanceLock gives the lock of owner back; a lock of another owner stays.
-	ReleaseMaintenanceLock(ctx context.Context, owner string) error
+// Locker takes, renews and gives back locks.
+type Locker interface {
+	LockReader
+	// AcquireLock takes lock id for owner until now+ttl if it is free or expired.
+	// Otherwise acquired is false and holder is the current lock.
+	AcquireLock(ctx context.Context, id, owner string, ttl time.Duration) (acquired bool, holder *Lock, err error)
+	// RenewLock extends lock id of owner to now+ttl; false if owner no longer holds it.
+	RenewLock(ctx context.Context, id, owner string, ttl time.Duration) (bool, error)
+	// ReleaseLock gives lock id of owner back; a lock of another owner stays.
+	ReleaseLock(ctx context.Context, id, owner string) error
 }

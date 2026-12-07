@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"job-scraper/internal/app"
+	"job-scraper/internal/lease"
 	"job-scraper/internal/maintenance"
 	"job-scraper/internal/models"
 	"job-scraper/internal/storage/mongodb"
@@ -903,13 +904,30 @@ func TestJobScraper(t *testing.T) {
 		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
 		locks := mc.Database("jobsdb_test").Collection("locks")
 
+		// The scrape run of the earlier subtests gave its lease back.
+		n, err := locks.CountDocuments(ctx, bson.M{"_id": bson.M{"$regex": "^scrape:"}})
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), n, "no scrape lease after the run ended")
+
+		// While a scrape run holds its lease, reprocess is refused and names the scraper.
+		ok, _, err := store.AcquireLock(ctx, "scrape:jobup", "scrape jobup elsewhere", time.Minute)
+		require.NoError(t, err)
+		require.True(t, ok)
+		err = app.RunReprocess(ctx, maintenance.ReprocessOptions{Limit: 1}, io.Discard)
+		require.ErrorIs(t, err, lease.ErrLocked)
+		assert.Contains(t, err.Error(), "scrape running for jobup")
+		require.NoError(t, store.ReleaseLock(ctx, "scrape:jobup", "scrape jobup elsewhere"))
+		n, err = locks.CountDocuments(ctx, bson.M{"_id": "maintenance"})
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), n, "the refused reprocess gave the maintenance lock back")
+
 		// Another reprocess holds the lock.
-		ok, _, err := store.AcquireMaintenanceLock(ctx, "other reprocess", time.Minute)
+		ok, _, err = store.AcquireLock(ctx, "maintenance", "other reprocess", time.Minute)
 		require.NoError(t, err)
 		require.True(t, ok)
 
 		err = app.RunReprocess(ctx, maintenance.ReprocessOptions{Limit: 1}, io.Discard)
-		require.ErrorIs(t, err, maintenance.ErrLocked, "a second reprocess is refused")
+		require.ErrorIs(t, err, lease.ErrLocked, "a second reprocess is refused")
 		assert.Contains(t, err.Error(), "other reprocess")
 		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{DryRun: true}, io.Discard),
 			"a dry run needs no lock")
@@ -932,7 +950,7 @@ func TestJobScraper(t *testing.T) {
 		var out strings.Builder
 		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{Limit: 1}, &out))
 		assert.Contains(t, out.String(), "1 selected")
-		n, err := locks.CountDocuments(ctx, bson.M{})
+		n, err = locks.CountDocuments(ctx, bson.M{})
 		require.NoError(t, err)
 		assert.Equal(t, int64(0), n, "the lock is released after the run")
 
