@@ -4,12 +4,16 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"job-scraper/internal/lease"
 	"job-scraper/internal/storage"
 
 	"github.com/rs/zerolog/log"
 )
+
+// checkTimeout bounds the lookup of running scrapes.
+const checkTimeout = 5 * time.Second
 
 // HoldMaintenanceLock takes the maintenance lock, so that the server starts no scrape
 // run, and then makes sure no scrape run is going on (none holds a scrape lease). Both
@@ -21,7 +25,9 @@ func HoldMaintenanceLock(ctx context.Context, locker storage.Locker, owner strin
 	if err != nil {
 		return nil, nil, err
 	}
-	running, err := locker.ActiveLocks(ctx, storage.ScrapeLockPrefix)
+	checkCtx, cancel := context.WithTimeout(ctx, checkTimeout)
+	running, err := locker.ActiveLocks(checkCtx, storage.ScrapeLockPrefix)
+	cancel()
 	if err != nil {
 		release()
 		return nil, nil, fmt.Errorf("check running scrapes: %w", err)

@@ -446,6 +446,9 @@ and reprocess therefore exclude each other through leases in the collection `loc
   deletes it within about a minute more). A holder whose renewal fails or hangs until
   expiry stops (reprocess exits with 1). To clear a lock by hand, only if nothing runs:
   `db.locks.deleteOne({_id: "maintenance"})`.
+- Rarely a scrape and a reprocess start at the same moment, each take their own lock and
+  each sees the other's: then both back off. The scheduled scrape tries again at its next
+  run, reprocess can simply be started again.
 - Lock times come from the clock of the process that writes them: run the commands on the
   same host as the server, or keep the clocks synchronised (NTP).
 
