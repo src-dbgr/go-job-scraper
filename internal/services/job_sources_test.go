@@ -312,8 +312,8 @@ func TestShutdownWaitsForRunSetup(t *testing.T) {
 	shutdownDone := make(chan error, 1)
 	go func() { shutdownDone <- svc.Shutdown(context.Background()) }()
 	select {
-	case <-shutdownDone:
-		t.Fatal("Shutdown returned while a run was being set up")
+	case err := <-shutdownDone:
+		t.Fatalf("Shutdown returned (%v) while a run was being set up", err)
 	case <-time.After(50 * time.Millisecond):
 	}
 
