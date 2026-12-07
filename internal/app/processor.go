@@ -52,7 +52,7 @@ func initOllamaProcessor(cfg *config.Config) (processor.JobProcessor, error) {
 	}
 	model := cfg.Ollama.Model
 	if model == "" || strings.HasPrefix(model, "${") {
-		model = "qwen2.5:7b"
+		model = "qwen3.8:27b"
 	}
 	apiKey := cfg.Ollama.APIKey
 	if apiKey == "" || strings.HasPrefix(apiKey, "${") {
