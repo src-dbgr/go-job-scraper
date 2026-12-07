@@ -179,7 +179,7 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 	if err != nil {
 		return nil, apperrors.NewProcessingError("", "Failed to make request", err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }() // a Close error on a client response body is not actionable
 
 	if response.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(response.Body)

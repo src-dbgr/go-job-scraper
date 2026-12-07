@@ -2,8 +2,11 @@ package middleware
 
 import (
 	"encoding/json"
+	"errors"
 	"job-scraper/internal/apperrors"
 	"net/http"
+
+	"github.com/rs/zerolog/log"
 )
 
 func ErrorHandler(next http.Handler) http.Handler {
@@ -27,23 +30,29 @@ func handleError(w http.ResponseWriter, err error) {
 		Message string `json:"message"`
 	}
 
-	switch e := err.(type) {
-	case *apperrors.NotFoundError:
+	var (
+		notFound   *apperrors.NotFoundError
+		scraping   *apperrors.ScrapingError
+		processing *apperrors.ProcessingError
+		base       *apperrors.BaseError
+	)
+	switch {
+	case errors.As(err, &notFound):
 		statusCode = http.StatusNotFound
-		response.Code = e.Code
-		response.Message = e.Message
-	case *apperrors.ScrapingError:
+		response.Code = notFound.Code
+		response.Message = notFound.Message
+	case errors.As(err, &scraping):
 		statusCode = http.StatusServiceUnavailable
-		response.Code = e.Code
-		response.Message = e.Message
-	case *apperrors.ProcessingError:
+		response.Code = scraping.Code
+		response.Message = scraping.Message
+	case errors.As(err, &processing):
 		statusCode = http.StatusInternalServerError
-		response.Code = e.Code
-		response.Message = e.Message
-	case *apperrors.BaseError:
+		response.Code = processing.Code
+		response.Message = processing.Message
+	case errors.As(err, &base):
 		statusCode = http.StatusInternalServerError
-		response.Code = e.Code
-		response.Message = e.Message
+		response.Code = base.Code
+		response.Message = base.Message
 	default:
 		statusCode = http.StatusInternalServerError
 		response.Code = apperrors.ErrCodeInternal
@@ -51,5 +60,8 @@ func handleError(w http.ResponseWriter, err error) {
 	}
 
 	w.WriteHeader(statusCode)
-	json.NewEncoder(w).Encode(response)
+	if err := json.NewEncoder(w).Encode(response); err != nil {
+		// The status is already sent; the client most likely went away.
+		log.Warn().Err(err).Msg("Failed to write error response")
+	}
 }

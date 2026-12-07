@@ -39,8 +39,11 @@ func freePort(t *testing.T) int {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	port := l.Addr().(*net.TCPAddr).Port
+	if err := l.Close(); err != nil {
+		t.Fatalf("close listener: %v", err)
+	}
+	return port
 }
 
 func healthHandler() http.Handler {
@@ -89,8 +92,8 @@ func TestServerShutdownWithUnusedConnection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer conn.Close()
-	time.Sleep(50 * time.Millisecond) // let the server accept it
+	defer func() { _ = conn.Close() }() // the server side may already have closed it
+	time.Sleep(50 * time.Millisecond)   // let the server accept it
 
 	ctx, cancel := context.WithTimeout(context.Background(), serverShutdownTimeout)
 	defer cancel()
@@ -123,7 +126,7 @@ func TestShutdownServerClosesConnectionsAfterTimeout(t *testing.T) {
 	go func() {
 		resp, err := client.Get("http://" + l.Addr().String() + "/slow")
 		if err == nil {
-			resp.Body.Close()
+			_ = resp.Body.Close() // only the request's outcome matters
 		}
 		reqErr <- err
 	}()

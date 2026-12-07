@@ -63,7 +63,9 @@ func TestProcessor_Process(t *testing.T) {
 				},
 			},
 		}
-		json.NewEncoder(w).Encode(response)
+		if err := json.NewEncoder(w).Encode(response); err != nil {
+			t.Errorf("encode response: %v", err)
+		}
 	}))
 	defer ts.Close()
 

@@ -14,16 +14,25 @@ func TestJobCountByCategoryPipeline_UnwindsBeforeGroup(t *testing.T) {
 		t.Fatalf("pipeline has %d stages, want 2", len(pipeline))
 	}
 
-	unwind := pipeline[0].Map()
-	if got := unwind["$unwind"]; got != "$jobCategories" {
+	if got := lookup(pipeline[0], "$unwind"); got != "$jobCategories" {
 		t.Errorf("stage 0 $unwind = %v, want $jobCategories", got)
 	}
 
-	group, ok := pipeline[1].Map()["$group"].(bson.D)
+	group, ok := lookup(pipeline[1], "$group").(bson.D)
 	if !ok {
 		t.Fatalf("stage 1 is not a $group stage: %v", pipeline[1])
 	}
-	if got := group.Map()["_id"]; got != "$jobCategories" {
+	if got := lookup(group, "_id"); got != "$jobCategories" {
 		t.Errorf("$group _id = %v, want $jobCategories", got)
 	}
+}
+
+// lookup returns the value of key in d, or nil.
+func lookup(d bson.D, key string) interface{} {
+	for _, e := range d {
+		if e.Key == key {
+			return e.Value
+		}
+	}
+	return nil
 }

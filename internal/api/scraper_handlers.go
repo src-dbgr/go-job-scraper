@@ -58,7 +58,10 @@ func (a *API) handleScrape(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	json.NewEncoder(w).Encode(map[string]string{"message": "Scraping job started", "scraper": name, "pages": strconv.Itoa(pages)})
+	if err := json.NewEncoder(w).Encode(map[string]string{"message": "Scraping job started", "scraper": name, "pages": strconv.Itoa(pages)}); err != nil {
+		// The status is already sent; the client most likely went away.
+		log.Warn().Err(err).Str("scraper", name).Msg("Failed to write scrape response")
+	}
 }
 
 // parsePages returns the page count from the query value: default_pages if empty,

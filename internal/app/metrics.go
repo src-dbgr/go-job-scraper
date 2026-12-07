@@ -67,7 +67,7 @@ func trackConnections(storage storage.Storage) {
 
 // startPrometheusServer initiates the metrics server. Port 0 picks a free port.
 func startPrometheusServer(ctx context.Context, port int) error {
-	server, port, err := setupServer(port)
+	server, port, err := setupServer(ctx, port)
 	if err != nil {
 		return err
 	}
@@ -81,8 +81,9 @@ func startPrometheusServer(ctx context.Context, port int) error {
 }
 
 // setupServer starts serving metrics and returns the port actually bound.
-func setupServer(port int) (*http.Server, int, error) {
-	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+func setupServer(ctx context.Context, port int) (*http.Server, int, error) {
+	var lc net.ListenConfig
+	listener, err := lc.Listen(ctx, "tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to create listener for Prometheus metrics server")
 		return nil, 0, err

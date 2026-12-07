@@ -213,7 +213,7 @@ func (s *ScraperService) Shutdown(ctx context.Context) error {
 // (errors.Is(err, ErrShuttingDown)) from their own cancellation.
 func runCancelled(ctx context.Context, result *ScrapingResult) (*ScrapingResult, error) {
 	err := ctx.Err()
-	if cause := context.Cause(ctx); cause != nil && cause != err {
+	if cause := context.Cause(ctx); cause != nil && cause != err { //nolint:errorlint // identity check: is the cause a different error?
 		err = fmt.Errorf("%w: %w", err, cause)
 	}
 	result.Status = StatusCancelled
