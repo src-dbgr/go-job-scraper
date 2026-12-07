@@ -19,6 +19,7 @@ func clearEnv(t *testing.T) {
 		"SCRAPERS_JOBSCH_REQUEST_DELAY", "SCRAPERS_JOBUP_REQUEST_DELAY",
 		"HTTP_CLIENT_TIMEOUT", "HTTP_CLIENT_USER_AGENT", "HTTP_CLIENT_MAX_ATTEMPTS",
 		"HTTP_CLIENT_BACKOFF_BASE", "HTTP_CLIENT_MAX_RETRY_AFTER",
+		"SCRAPERS_JOBSCH_MAX_CONSECUTIVE_FAILURES",
 	} {
 		t.Setenv(name, "")
 	}
@@ -144,6 +145,9 @@ func TestShippedConfigDefaults(t *testing.T) {
 		if d := cfg.Scrapers[name].RequestDelay; d != 500*time.Millisecond {
 			t.Errorf("%s request_delay = %v, want 500ms", name, d)
 		}
+		if k := cfg.Scrapers[name].MaxConsecutiveFailures; k != 5 {
+			t.Errorf("%s max_consecutive_failures = %d, want 5", name, k)
+		}
 	}
 	hc := cfg.HTTPClient
 	if hc.Timeout != 20*time.Second || hc.MaxAttempts != 3 || hc.BackoffBase <= 0 || hc.MaxRetryAfter <= 0 {
@@ -180,13 +184,57 @@ http_client:
 	}
 }
 
-func TestLoadConfigRejectsNegativeRequestDelay(t *testing.T) {
-	clearEnv(t)
-	writeConfig(t, testYAML)
-	t.Setenv("SCRAPERS_JOBSCH_REQUEST_DELAY", "-1s")
+func TestLoadConfigValidatesHTTPSettings(t *testing.T) {
+	cases := []struct {
+		env, value string
+		wantErr    bool
+	}{
+		{"HTTP_CLIENT_TIMEOUT", "20", true}, // bare number would be 20ns
+		{"HTTP_CLIENT_TIMEOUT", "abc", true},
+		{"HTTP_CLIENT_TIMEOUT", "500ms", true}, // below 1s
+		{"HTTP_CLIENT_TIMEOUT", "1s", false},
+		{"HTTP_CLIENT_BACKOFF_BASE", "5ms", true},
+		{"HTTP_CLIENT_BACKOFF_BASE", "10ms", false},
+		{"HTTP_CLIENT_MAX_RETRY_AFTER", "999ms", true},
+		{"HTTP_CLIENT_MAX_RETRY_AFTER", "1s", false},
+		{"HTTP_CLIENT_MAX_ATTEMPTS", "0", true},
+		{"HTTP_CLIENT_MAX_ATTEMPTS", "11", true},
+		{"HTTP_CLIENT_MAX_ATTEMPTS", "abc", true},
+		{"HTTP_CLIENT_MAX_ATTEMPTS", "1", false},
+		{"HTTP_CLIENT_MAX_ATTEMPTS", "10", false},
+		{"SCRAPERS_JOBSCH_REQUEST_DELAY", "-1s", true},
+		{"SCRAPERS_JOBSCH_REQUEST_DELAY", "500", true},
+		{"SCRAPERS_JOBSCH_REQUEST_DELAY", "5ms", true},
+		{"SCRAPERS_JOBSCH_REQUEST_DELAY", "0", false},
+		{"SCRAPERS_JOBSCH_REQUEST_DELAY", "0s", false},
+		{"SCRAPERS_JOBSCH_REQUEST_DELAY", "10ms", false},
+		{"SCRAPERS_JOBSCH_MAX_CONSECUTIVE_FAILURES", "-1", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.env+"="+tc.value, func(t *testing.T) {
+			clearEnv(t)
+			writeConfig(t, testYAML)
+			t.Setenv(tc.env, tc.value)
+			_, err := LoadConfig()
+			if tc.wantErr && err == nil {
+				t.Fatal("expected error")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
 
-	if _, err := LoadConfig(); err == nil {
-		t.Fatal("expected error for negative request_delay")
+func TestLoadConfigRejectsDurationWithoutUnitInYAML(t *testing.T) {
+	clearEnv(t)
+	writeConfig(t, testYAML+`
+http_client:
+  timeout: 20
+`)
+	_, err := LoadConfig()
+	if err == nil || !strings.Contains(err.Error(), "missing unit") {
+		t.Fatalf("err = %v, want missing unit error", err)
 	}
 }
 

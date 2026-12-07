@@ -3,8 +3,11 @@ package httpx
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -276,18 +279,189 @@ func TestRequestDelayIsKeptBetweenConcurrentRequests(t *testing.T) {
 	if len(stamps) != n {
 		t.Fatalf("requests = %d, want %d", len(stamps), n)
 	}
-	first, last := stamps[0], stamps[0]
-	for _, s := range stamps {
-		if s.Before(first) {
-			first = s
-		}
-		if s.After(last) {
-			last = s
+	assertGaps(t, stamps, delay)
+}
+
+// assertGaps checks every gap between consecutive (sorted) arrival times, with a little
+// slack for scheduling between leaving the limiter and reaching the server.
+func assertGaps(t *testing.T, stamps []time.Time, delay time.Duration) {
+	t.Helper()
+	sorted := slices.Clone(stamps)
+	slices.SortFunc(sorted, func(a, b time.Time) int { return a.Compare(b) })
+	for i := 1; i < len(sorted); i++ {
+		if gap := sorted[i].Sub(sorted[i-1]); gap < delay-15*time.Millisecond {
+			t.Errorf("gap %d = %v, want >= %v", i, gap, delay)
 		}
 	}
-	// n requests need at least (n-1) gaps; allow some scheduling slack.
-	if span := last.Sub(first); span < (n-1)*delay-20*time.Millisecond {
-		t.Errorf("span = %v, want >= %v", span, (n-1)*delay)
+}
+
+func TestDoDoesNotRetryNonIdempotentPOST(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL, strings.NewReader("x"))
+	if _, err := New(fastOptions()).Do(req); err == nil {
+		t.Fatal("expected error")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("calls = %d, want 1", got)
+	}
+}
+
+func TestDoRetriesPOSTWithIdempotencyKeyAndRewindsBody(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(b))
+		n := len(bodies)
+		mu.Unlock()
+		if n == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	defer srv.Close()
+
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL, strings.NewReader("payload"))
+	req.Header.Set("Idempotency-Key", "k1")
+	resp, err := New(fastOptions()).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if len(bodies) != 2 || bodies[0] != "payload" || bodies[1] != "payload" {
+		t.Errorf("bodies = %q, want payload twice", bodies)
+	}
+}
+
+func TestDoDoesNotRetryBodyWithoutGetBody(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPut, srv.URL, io.NopCloser(strings.NewReader("x")))
+	req.Header.Set("Idempotency-Key", "k2")
+	req.GetBody = nil
+	if _, err := New(fastOptions()).Do(req); err == nil {
+		t.Fatal("expected error")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("calls = %d, want 1", got)
+	}
+}
+
+func TestRetryDrainsBodyAndReusesConnection(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(strings.Repeat("x", 8<<10)))
+		}
+	}))
+	defer srv.Close()
+
+	var mu sync.Mutex
+	var reused []bool
+	trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		mu.Lock()
+		reused = append(reused, info.Reused)
+		mu.Unlock()
+	}}
+	ctx := httptrace.WithClientTrace(context.Background(), trace)
+
+	resp, err := get(t, ctx, New(fastOptions()), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if len(reused) != 2 || !reused[1] {
+		t.Errorf("GotConn reused = %v, want second attempt on a reused connection", reused)
+	}
+}
+
+func TestRetryDelayEdgeCases(t *testing.T) {
+	c := New(Options{BackoffBase: 100 * time.Millisecond, MaxRetryAfter: 5 * time.Second})
+	past := time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat)
+	cases := []struct {
+		header   string
+		min, max time.Duration
+	}{
+		{"", 50 * time.Millisecond, 100 * time.Millisecond},       // backoff only
+		{"-5", 50 * time.Millisecond, 100 * time.Millisecond},     // negative -> backoff
+		{"0", 50 * time.Millisecond, 100 * time.Millisecond},      // never below backoff
+		{past, 50 * time.Millisecond, 100 * time.Millisecond},     // past date -> backoff
+		{"abc", 50 * time.Millisecond, 100 * time.Millisecond},    // malformed -> backoff
+		{"2", 2 * time.Second, 2 * time.Second},                   // honoured
+		{"9223372036854775807", 5 * time.Second, 5 * time.Second}, // no overflow, capped
+	}
+	for _, tc := range cases {
+		resp := &http.Response{Header: http.Header{}}
+		if tc.header != "" {
+			resp.Header.Set("Retry-After", tc.header)
+		}
+		if got := c.retryDelay(1, resp); got < tc.min || got > tc.max {
+			t.Errorf("Retry-After %q: delay = %v, want [%v, %v]", tc.header, got, tc.min, tc.max)
+		}
+	}
+}
+
+func TestTooManyRequestsHoldsBackConcurrentRequests(t *testing.T) {
+	limited := make(chan time.Time, 1)
+	var callsA atomic.Int32
+	var arrivedB atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/a":
+			if callsA.Add(1) == 1 {
+				limited <- time.Now()
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(http.StatusTooManyRequests)
+			}
+		case "/b":
+			arrivedB.Store(time.Now().UnixNano())
+		}
+	}))
+	defer srv.Close()
+
+	c := New(fastOptions())
+	done := make(chan error, 1)
+	go func() {
+		resp, err := get(t, context.Background(), c, srv.URL+"/a")
+		if err == nil {
+			resp.Body.Close()
+		}
+		done <- err
+	}()
+	limitedAt := <-limited
+	// Wait until request A has pushed the limiter's next slot past the 429.
+	for {
+		c.limiter.mu.Lock()
+		set := c.limiter.next.After(limitedAt.Add(500 * time.Millisecond))
+		c.limiter.mu.Unlock()
+		if set {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	resp, err := get(t, context.Background(), c, srv.URL+"/b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if gap := time.Unix(0, arrivedB.Load()).Sub(limitedAt); gap < 900*time.Millisecond {
+		t.Errorf("request B arrived %v after the 429, want >= 1s", gap)
 	}
 }
 

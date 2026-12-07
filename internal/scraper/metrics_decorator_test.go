@@ -3,6 +3,8 @@ package scraper
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync/atomic"
 	"testing"
 
 	"job-scraper/internal/metrics/domains"
@@ -36,6 +38,14 @@ type pageScraper interface {
 	ScrapePage(ctx context.Context, page int, skipURLs map[string]bool) ([]models.Job, int, error)
 }
 
+var nameSeq atomic.Int64
+
+// uniqueName gives each test run its own scraper label: the Prometheus collectors are
+// process-global, so reusing a label would carry counts over with -count>1.
+func uniqueName(base string) string {
+	return fmt.Sprintf("%s-%d", base, nameSeq.Add(1))
+}
+
 // sampleCount returns how many observations the duration histogram holds for the labels.
 func sampleCount(t *testing.T, name, status string) uint64 {
 	t.Helper()
@@ -51,7 +61,7 @@ func sampleCount(t *testing.T, name, status string) uint64 {
 }
 
 func TestPaginatedMetricsDecorator_ScrapePage_Success(t *testing.T) {
-	name := "fake-page-success"
+	name := uniqueName("fake-page-success")
 	fake := &fakePageScraper{name: name, jobs: []models.Job{{URL: "a"}, {URL: "b"}}, hits: 10}
 	d := NewPaginatedMetricsDecorator(fake).(pageScraper)
 
@@ -72,7 +82,7 @@ func TestPaginatedMetricsDecorator_ScrapePage_Success(t *testing.T) {
 }
 
 func TestPaginatedMetricsDecorator_ScrapePage_Error(t *testing.T) {
-	name := "fake-page-error"
+	name := uniqueName("fake-page-error")
 	fake := &fakePageScraper{name: name, err: errors.New("boom")}
 	d := NewPaginatedMetricsDecorator(fake).(pageScraper)
 
