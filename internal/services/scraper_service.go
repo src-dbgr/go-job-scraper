@@ -11,6 +11,7 @@ import (
 	"job-scraper/internal/storage"
 	"runtime/debug"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -166,6 +167,8 @@ func (s *ScraperService) beginRun(ctx context.Context, key string, pages int) (c
 				status.Status = StatusFailed
 			}
 		}
+		domains.ScraperRunDuration.WithLabelValues(key, strings.ToLower(status.Status)).
+			Observe(finished.Sub(status.StartedAt).Seconds())
 		s.mu.Lock()
 		delete(s.running, key)
 		s.last[key] = status
@@ -356,6 +359,9 @@ func (s *ScraperService) StartScraping(ctx context.Context, key string, scr scra
 // run executes a run registered by beginRun; ctx is the run's context, c its counters.
 func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int, c *runCounters) (*ScrapingResult, error) {
 	result := &ScrapingResult{Status: StatusRunning}
+	stats := &processor.RunStats{}
+	ctx = processor.WithRunStats(ctx, stats)
+	defer logLLMSummary(scr.Name(), time.Now(), c, stats)
 
 	existingURLs, err := s.storage.GetExistingURLs(ctx)
 	if err != nil {
@@ -493,6 +499,29 @@ func (s *ScraperService) run(ctx context.Context, scr scraper.Scraper, pages int
 		processOne(job)
 	}
 	return c.finish(ctx, result, abortErr)
+}
+
+// logLLMSummary logs the job counts and the LLM requests of a run that started at start.
+func logLLMSummary(scraperName string, start time.Time, c *runCounters, stats *processor.RunStats) {
+	st := stats.Snapshot()
+	ev := log.Info().
+		Str("scraper", scraperName).
+		Dur("run_duration", time.Since(start)).
+		Int64("jobs_found", c.total.Load()).
+		Int64("jobs_saved", c.processed.Load()).
+		Int("llm_requests", st.Requests).
+		Int("llm_failed_requests", st.FailedRequests).
+		Dur("llm_duration_total", st.Duration).
+		Dur("llm_slot_wait_total", st.SlotWait).
+		Int64("llm_prompt_tokens", st.PromptTokens).
+		Int64("llm_completion_tokens", st.CompletionTokens)
+	if st.Requests > 0 {
+		ev = ev.Dur("llm_duration_mean", st.Duration/time.Duration(st.Requests))
+	}
+	if st.Duration > 0 {
+		ev = ev.Float64("llm_completion_tokens_per_s", float64(st.CompletionTokens)/st.Duration.Seconds())
+	}
+	ev.Msg("Scrape run LLM summary")
 }
 
 func (s *ScraperService) processJob(
