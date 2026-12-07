@@ -17,6 +17,12 @@ const (
 	ErrCodeScheduler      = "SCHEDULER_ERROR"
 	ErrCodeParser         = "PARSER_ERROR"
 	ErrCodeInternal       = "INTERNAL_ERROR"
+
+	// Codes of API error responses that have no error type of their own.
+	ErrCodeUnauthorized     = "UNAUTHORIZED"
+	ErrCodeConflict         = "CONFLICT"
+	ErrCodeUnavailable      = "SERVICE_UNAVAILABLE"
+	ErrCodeMethodNotAllowed = "METHOD_NOT_ALLOWED"
 )
 
 // BaseError ist der Basis-Fehlertyp

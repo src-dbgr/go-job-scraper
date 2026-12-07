@@ -595,9 +595,15 @@ curl -X POST -H "Authorization: Bearer $API_TOKEN" http://localhost:8080/api/v1/
 # scrape failed, cancelled, cancelled: shutdown, timeout); details are only logged.
 curl http://localhost:8080/api/v1/scrapers/status
 
-# Get specific job by ID
+# Get specific job by ID (24-character hex ObjectID; anything else: 400, unknown ID: 404)
 curl http://localhost:8080/api/v1/jobs/{id}
 ```
+
+> **Responses:** every error is JSON `{"error": "<message>", "code": "<CODE>"}` with
+> `Content-Type: application/json` (before: plain text). Codes: `VALIDATION_ERROR` (400),
+> `UNAUTHORIZED` (401), `NOT_FOUND` (404), `CONFLICT` (409), `SERVICE_UNAVAILABLE` (503),
+> `INTERNAL_ERROR` (500). An empty result is `[]` (before: `null`). An invalid job ID and
+> an invalid `sizeType` in `/stats/companies-by-size/{sizeType}` now return 400 (before: 500).
 
 #### Data Access
 ```bash
@@ -616,6 +622,13 @@ curl http://localhost:8080/api/v1/stats/job-categories-counts
 # Count jobs whose location contains any q (case-insensitive, literal; 1..10 terms)
 curl "http://localhost:8080/api/v1/stats/location-count?q=zurich&q=z%C3%BCrich"
 # -> {"count":123}
+
+# Skill movers: whitelist skill shares of Dev jobs, late vs early window.
+#   months  1..36, default 6: the last N months up to today (UTC) vs the N months before
+#   or all of fromA, toA, fromB, toB (YYYY-MM-DD, "to" exclusive) instead of months
+# lowConfidence is true if either window has fewer than 80 Dev jobs. If a window has no
+# Dev job at all, direction is "unknown" and deltaPp (and that window's share) is null.
+curl "http://localhost:8080/api/v1/stats/dev/skill-movers?months=12"
 ```
 
 > **Unknown values in statistics:** `companySize` and `yearsOfExperience` are 0 when a

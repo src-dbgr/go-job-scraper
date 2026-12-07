@@ -44,12 +44,12 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "## CH Dev & Architect \u2014 Trends & Signals\nF\u00fcr Senior Dev / Architect: **Skill-Movers** (Share \u0394), Role-/Remote-/Contract-Trends, Cohort-Vergleich Architect vs Senior.\nSkill-Movers Default: **2024-05\u202611 vs 2026-06\u2192heute**. 2025 fehlt. 2026-Fenster noch d\u00fcnn \u2192 `lowConfidence` bis genug Dev-Ads. Scrape-Query jetzt **software**. Gehalt bewusst weggelassen."
+        "content": "## CH Dev & Architect \u2014 Trends & Signals\nF\u00fcr Senior Dev / Architect: **Skill-Movers** (Share \u0394), Role-/Remote-/Contract-Trends, Cohort-Vergleich Architect vs Senior.\nSkill-Movers Default: **letzte 6 Monate vs. die 6 Monate davor** (`?months=N` oder `fromA,toA,fromB,toB`). Fenster mit < 80 Dev-Ads \u2192 `lowConfidence`; leeres Fenster \u2192 Direction `unknown`. Scrape-Query jetzt **software**. Gehalt bewusst weggelassen."
       }
     },
     {
       "id": 2,
-      "title": "Skill Movers 2024\u21922026 (rising \u2192 top) \u2014 share \u0394 pp",
+      "title": "Skill Movers last 6 months vs. 6 months before (rising \u2192 top) \u2014 share \u0394 pp",
       "type": "table",
       "gridPos": {
         "h": 11,
