@@ -18,6 +18,14 @@ data:
         page_size: 20
         query: software
         schedule: "0 */6 * * *"
+        request_delay: 500ms
+        max_consecutive_failures: 5
+    http_client:
+      timeout: 20s
+      user_agent: "job-scraper/{version} (+https://github.com/src-dbgr/go-job-scraper)"
+      max_attempts: 3
+      backoff_base: 500ms
+      max_retry_after: 30s
     logging:
       level: "info"
     prometheus:
