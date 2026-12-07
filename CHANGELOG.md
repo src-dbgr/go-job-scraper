@@ -63,6 +63,22 @@ Read these before you update an existing installation.
 
 ### Added
 
+- Structured salary: jobs carry `salaryMin`/`salaryMax` (gross per year at 100 %),
+  `salaryCurrency`, `salaryPeriod` and `salarySource` (`source`, `llm`, `parsed`) next to
+  the free-text `salary`. The LLM schema gets `salaryAmountMin`/`salaryAmountMax`,
+  `salaryCurrency` and `salaryPeriod` (only stated amounts, never estimates; they count
+  only if written in the posting and within 10 % of the parsed salary text); a
+  deterministic parser (`internal/parser/salary.go`) reads the salary text as fallback
+  (Swiss separators, `k`, ranges, month ×12/×13, day ×260, hour ×2080, plausibility
+  bounds 20'000..500'000 a year, no currency conversion; net amounts, bonuses and bare
+  numbers are no salary). `job-scraper normalize` backfills the structured salary of
+  stored jobs from their text; `reprocess` replaces or removes the salary fields as one
+  group.
+- `GET /api/v1/stats/salary-bands` (p25, median, p75 of the yearly CHF salary midpoint,
+  overall and per category, ranges per year or month only, filters `category`,
+  `experienceMin`, `location`; groups below 5 jobs or 3 companies without percentiles or
+  left out) and `GET /api/v1/stats/salary-coverage` (share of jobs with a salary, hourly
+  and daily rates counted separately, overall, per category and per month).
 - Listing lifecycle: every job records `source` (scraper key), `firstSeen`, `lastSeen`
   (UTC; first and last time a scrape run found it among its search hits) and
   `lastSeenPage`. Known hits only get a new `lastSeen`/`lastSeenPage`, one bulk update per
