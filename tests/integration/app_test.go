@@ -295,6 +295,7 @@ mongodb:
   database: jobsdb_test
 processor:
   type: openai
+scrape_run_timeout: 1m
 scrapers:
   jobsch:
     base_url: %[3]q
@@ -321,6 +322,7 @@ openai:
 	t.Setenv("JOBSCRAPER_CONFIG_PATH", dir)
 	t.Setenv("API_PORT", fmt.Sprint(apiPort))
 	t.Setenv("API_TOKEN", "") // the API stays open in this test
+	t.Setenv("SCRAPE_RUN_TIMEOUT", "")
 	t.Setenv("MONGODB_URI", mongoURI)
 	t.Setenv("MONGODB_DATABASE", "jobsdb_test")
 	t.Setenv("PROCESSOR_TYPE", "openai")

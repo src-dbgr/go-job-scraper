@@ -53,5 +53,5 @@ func bearerToken(header string) (string, bool) {
 	if len(header) <= len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
 		return "", false
 	}
-	return header[len(prefix):], true
+	return strings.TrimSpace(header[len(prefix):]), true
 }

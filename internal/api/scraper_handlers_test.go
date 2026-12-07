@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,7 +72,12 @@ type scrapeEnv struct {
 
 func newScrapeEnv(t *testing.T, token string, scrapers ...*gateScraper) *scrapeEnv {
 	t.Helper()
-	svc := services.NewScraperService(context.Background(), &runStorage{}, passProcessor{})
+	return newScrapeEnvTimeout(t, token, 0, scrapers...)
+}
+
+func newScrapeEnvTimeout(t *testing.T, token string, runTimeout time.Duration, scrapers ...*gateScraper) *scrapeEnv {
+	t.Helper()
+	svc := services.NewScraperService(context.Background(), &runStorage{}, passProcessor{}, runTimeout)
 	byName := map[string]scraper.Scraper{}
 	cfgs := map[string]*config.ScraperConfig{}
 	for _, s := range scrapers {
@@ -173,17 +179,112 @@ func TestScrapeConflictWhileRunning(t *testing.T) {
 	}
 	close(b.release)
 	env.waitStatus(t, "b", "Completed")
+	close(a.release)
+	env.waitStatus(t, "a", "Completed")
+}
+
+func TestScrapeParallelPostsStartOneRun(t *testing.T) {
+	a := newGateScraper("a", 1)
+	env := newScrapeEnv(t, "", a)
+
+	const n = 20
+	codes := make(chan int, n)
+	gate := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-gate
+			codes <- env.post("/api/v1/scrape/a", "").Code
+		}()
+	}
+	close(gate)
+	wg.Wait()
+	close(codes)
+
+	count := map[int]int{}
+	for c := range codes {
+		count[c]++
+	}
+	if count[http.StatusAccepted] != 1 || count[http.StatusConflict] != n-1 {
+		t.Fatalf("want 1x 202 and %dx 409, got %v", n-1, count)
+	}
+	close(a.release)
+	env.waitStatus(t, "a", "Completed")
+}
+
+// A scheduled run (ExecuteScraping, as the scheduler calls it) and an API run of the same
+// scraper exclude each other, in both orders.
+func TestScrapeConflictsWithScheduledRun(t *testing.T) {
+	a := newGateScraper("a", 1)
+	env := newScrapeEnv(t, "", a)
+
+	cronDone := make(chan error, 1)
+	go func() {
+		_, err := env.svc.ExecuteScraping(context.Background(), "a", a, 1)
+		cronDone <- err
+	}()
+	<-a.started
+	wantCode(t, env.post("/api/v1/scrape/a", ""), http.StatusConflict)
+	close(a.release)
+	if err := <-cronDone; err != nil {
+		t.Fatalf("scheduled run: %v", err)
+	}
+	env.waitStatus(t, "a", "Completed") // scheduled runs show up in the status too
+
+	a.release = make(chan struct{})
+	wantCode(t, env.post("/api/v1/scrape/a", ""), http.StatusAccepted)
+	<-a.started
+	if _, err := env.svc.ExecuteScraping(context.Background(), "a", a, 1); !errors.Is(err, services.ErrAlreadyRunning) {
+		t.Fatalf("scheduled run during API run: want ErrAlreadyRunning, got %v", err)
+	}
+	close(a.release)
+	env.waitStatus(t, "a", "Completed")
+}
+
+func TestScrapeSafeMethodsStartNoRun(t *testing.T) {
+	for _, token := range []string{"", "s3cret"} {
+		a := newGateScraper("a", 0)
+		close(a.release)
+		env := newScrapeEnv(t, token, a)
+		for _, method := range []string{http.MethodHead, http.MethodOptions, http.MethodGet} {
+			rec := httptest.NewRecorder()
+			env.api.ServeHTTP(rec, httptest.NewRequest(method, "/api/v1/scrape/a", nil))
+			if rec.Code == http.StatusAccepted {
+				t.Errorf("token set=%v: %s answered 202", token != "", method)
+			}
+		}
+		if len(env.statuses(t)) != 0 {
+			t.Errorf("token set=%v: safe methods started a run", token != "")
+		}
+	}
+}
+
+func TestScrapeRunTimeout(t *testing.T) {
+	a := newGateScraper("a", 0) // never released: only the timeout ends the run
+	env := newScrapeEnvTimeout(t, "", 50*time.Millisecond, a)
+
+	wantCode(t, env.post("/api/v1/scrape/a", ""), http.StatusAccepted)
+	st := env.waitStatus(t, "a", "Cancelled")
+	if st.Error != "timeout" {
+		t.Fatalf("want error category timeout, got %+v", st)
+	}
+	// The timed-out run no longer blocks the scraper.
+	wantCode(t, env.post("/api/v1/scrape/a", ""), http.StatusAccepted)
+	env.waitStatus(t, "a", "Cancelled")
 }
 
 func TestScrapeStatusKeepsFailure(t *testing.T) {
 	s := newGateScraper("a", 0)
-	s.err = errors.New("portal down")
+	s.err = errors.New("portal down at 10.0.0.7")
 	close(s.release)
 	env := newScrapeEnv(t, "", s)
 
 	wantCode(t, env.post("/api/v1/scrape/a", ""), http.StatusAccepted)
 	st := env.waitStatus(t, "a", "Failed")
-	if !strings.Contains(st.Error, "portal down") || st.FinishedAt == nil {
+	// Only the category is public; details stay in the log.
+	if st.Error != "scrape failed" || st.FinishedAt == nil {
 		t.Fatalf("unexpected failed status %+v", st)
 	}
 }
@@ -229,7 +330,8 @@ func TestScrapeRequiresTokenWhenConfigured(t *testing.T) {
 
 	wantCode(t, env.post("/api/v1/scrape/a", "Bearer s3cret"), http.StatusAccepted)
 	env.waitStatus(t, "a", "Completed")
-	wantCode(t, env.post("/api/v1/scrape/a", "bearer s3cret"), http.StatusAccepted)
+	wantCode(t, env.post("/api/v1/scrape/a", "bearer  s3cret "), http.StatusAccepted)
+	env.waitStatus(t, "a", "Completed")
 }
 
 func TestScrapeOpenWithoutToken(t *testing.T) {
@@ -237,6 +339,7 @@ func TestScrapeOpenWithoutToken(t *testing.T) {
 	close(s.release)
 	env := newScrapeEnv(t, "", s)
 	wantCode(t, env.post("/api/v1/scrape/a", ""), http.StatusAccepted)
+	env.waitStatus(t, "a", "Completed")
 }
 
 func TestScrapeDuringShutdown(t *testing.T) {
@@ -275,8 +378,7 @@ func TestScrapeCancelledByShutdownIsRecorded(t *testing.T) {
 	if err := env.svc.Shutdown(ctx); err != nil {
 		t.Fatalf("Shutdown: %v", err)
 	}
-	st := env.waitStatus(t, "a", "Cancelled")
-	if !strings.Contains(st.Error, services.ErrShuttingDown.Error()) {
-		t.Fatalf("cancelled status without cause: %+v", st)
+	if st := env.waitStatus(t, "a", "Cancelled"); st.Error != "cancelled: shutdown" {
+		t.Fatalf("want error category cancelled: shutdown, got %+v", st)
 	}
 }

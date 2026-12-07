@@ -64,7 +64,7 @@ func newTestScheduler(svc *services.ScraperService, scr *blockingScraper) *Sched
 }
 
 func TestScheduledRunUsesStartContext(t *testing.T) {
-	svc := services.NewScraperService(context.Background(), fakeStorage{}, nil)
+	svc := services.NewScraperService(context.Background(), fakeStorage{}, nil, 0)
 	scr := &blockingScraper{started: make(chan struct{}, 1), ended: make(chan error, 1)}
 	s := newTestScheduler(svc, scr)
 
@@ -97,7 +97,7 @@ func TestScheduledRunUsesStartContext(t *testing.T) {
 }
 
 func TestStartAfterStopDoesNothing(t *testing.T) {
-	svc := services.NewScraperService(context.Background(), fakeStorage{}, nil)
+	svc := services.NewScraperService(context.Background(), fakeStorage{}, nil, 0)
 	scr := &blockingScraper{started: make(chan struct{}, 1), ended: make(chan error, 1)}
 	s := newTestScheduler(svc, scr)
 
@@ -108,5 +108,40 @@ func TestStartAfterStopDoesNothing(t *testing.T) {
 	case <-scr.started:
 		t.Fatal("scheduler ran a job after Stop")
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// A scheduled run is skipped (not failed) while a run of the same scraper is going on.
+func TestScheduledRunSkippedWhileRunning(t *testing.T) {
+	svc := services.NewScraperService(context.Background(), fakeStorage{}, nil, 0)
+	scr := &blockingScraper{started: make(chan struct{}, 1), ended: make(chan error, 1)}
+	s := newTestScheduler(svc, scr)
+
+	// An API-triggered run holds the scraper.
+	if _, err := svc.StartScraping(context.Background(), "blocking", scr, 1); err != nil {
+		t.Fatalf("StartScraping: %v", err)
+	}
+	<-scr.started
+
+	done := make(chan struct{})
+	go func() {
+		s.runScraper(context.Background(), scr, "blocking")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("scheduled run did not return while the scraper was busy")
+	}
+	select {
+	case <-scr.started:
+		t.Fatal("scheduled run scraped although the scraper was busy")
+	default:
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := svc.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
 	}
 }

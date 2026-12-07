@@ -34,7 +34,10 @@ type Config struct {
 		URI      string
 		Database string
 	}
-	Scrapers  map[string]*ScraperConfig
+	Scrapers map[string]*ScraperConfig
+	// ScrapeRunTimeout is the deadline of every scrape run (scheduled or API-triggered).
+	ScrapeRunTimeout time.Duration
+
 	Processor struct {
 		Type string // "openai", "ollama", etc.
 	}
@@ -100,7 +103,18 @@ func LoadConfig() (*Config, error) {
 	if config.API.Port < 1 || config.API.Port > 65535 {
 		return nil, fmt.Errorf("api.port must be between 1 and 65535, got %d", config.API.Port)
 	}
-	config.API.Token = v.GetString("api.token")
+	config.API.Token = strings.TrimSpace(v.GetString("api.token"))
+
+	// Parsed by hand: viper's GetDuration reads a number without unit as nanoseconds.
+	timeout := v.GetString("scrape_run_timeout")
+	if timeout == "" {
+		return nil, &RequiredConfigError{Field: "scrape_run_timeout"}
+	}
+	runTimeout, err := time.ParseDuration(timeout)
+	if err != nil || runTimeout <= 0 {
+		return nil, fmt.Errorf("scrape_run_timeout must be a positive duration with unit (e.g. 2h), got %q", timeout)
+	}
+	config.ScrapeRunTimeout = runTimeout
 
 	config.Processor.Type = v.GetString("processor.type")
 

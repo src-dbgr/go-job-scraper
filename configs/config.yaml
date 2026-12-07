@@ -19,6 +19,10 @@ processor:
   # ollama = local LLM (generic for all portals); openai = cloud LLM
   type: ollama  # override with PROCESSOR_TYPE
 
+# Deadline of every scrape run (scheduled or API-triggered); a hanging run is cancelled
+# after it and no longer blocks its scraper. Needs a unit (s, m, h).
+scrape_run_timeout: 2h  # override with SCRAPE_RUN_TIMEOUT
+
 scrapers:
   jobsch:
     base_url: https://www.jobs.ch/api/v1
