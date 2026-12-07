@@ -76,6 +76,7 @@ read -p "Enter your choice (1 or 2): " choice
 # List of datasource names and endpoints
 datasources="
 jobs:jobs
+location count:stats/location-count
 avg salary by education:stats/avg-salary-by-education
 avg-experience-by-category:stats/avg-experience-by-category
 benefits by company size:stats/benefits-by-company-size

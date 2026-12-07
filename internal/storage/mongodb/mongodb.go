@@ -5,6 +5,7 @@ import (
 	"errors"
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
+	"job-scraper/internal/storage"
 
 	"github.com/rs/zerolog/log"
 	"go.mongodb.org/mongo-driver/bson"
@@ -17,7 +18,7 @@ import (
 type JobRepository interface {
 	SaveJob(ctx context.Context, job models.Job) error
 	GetJobByID(ctx context.Context, id string) (*models.Job, error)
-	GetJobs(ctx context.Context) ([]models.Job, error)
+	ListJobs(ctx context.Context, opts storage.JobListOptions) ([]models.Job, int64, error)
 	GetJobCountByCategory(ctx context.Context) (map[string]int, error)
 	GetTotalJobCount(ctx context.Context) (int, error)
 	GetExistingURLs(ctx context.Context) (map[string]bool, error)
@@ -48,34 +49,73 @@ func NewClient(ctx context.Context, uri, dbName string) (*Client, error) {
 	return c, nil
 }
 
-func (c *Client) ensureIndexes(ctx context.Context) error {
-	_, err := c.db.Collection("jobs").Indexes().CreateOne(ctx, mongo.IndexModel{
-		Keys:    bson.D{{Key: "url", Value: 1}},
-		Options: options.Index().SetUnique(true).SetName("uniq_url"),
-	})
-	if err != nil {
-		return err
+// jobIndexes are created at startup. uniq_url makes SaveJob idempotent per URL;
+// posting_date_id serves the sorted, paginated ListJobs (both directions).
+func jobIndexes() []mongo.IndexModel {
+	return []mongo.IndexModel{
+		{
+			Keys:    bson.D{{Key: "url", Value: 1}},
+			Options: options.Index().SetUnique(true).SetName("uniq_url"),
+		},
+		{
+			Keys:    bson.D{{Key: "postingDate", Value: -1}, {Key: "_id", Value: -1}},
+			Options: options.Index().SetName("posting_date_id"),
+		},
 	}
-	log.Info().Msg("Ensured unique index on jobs.url")
-	return nil
+}
+
+func (c *Client) ensureIndexes(ctx context.Context) error {
+	// One call per index: a failing uniq_url (duplicate URLs in old data) must not
+	// prevent the other indexes.
+	var errs []error
+	for _, model := range jobIndexes() {
+		name, err := c.db.Collection("jobs").Indexes().CreateOne(ctx, model)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		log.Info().Str("index", name).Msg("Ensured index on jobs")
+	}
+	return errors.Join(errs...)
 }
 
 func (c *Client) GetMongoClient() *mongo.Client {
 	return c.client
 }
 
-func (c *Client) GetJobs(ctx context.Context) ([]models.Job, error) {
-	var jobs []models.Job
-	cursor, err := c.db.Collection("jobs").Find(ctx, bson.M{})
+// jobListFindOptions turns a page request into Mongo find options: sort by postingDate
+// with _id as tie-breaker (stable pages), skip/limit on the server and no description,
+// the only large field.
+func jobListFindOptions(opts storage.JobListOptions) *options.FindOptions {
+	dir := -1
+	if opts.Ascending {
+		dir = 1
+	}
+	return options.Find().
+		SetSort(bson.D{{Key: "postingDate", Value: dir}, {Key: "_id", Value: dir}}).
+		SetSkip(opts.Skip).
+		SetLimit(opts.Limit).
+		SetProjection(bson.D{{Key: "description", Value: 0}})
+}
+
+func (c *Client) ListJobs(ctx context.Context, opts storage.JobListOptions) ([]models.Job, int64, error) {
+	coll := c.db.Collection("jobs")
+	total, err := coll.CountDocuments(ctx, bson.D{})
 	if err != nil {
-		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to fetch jobs", err)
+		return nil, 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to count jobs", err)
+	}
+
+	cursor, err := coll.Find(ctx, bson.D{}, jobListFindOptions(opts))
+	if err != nil {
+		return nil, 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to fetch jobs", err)
 	}
 	defer closeCursor(ctx, cursor)
 
+	jobs := []models.Job{}
 	if err = cursor.All(ctx, &jobs); err != nil {
-		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to decode jobs", err)
+		return nil, 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to decode jobs", err)
 	}
-	return jobs, nil
+	return jobs, total, nil
 }
 
 func (c *Client) GetJobByID(ctx context.Context, id string) (*models.Job, error) {
