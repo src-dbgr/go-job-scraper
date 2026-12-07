@@ -17,9 +17,10 @@ On start-up Grafana installs the
   alerting.
 - **Prometheus** (`uid: prometheus`, default datasource) at `http://prometheus:9090` for the
   application metrics.
-- The dashboards `configs/dashboards/job_scraper_dashboard.json` (overview) and
-  `configs/dashboards/ch_dev_architect_dashboard.json` (Dev/Architect market). Changes to the
-  files are picked up within 30 seconds.
+- The dashboards `configs/dashboards/job_scraper_dashboard.json` (overview),
+  `configs/dashboards/ch_dev_architect_dashboard.json` (Dev/Architect market) and
+  `configs/dashboards/job_market_insights.json` (*Job Market Insights*, see below). Changes to
+  the files are picked up within 30 seconds.
 
 Panels only show data once the app runs and at least one scrape run has saved jobs.
 
@@ -34,7 +35,46 @@ JSON field. The backend parser returns columns sorted by name; tables that need 
 use an *Organize fields* transformation.
 
 `/jobs` is paginated (default 50, at most 500 per request): job tables request
-`?limit=500`. For counts per city use `/stats/location-count?q=...` instead of loading jobs.
+`?limit=500`. For counts per city use `/stats/location-count?q=...` instead of loading jobs;
+the overview's *Postings by location* panel does this for the terms in its *Location*
+variable (comma-separated, empty = no count).
+
+## Job Market Insights
+
+Dashboard `job-market-insights` (default range 90 days) shows the evaluations that otherwise
+need curl. Every panel has a description (the *i* icon).
+
+| Section | Endpoint or metric | Panels |
+|---------|--------------------|--------|
+| Salaries | `/stats/salary-bands` | P25, median, P75 (CHF per year), jobs, companies, hidden categories; bands per category as bar chart and table |
+| Salary coverage | `/stats/salary-coverage` | share with structured salary, with salary text, hourly/daily rates, total; share per month; table per category |
+| Market dynamics | `/stats/new-postings-per-day`, `/stats/listing-duration?window=90d` | new postings per day; listing duration median, P75, P90 (days) overall and per category; counts of measured, uncertain, seen-once and left-censored jobs with an explanation |
+| Operations | `jobscraper_scraper_job_results_total`, `jobscraper_scraper_run_duration_seconds`, `jobscraper_processor_operation_duration_seconds`, `jobscraper_processor_errors_total`, `jobscraper_processor_retries_total`, `jobscraper_alerts_matched_total`, `jobscraper_alerts_sent_total` | job results per outcome, runs and their duration, LLM request duration (p50/p90), LLM errors by type, alerts matched and sent |
+
+The salary panels follow three variables; all start without a filter:
+
+- **Category**: the categories present in the data (from `/stats/job-categories-counts`);
+  *All* = no filter.
+- **Min. years of experience**: `experienceMin`; `0` = no filter.
+- **Location**: free text, several terms comma-separated (case-insensitive substring; give
+  every spelling, for example with and without umlaut); empty = all locations.
+
+The API rejects empty query parameters, so the variables carry the whole parameter: the
+value of *Category* is `category=...` (*All* is `&`), and the hidden variable
+`locationParams` turns *Location* into `location=...&location=...` (or `&`) with a JSONata
+expression over inline data. The overview's hidden `locationCountUrl` works the same way;
+without terms it points to `/scrapers/status`, which has no `count`, so the panel shows its
+hint instead of an error.
+
+Listing duration always covers the jobs last seen in the last 90 days and lags by
+`listing_stale_after`; it does not follow the time picker. There is no panel for the number
+of active jobs: the API returns it only in the `X-Total-Count` header of
+`/jobs?active=true`, and Infinity cannot read response headers. Use
+`curl -sI "http://127.0.0.1:8080/api/v1/jobs?active=true&limit=1"` instead.
+
+The operations panels stay empty until a scrape run (and, for alerts, an alert profile)
+produced the metrics. Prometheus keeps 15 days by default, and `increase()` does not count
+the first run of a series after an app restart, so counts over long ranges are lower bounds.
 
 ## Editing the dashboard JSON
 

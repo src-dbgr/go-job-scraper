@@ -63,6 +63,12 @@ Read these before you update an existing installation.
 
 ### Added
 
+- Grafana dashboard *Job Market Insights* (`configs/dashboards/job_market_insights.json`,
+  provisioned, default range 90 days): salary bands overall and per category with the
+  variables category, minimum experience and location (empty = no filter), salary
+  coverage overall, per category and per month, new postings per day, listing duration
+  with its uncertain/seen-once/left-censored counts, and run, LLM and alert metrics from
+  Prometheus. See [docs/grafana.md](docs/grafana.md#job-market-insights).
 - Job alerts: saved searches in `alerts.profiles` (`configs/config.yaml`, no API) by
   scraper, category, skills (`mustSkills` all, `anySkills` one; synonyms via the skill
   taxonomy), location and title substrings, `workModel`, `salaryMinCHF` (structured CHF
@@ -173,6 +179,9 @@ Read these before you update an existing installation.
 
 ### Changed
 
+- Grafana overview: the three location panels with fixed places are replaced by one
+  *Postings by location* panel for the terms in the new *Location* variable
+  (comma-separated, empty by default); the dashboard links to *Job Market Insights*.
 - Default Ollama model `qwen3.8:27b` (was `qwen2.5:7b`) with `timeout: 300s` (was `120s`)
   and `concurrency: 1`. The 27B model is much heavier; see the README for smaller options.
   Ollama stays the default processor, OpenAI is optional (`PROCESSOR_TYPE=openai`).
