@@ -90,6 +90,7 @@ func newSlotProcessor(t *testing.T, url string, timeout time.Duration, concurren
 		t.Fatalf("NewProcessor: %v", err)
 	}
 	p.retryBackoff = 10 * time.Millisecond
+	p.maxRetryAfter = 10 * time.Millisecond
 	return p
 }
 
@@ -115,7 +116,7 @@ func processParallel(ctx context.Context, p *Processor, n int) []error {
 func TestConcurrencyLimitsRequestsInFlight(t *testing.T) {
 	for _, limit := range []int{1, 3} {
 		t.Run(fmt.Sprint(limit), func(t *testing.T) {
-			llm, url := newSlotLLM(t, respondAfter(30*time.Millisecond))
+			llm, url := newSlotLLM(t, respondAfter(10*time.Millisecond))
 			p := newSlotProcessor(t, url, 5*time.Second, limit)
 
 			for i, err := range processParallel(context.Background(), p, 9) {
@@ -136,8 +137,8 @@ func TestConcurrencyLimitsRequestsInFlight(t *testing.T) {
 // Three jobs on one slot need ~3x the request time in all; each must still succeed
 // because the timeout starts only when its request is sent.
 func TestTimeoutDoesNotCountSlotWait(t *testing.T) {
-	llm, url := newSlotLLM(t, respondAfter(150*time.Millisecond))
-	p := newSlotProcessor(t, url, 400*time.Millisecond, 1)
+	llm, url := newSlotLLM(t, respondAfter(60*time.Millisecond))
+	p := newSlotProcessor(t, url, 150*time.Millisecond, 1)
 
 	start := time.Now()
 	for i, err := range processParallel(context.Background(), p, 3) {
@@ -145,7 +146,7 @@ func TestTimeoutDoesNotCountSlotWait(t *testing.T) {
 			t.Fatalf("job %d: %v", i, err)
 		}
 	}
-	if elapsed := time.Since(start); elapsed < 400*time.Millisecond {
+	if elapsed := time.Since(start); elapsed < 150*time.Millisecond {
 		t.Fatalf("elapsed %v: jobs did not queue behind one slot", elapsed)
 	}
 	if got := llm.requests.Load(); got != 3 {
@@ -160,10 +161,11 @@ func TestRetry(t *testing.T) {
 			if int(n) <= len(codes) {
 				code = codes[n-1]
 			}
-			if code != http.StatusOK {
+			if code < 200 || code > 299 {
 				http.Error(w, "fail", code)
 				return
 			}
+			w.WriteHeader(code)
 			_, _ = fmt.Fprint(w, slotLLMResponse)
 		}
 	}
@@ -176,13 +178,16 @@ func TestRetry(t *testing.T) {
 		{"5xx then ok", status(http.StatusServiceUnavailable, http.StatusOK), 2, false},
 		{"5xx twice: only one retry", status(http.StatusInternalServerError), 2, true},
 		{"4xx: no retry", status(http.StatusBadRequest), 1, true},
-		{"timeout twice: only one retry", respondAfter(time.Second), 2, true},
+		{"timeout: no retry", respondAfter(time.Second), 1, true},
+		{"429 then ok", status(http.StatusTooManyRequests, http.StatusOK), 2, false},
+		{"429 twice: only one retry", status(http.StatusTooManyRequests), 2, true},
+		{"201 is success", status(http.StatusCreated), 1, false},
 		{"unparsable content: no retry", func(int64, http.ResponseWriter, *http.Request) {}, 1, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			llm, url := newSlotLLM(t, tc.handle)
-			p := newSlotProcessor(t, url, 100*time.Millisecond, 1)
+			p := newSlotProcessor(t, url, 50*time.Millisecond, 1)
 
 			_, err := p.Process(context.Background(), testJob())
 			if (err != nil) != tc.wantErr {
@@ -192,6 +197,49 @@ func TestRetry(t *testing.T) {
 				t.Errorf("requests = %d, want %d", got, tc.wantRequests)
 			}
 		})
+	}
+}
+
+// A 429 waits for its Retry-After, capped at maxRetryAfter.
+func TestRetryAfterIsHonouredAndCapped(t *testing.T) {
+	llm, url := newSlotLLM(t, func(n int64, w http.ResponseWriter, _ *http.Request) {
+		if n == 1 {
+			w.Header().Set("Retry-After", "3600")
+			http.Error(w, "slow down", http.StatusTooManyRequests)
+			return
+		}
+		_, _ = fmt.Fprint(w, slotLLMResponse)
+	})
+	p := newSlotProcessor(t, url, time.Second, 1)
+	p.maxRetryAfter = 50 * time.Millisecond
+
+	start := time.Now()
+	if _, err := p.Process(context.Background(), testJob()); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed < 50*time.Millisecond || elapsed > 2*time.Second {
+		t.Errorf("elapsed %v, want the capped Retry-After of 50ms", elapsed)
+	}
+	if got := llm.requests.Load(); got != 2 {
+		t.Errorf("requests = %d, want 2", got)
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	cases := map[string]time.Duration{
+		"":    0,
+		"7":   7 * time.Second,
+		"0":   0,
+		"-3":  0,
+		"abc": 0,
+		now.Add(20 * time.Second).Format(http.TimeFormat): 20 * time.Second,
+		now.Add(-time.Minute).Format(http.TimeFormat):     0,
+	}
+	for in, want := range cases {
+		if got := parseRetryAfter(in, now); got != want {
+			t.Errorf("parseRetryAfter(%q) = %v, want %v", in, got, want)
+		}
 	}
 }
 
@@ -287,7 +335,7 @@ func TestCancelDuringRequestAndBackoffEndsAtOnce(t *testing.T) {
 		})
 		p := newSlotProcessor(t, url, time.Second, 1)
 		p.retryBackoff = 10 * time.Second
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
 
 		start := time.Now()
@@ -304,6 +352,25 @@ func TestCancelDuringRequestAndBackoffEndsAtOnce(t *testing.T) {
 }
 
 func TestOllamaPayloadDisablesReasoningAndKeepsModelLoaded(t *testing.T) {
+	for _, tc := range []struct {
+		keepAlive string
+		want      any
+	}{{"30m0s", "30m0s"}, {"-1", float64(-1)}, {"0", float64(0)}} {
+		t.Run(tc.keepAlive, func(t *testing.T) {
+			got := ollamaPayload(t, tc.keepAlive)
+			if got["reasoning_effort"] != "none" || got["think"] != false || got["keep_alive"] != tc.want {
+				t.Errorf("payload = %v, want reasoning_effort none, think false, keep_alive %v", got, tc.want)
+			}
+		})
+	}
+	if got := ollamaPayload(t, ""); got["keep_alive"] != nil {
+		t.Errorf("empty keep_alive sent as %v", got["keep_alive"])
+	}
+}
+
+// ollamaPayload returns the request body an Ollama processor sends.
+func ollamaPayload(t *testing.T, keepAlive string) map[string]any {
+	t.Helper()
 	var got map[string]any
 	_, url := newSlotLLM(t, func(_ int64, w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
@@ -313,7 +380,7 @@ func TestOllamaPayloadDisablesReasoningAndKeepsModelLoaded(t *testing.T) {
 	})
 	p, err := NewProcessor(Config{
 		APIURL: url, Model: "m", Timeout: time.Second, Provider: "ollama",
-		DisableThink: true, KeepAlive: "30m0s",
+		DisableThink: true, KeepAlive: keepAlive,
 	}, staticPrompt{})
 	if err != nil {
 		t.Fatalf("NewProcessor: %v", err)
@@ -321,7 +388,5 @@ func TestOllamaPayloadDisablesReasoningAndKeepsModelLoaded(t *testing.T) {
 	if _, err := p.Process(context.Background(), testJob()); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
-	if got["reasoning_effort"] != "none" || got["think"] != false || got["keep_alive"] != "30m0s" {
-		t.Errorf("payload = %v, want reasoning_effort none, think false, keep_alive 30m0s", got)
-	}
+	return got
 }

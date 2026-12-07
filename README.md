@@ -229,17 +229,33 @@ ollama:
   model: qwen3.8:27b
   timeout: 300s     # per request, unit required, >= 1s (OLLAMA_TIMEOUT)
   concurrency: 1    # 1..64 LLM requests in flight (OLLAMA_CONCURRENCY)
-  keep_alive: 30m   # keep the model loaded between jobs (OLLAMA_KEEP_ALIVE)
+  keep_alive: 30m   # -1 = for good, 0 = unload at once (JOBSCRAPER_OLLAMA_KEEP_ALIVE)
 ```
 
 **LLM throughput.** Scraping and parsing run in parallel, but at most `concurrency` LLM
-requests of a provider are in flight at once (shared by all scrapers); further jobs wait
-for a free slot. `timeout` starts only when a request is sent, so waiting for a slot never
-counts against it. A request that times out, fails to connect or gets a 5xx is retried
-once after a short pause; a cancelled run stops at once. Ollama serves one request per
-model unless the server runs with `OLLAMA_NUM_PARALLEL` > 1, so raise
-`ollama.concurrency` only together with that setting. A bare number for `timeout` or
-`keep_alive` is rejected, as is a `concurrency` outside 1..64.
+requests of a provider are in flight at once; further jobs wait for a free slot.
+- The slots are shared by all scrapers: a jobs.ch and a jobup.ch run at the same time
+  take turns.
+- `timeout` starts only when a request is sent, so the wait for a slot never counts
+  against it. The slot wait does count against `scrape_run_timeout`: jobs still waiting
+  when a run hits it are cancelled. At startup the app warns if a run at `max_pages`
+  could exceed it in the worst case (`max_pages * page_size * timeout / concurrency`).
+- A request that fails to connect or gets a 5xx or 429 is retried once, after 2s or
+  the 429's `Retry-After` (at most 30s). A timeout is not retried: at temperature 0 the
+  same request would most likely run as long again. A cancelled run stops at once.
+- Ollama serves one request per model unless the server runs with
+  `OLLAMA_NUM_PARALLEL` > 1, so raise `ollama.concurrency` only together with that.
+- A bare number for `timeout` is rejected, as is a `concurrency` outside 1..64.
+- `ollama.keep_alive` is sent with every request (Ollama semantics: `-1` = keep loaded,
+  `0` = unload at once, or a duration such as `30m`). Its environment override is
+  `JOBSCRAPER_OLLAMA_KEEP_ALIVE`, not `OLLAMA_KEEP_ALIVE`, which belongs to the Ollama
+  server. The other `OLLAMA_*` variables of the app (`OLLAMA_API_URL`, `OLLAMA_MODEL`,
+  `OLLAMA_API_KEY`, `OLLAMA_TIMEOUT`, `OLLAMA_CONCURRENCY`, ...) are not read by the
+  Ollama server; `OLLAMA_API_KEY` is also read by the `ollama` CLI for ollama.com, so do
+  not export a real key under that name in the server's shell.
+- Ollama ignores `think: false` on its OpenAI-compatible endpoint; the app also sends
+  `reasoning_effort: "none"`, which turns reasoning off there (tested with Ollama
+  0.40.21; older versions may not support it and then keep reasoning).
 
 ### Deployment and Local Execution Options
 
@@ -681,8 +697,8 @@ ScraperErrors       // jobscraper_scraper_errors_total{scraper,error_type}
 Label `processor` is the provider (`ollama`, `openai`).
 ```go
 ProcessorDuration     // jobscraper_processor_operation_duration_seconds{processor,status}: one LLM request, without the slot wait
-ProcessorErrors       // jobscraper_processor_errors_total{processor,error_type}: timeout, connection, http_5xx, http_4xx,
-                      //   decode, empty, parse, no_title (job skipped by the prompt, mostly non-IT postings)
+ProcessorErrors       // jobscraper_processor_errors_total{processor,error_type}: timeout, connection, http_5xx, http_429,
+                      //   http_4xx, http_status (other non-2xx), decode, empty, parse, no_title (job skipped by the prompt, mostly non-IT postings)
 ProcessorRetries      // jobscraper_processor_retries_total{processor}
 ProcessorTokens       // jobscraper_processor_tokens_total{processor,model,type}: type prompt|completion, from the response usage
 ProcessorSlotWait     // jobscraper_processor_slot_wait_seconds{processor}: wait for a free request slot (processor concurrency)

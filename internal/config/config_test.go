@@ -21,7 +21,7 @@ func clearEnv(t *testing.T) {
 		"HTTP_CLIENT_TIMEOUT", "HTTP_CLIENT_USER_AGENT", "HTTP_CLIENT_MAX_ATTEMPTS",
 		"HTTP_CLIENT_BACKOFF_BASE", "HTTP_CLIENT_MAX_RETRY_AFTER",
 		"SCRAPERS_JOBSCH_MAX_CONSECUTIVE_FAILURES",
-		"OLLAMA_TIMEOUT", "OLLAMA_CONCURRENCY", "OLLAMA_KEEP_ALIVE", "OPENAI_TIMEOUT", "OPENAI_CONCURRENCY",
+		"OLLAMA_TIMEOUT", "OLLAMA_CONCURRENCY", "OLLAMA_KEEP_ALIVE", KeepAliveEnv, "OPENAI_TIMEOUT", "OPENAI_CONCURRENCY",
 	} {
 		t.Setenv(name, "")
 	}
@@ -191,7 +191,7 @@ func TestLoadConfigLLMLimits(t *testing.T) {
 
 	t.Setenv("OLLAMA_CONCURRENCY", "2")
 	t.Setenv("OLLAMA_TIMEOUT", "5m")
-	t.Setenv("OLLAMA_KEEP_ALIVE", "1h")
+	t.Setenv(KeepAliveEnv, "1h")
 	t.Setenv("OPENAI_CONCURRENCY", "8")
 	cfg, err = LoadConfig()
 	if err != nil {
@@ -201,6 +201,26 @@ func TestLoadConfigLLMLimits(t *testing.T) {
 		cfg.OpenAI.Concurrency != 8 {
 		t.Errorf("env overrides: ollama %v/%d/%q, openai concurrency %d",
 			cfg.Ollama.Timeout, cfg.Ollama.Concurrency, cfg.Ollama.KeepAlive, cfg.OpenAI.Concurrency)
+	}
+}
+
+// OLLAMA_KEEP_ALIVE belongs to the Ollama server and is ignored; the app reads
+// JOBSCRAPER_OLLAMA_KEEP_ALIVE, else the file.
+func TestKeepAliveIgnoresOllamaServerEnv(t *testing.T) {
+	clearEnv(t)
+	writeConfig(t, strings.Replace(testYAML, "  timeout: 30s\n", "  timeout: 30s\n  keep_alive: 15m\n", 1))
+	t.Setenv("OLLAMA_KEEP_ALIVE", "-1")
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Ollama.KeepAlive != "15m0s" {
+		t.Errorf("keep_alive = %q, want 15m0s from the file", cfg.Ollama.KeepAlive)
+	}
+	t.Setenv(KeepAliveEnv, "-1")
+	if cfg, err = LoadConfig(); err != nil || cfg.Ollama.KeepAlive != "-1" {
+		t.Errorf("keep_alive = %v, err %v; want -1 from %s", cfg, err, KeepAliveEnv)
 	}
 }
 
@@ -223,10 +243,16 @@ func TestLoadConfigValidatesLLMLimits(t *testing.T) {
 		{"OLLAMA_CONCURRENCY", "64", false},
 		{"OPENAI_CONCURRENCY", "0", true},
 		{"OPENAI_CONCURRENCY", "4", false},
-		{"OLLAMA_KEEP_ALIVE", "1800", true},
-		{"OLLAMA_KEEP_ALIVE", "-1", true},
-		{"OLLAMA_KEEP_ALIVE", "500ms", true},
-		{"OLLAMA_KEEP_ALIVE", "10m", false},
+		{KeepAliveEnv, "1800", true},
+		{KeepAliveEnv, "-5", true},
+		{KeepAliveEnv, "500ms", true},
+		{KeepAliveEnv, "forever", true},
+		{KeepAliveEnv, "-1", false},
+		{KeepAliveEnv, "0", false},
+		{KeepAliveEnv, "10m", false},
+		// The Ollama server's own variable must not reach the app.
+		{"OLLAMA_KEEP_ALIVE", "-1", false},
+		{"OLLAMA_KEEP_ALIVE", "garbage", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.env+"="+tc.value, func(t *testing.T) {

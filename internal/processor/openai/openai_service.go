@@ -14,6 +14,7 @@ import (
 	"job-scraper/internal/processor"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -31,12 +32,23 @@ const promptPlaceholder = "%s"
 // maxLoggedResponseRunes caps how much of an unusable LLM response is logged.
 const maxLoggedResponseRunes = 500
 
-// maxAttempts is the number of attempts per job: one retry after a timeout, a 5xx or a
-// connection error. defaultRetryBackoff is the pause before that retry.
+// maxAttempts is the number of attempts per job: one retry after a connection error, a
+// 5xx or a 429. defaultRetryBackoff is the pause before that retry; a 429's Retry-After
+// replaces it, capped at defaultMaxRetryAfter. A client timeout is not retried: at
+// temperature 0 the same request would most likely run as long again, holding a slot
+// (and costing twice with a paid API).
 const (
-	maxAttempts         = 2
-	defaultRetryBackoff = 2 * time.Second
+	maxAttempts          = 2
+	defaultRetryBackoff  = 2 * time.Second
+	defaultMaxRetryAfter = 30 * time.Second
 )
+
+// DefaultTimeout is the request timeout when Config.Timeout is unset (a safety net; the
+// defaults live in configs/config.yaml).
+const DefaultTimeout = 300 * time.Second
+
+// maxErrorBodyBytes caps how much of an error response is read.
+const maxErrorBodyBytes = 64 << 10
 
 type Processor struct {
 	client    HTTPClient
@@ -45,8 +57,9 @@ type Processor struct {
 	jobParser *parser.JobParser
 	// sem limits the LLM requests in flight (Config.Concurrency). Jobs wait for a slot
 	// before the request starts, so the HTTP timeout covers only the request itself.
-	sem          chan struct{}
-	retryBackoff time.Duration
+	sem           chan struct{}
+	retryBackoff  time.Duration
+	maxRetryAfter time.Duration
 }
 
 type HTTPClient interface {
@@ -64,8 +77,9 @@ type Config struct {
 	// one request per loaded model by default (OLLAMA_NUM_PARALLEL=1), so more only
 	// queue up inside Ollama.
 	Concurrency int
-	// KeepAlive is sent as Ollama's keep_alive (e.g. "30m") so the model stays loaded
-	// between jobs; empty = not sent.
+	// KeepAlive is sent as Ollama's keep_alive so the model stays loaded between jobs:
+	// a duration such as "30m0s", "-1" (for good) or "0" (unload at once); empty = not
+	// sent.
 	KeepAlive   string
 	Temperature float64
 	MaxTokens   int
@@ -95,7 +109,7 @@ func NewProcessor(config Config, promptRepo PromptRepository) (*Processor, error
 	}
 	timeout := config.Timeout
 	if timeout <= 0 {
-		timeout = 300 * time.Second
+		timeout = DefaultTimeout
 	}
 	if config.Provider == "" {
 		config.Provider = "openai"
@@ -103,14 +117,17 @@ func NewProcessor(config Config, promptRepo PromptRepository) (*Processor, error
 	if config.Concurrency < 1 {
 		config.Concurrency = 1
 	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = config.Concurrency // keep one connection per slot
 	return &Processor{
 		// The timeout starts with Do, i.e. after the slot has been acquired.
-		client:       &http.Client{Timeout: timeout},
-		config:       config,
-		prompt:       prompt,
-		jobParser:    parser.NewJobParser(),
-		sem:          make(chan struct{}, config.Concurrency),
-		retryBackoff: defaultRetryBackoff,
+		client:        &http.Client{Timeout: timeout, Transport: transport},
+		config:        config,
+		prompt:        prompt,
+		jobParser:     parser.NewJobParser(),
+		sem:           make(chan struct{}, config.Concurrency),
+		retryBackoff:  defaultRetryBackoff,
+		maxRetryAfter: defaultMaxRetryAfter,
 	}, nil
 }
 
@@ -196,7 +213,12 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 		payload["reasoning_effort"] = "none"
 	}
 	if p.config.KeepAlive != "" {
-		payload["keep_alive"] = p.config.KeepAlive
+		// Ollama reads a number as seconds (-1 = for good) and a string as a duration.
+		if n, err := strconv.Atoi(p.config.KeepAlive); err == nil {
+			payload["keep_alive"] = n
+		} else {
+			payload["keep_alive"] = p.config.KeepAlive
+		}
 	}
 
 	jsonPayload, err := json.Marshal(payload)
@@ -233,8 +255,9 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 // requestError is a failed LLM request; kind is its error class (see the errKind
 // constants).
 type requestError struct {
-	kind string
-	err  error
+	kind       string
+	err        error
+	retryAfter time.Duration // from a 429's Retry-After; 0 = none
 }
 
 func (e *requestError) Error() string { return e.err.Error() }
@@ -247,6 +270,8 @@ const (
 	errKindConnection = "connection"
 	errKindHTTP5xx    = "http_5xx"
 	errKindHTTP4xx    = "http_4xx"
+	errKindHTTP429    = "http_429"
+	errKindHTTPStatus = "http_status" // unexpected non-error status (1xx, 3xx)
 	errKindDecode     = "decode"
 	errKindOther      = "other"
 	errKindEmpty      = "empty"
@@ -266,15 +291,15 @@ func retryable(err error) bool {
 		return false
 	}
 	switch re.kind {
-	case errKindTimeout, errKindConnection, errKindHTTP5xx:
+	case errKindConnection, errKindHTTP5xx, errKindHTTP429:
 		return true
 	}
 	return false
 }
 
-// complete sends body to the LLM and returns the message content. After a timeout, a
-// 5xx or a connection error it retries once after retryBackoff; a cancelled ctx ends
-// it at once.
+// complete sends body to the LLM and returns the message content. After a connection
+// error, a 5xx or a 429 it retries once after retryBackoff (a 429: after its
+// Retry-After, capped at maxRetryAfter); a cancelled ctx ends it at once.
 func (p *Processor) complete(ctx context.Context, body []byte) (string, error) {
 	for attempt := 1; ; attempt++ {
 		content, err := p.request(ctx, body)
@@ -284,12 +309,13 @@ func (p *Processor) complete(ctx context.Context, body []byte) (string, error) {
 		if ctx.Err() != nil || attempt >= maxAttempts || !retryable(err) {
 			return "", err
 		}
+		backoff := p.backoff(err)
 		log.Warn().Err(err).
 			Str("provider", p.config.Provider).
-			Dur("backoff", p.retryBackoff).
+			Dur("backoff", backoff).
 			Msg("LLM request failed, retrying once")
 		domains.ProcessorRetries.WithLabelValues(p.config.Provider).Inc()
-		timer := time.NewTimer(p.retryBackoff)
+		timer := time.NewTimer(backoff)
 		select {
 		case <-timer.C:
 		case <-ctx.Done():
@@ -297,6 +323,33 @@ func (p *Processor) complete(ctx context.Context, body []byte) (string, error) {
 			return "", &requestError{kind: errKindCancelled, err: fmt.Errorf("retry of LLM request: %w", ctx.Err())}
 		}
 	}
+}
+
+// backoff is the pause before retrying after err.
+func (p *Processor) backoff(err error) time.Duration {
+	var re *requestError
+	if errors.As(err, &re) && re.retryAfter > 0 {
+		return min(re.retryAfter, p.maxRetryAfter)
+	}
+	return p.retryBackoff
+}
+
+// parseRetryAfter reads a Retry-After header (seconds or HTTP date); 0 = none or invalid.
+func parseRetryAfter(value string, now time.Time) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(value); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(value); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
 }
 
 // acquire waits for a free request slot or the end of ctx and returns the time waited.
@@ -401,16 +454,24 @@ func (p *Processor) send(ctx context.Context, body []byte) (completion, error) {
 	}
 	defer func() { _ = response.Body.Close() }() // a Close error on a client response body is not actionable
 
-	if response.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(response.Body)
-		kind := errKindHTTP4xx
-		if response.StatusCode >= http.StatusInternalServerError {
-			kind = errKindHTTP5xx
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		body, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorBodyBytes))
+		re := &requestError{err: fmt.Errorf("body: %s", truncateForLog(string(body), maxLoggedResponseRunes))}
+		switch {
+		case response.StatusCode == http.StatusTooManyRequests:
+			re.kind = errKindHTTP429
+			re.retryAfter = parseRetryAfter(response.Header.Get("Retry-After"), time.Now())
+		case response.StatusCode >= 500:
+			re.kind = errKindHTTP5xx
+		case response.StatusCode >= 400:
+			re.kind = errKindHTTP4xx
+		default:
+			re.kind = errKindHTTPStatus
 		}
 		return completion{}, apperrors.NewProcessingError(
 			"",
 			fmt.Sprintf("Unexpected status code: %d", response.StatusCode),
-			&requestError{kind: kind, err: fmt.Errorf("body: %s", truncateForLog(string(body), maxLoggedResponseRunes))},
+			re,
 		)
 	}
 

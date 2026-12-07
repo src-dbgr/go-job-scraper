@@ -164,13 +164,11 @@ func LoadConfig() (*Config, error) {
 	if err := loadLLMLimits(v, "ollama", &config.Ollama.Timeout, &config.Ollama.Concurrency); err != nil {
 		return nil, err
 	}
-	keepAlive, err := durationKey(v, "ollama.keep_alive", time.Second, false)
+	keepAlive, err := loadKeepAlive(v)
 	if err != nil {
 		return nil, err
 	}
-	if keepAlive > 0 {
-		config.Ollama.KeepAlive = keepAlive.String()
-	}
+	config.Ollama.KeepAlive = keepAlive
 	config.Ollama.Temperature = v.GetFloat64("ollama.temperature")
 	config.Ollama.MaxTokens = v.GetInt("ollama.max_tokens")
 	config.Ollama.TopP = v.GetFloat64("ollama.top_p")
@@ -243,6 +241,40 @@ func loadScraper(v *viper.Viper, name string) (*ScraperConfig, error) {
 	}
 
 	return cfg, nil
+}
+
+// KeepAliveEnv overrides ollama.keep_alive. The automatic name OLLAMA_KEEP_ALIVE is not
+// used: the Ollama server reads it itself, often with values like -1 that mean
+// something else there.
+const KeepAliveEnv = "JOBSCRAPER_OLLAMA_KEEP_ALIVE"
+
+// loadKeepAlive reads ollama.keep_alive from KeepAliveEnv or else from the config file,
+// never from OLLAMA_KEEP_ALIVE. Ollama semantics: "-1" keeps the model loaded for good,
+// "0" unloads it after each request, otherwise a duration with unit (>= 1s). Empty =
+// not sent (the server default applies). The result is normalised ("30m" -> "30m0s").
+func loadKeepAlive(v *viper.Viper) (string, error) {
+	raw := strings.TrimSpace(os.Getenv(KeepAliveEnv))
+	source := KeepAliveEnv
+	if raw == "" {
+		// AutomaticEnv would map the key to OLLAMA_KEEP_ALIVE; read the file alone.
+		file := viper.New()
+		file.SetConfigFile(v.ConfigFileUsed())
+		if err := file.ReadInConfig(); err != nil {
+			return "", fmt.Errorf("read ollama.keep_alive: %w", err)
+		}
+		raw = strings.TrimSpace(file.GetString("ollama.keep_alive"))
+		source = "ollama.keep_alive"
+	}
+	switch raw {
+	case "", "-1", "0":
+		return raw, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < time.Second {
+		return "", fmt.Errorf("%s must be -1 (keep loaded), 0 (unload at once) or a duration with unit >= 1s, got %q",
+			source, raw)
+	}
+	return d.String(), nil
 }
 
 // maxLLMConcurrency caps <provider>.concurrency.

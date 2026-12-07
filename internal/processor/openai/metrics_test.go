@@ -92,7 +92,9 @@ func TestFailuresAreCountedByErrorType(t *testing.T) {
 	}{
 		{"5xx", fail(http.StatusBadGateway), "http_5xx", 2, 1, 2},
 		{"4xx", fail(http.StatusNotFound), "http_4xx", 1, 0, 1},
-		{"timeout", respondAfter(time.Second), "timeout", 2, 1, 2},
+		{"timeout", respondAfter(time.Second), "timeout", 1, 0, 1},
+		{"429", fail(http.StatusTooManyRequests), "http_429", 2, 1, 2},
+		{"3xx", fail(http.StatusNotModified), "http_status", 1, 0, 1},
 		{"unreadable body", func(int64, http.ResponseWriter, *http.Request) {}, "decode", 1, 0, 1},
 		{"empty content", content(" "), "empty", 1, 0, 0},
 		{"no json", content("sorry"), "parse", 1, 0, 0},
@@ -101,7 +103,7 @@ func TestFailuresAreCountedByErrorType(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, url := newSlotLLM(t, tc.handle)
-			p, provider := metricsProcessor(t, url, 100*time.Millisecond)
+			p, provider := metricsProcessor(t, url, 50*time.Millisecond)
 			stats := &processor.RunStats{}
 
 			if _, err := p.Process(processor.WithRunStats(context.Background(), stats), testJob()); err == nil {
