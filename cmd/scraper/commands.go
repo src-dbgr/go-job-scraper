@@ -100,7 +100,8 @@ func parseReprocessFlags(args []string, stderr io.Writer) (maintenance.Reprocess
 	fs.SetOutput(stderr)
 	dryRun := fs.Bool("dry-run", false, "only count the selected jobs; no LLM call, nothing written")
 	preview := fs.Bool("preview", false, "call the LLM, write nothing, print the field changes per job (5 jobs unless --limit)")
-	allowEmpty := fs.Bool("allow-empty", false, "let an empty result value replace a non-empty stored one")
+	allowEmpty := fs.Bool("allow-empty", false,
+		"let an empty result value replace a non-empty stored one, and write isActive and remote even if the source does not state them")
 	limit := fs.Int64("limit", 0, "process at most N jobs, newest source data first (0 = all)")
 	since := fs.String("since", "", "only source data fetched on or after DATE (YYYY-MM-DD in UTC, or RFC 3339)")
 	scraper := fs.String("scraper", "", "only jobs of this scraper key from the config (e.g. jobsch)")
