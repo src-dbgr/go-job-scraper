@@ -159,12 +159,12 @@ alerts:
   profiles: []
   # Example (see README, "Job alerts"):
   # profiles:
-  #   - name: go-zurich                  # letters, digits, _ . -; unique
+  #   - name: example                  # letters, digits, _ . -; unique
   #     scrapers: [jobsch, jobup]        # scraper keys above; omitted = all
-  #     categories: [BACKEND_DEVELOPER, SOFTWARE_DEVELOPER]
-  #     mustSkills: [Go]                 # all required; synonyms count (golang = Go)
-  #     anySkills: [Kubernetes, AWS]     # at least one
-  #     locations: [Zürich, Winterthur]  # substring of the location; Zurich finds Zürich
+  #     categories: [SOFTWARE_DEVELOPER]
+  #     mustSkills: [Python]             # all required; synonyms count (python3 = Python)
+  #     anySkills: [SQL, Docker]       # at least one
+  #     locations: [Basel]             # substring of the location; Zurich finds Zürich
   #     workModel: [hybrid, remote]      # onsite, hybrid, remote
   #     salaryMinCHF: 120000             # yearly; structured CHF salaries only
   #     includeWithoutSalary: true       # also jobs without a structured CHF salary

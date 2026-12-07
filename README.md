@@ -300,12 +300,12 @@ alerts:
   ntfy:
     topic: ""          # set ALERTS_NTFY_TOPIC instead, see below
   profiles:
-    - name: go-zurich                  # letters, digits, _ . -; unique
+    - name: example                  # letters, digits, _ . -; unique
       scrapers: [jobsch, jobup]        # optional; omitted = all
-      categories: [BACKEND_DEVELOPER, SOFTWARE_DEVELOPER]
-      mustSkills: [golang]             # all required
-      anySkills: [Kubernetes, AWS]     # at least one
-      locations: [Zurich, Winterthur]  # whole words of the location
+      categories: [SOFTWARE_DEVELOPER]
+      mustSkills: [python]             # all required
+      anySkills: [SQL, Docker]       # at least one
+      locations: [Basel]             # whole words of the location
       workModel: [hybrid, remote]      # onsite, hybrid, remote
       salaryMinCHF: 120000             # yearly, structured CHF salary
       includeWithoutSalary: true       # also jobs without a structured CHF salary
@@ -352,7 +352,7 @@ a job must pass every key that is set. Within a list one entry suffices, except
   `X-Job-Scraper-Secret`) for the receiver to check. Body:
 
   ```json
-  {"profile": "go-zurich", "title": "2 new jobs for go-zurich", "text": "• ...",
+  {"profile": "example", "title": "2 new jobs for example", "text": "• ...",
    "total": 2, "more": 0, "test": false,
    "jobs": [{"title": "Senior Backend Engineer (Go)", "company": "Beispiel Software AG",
              "location": "Zürich", "salary": "CHF 110'000–130'000 per year",
@@ -368,10 +368,10 @@ only; a `token` or `secret` key in `config.yaml` is rejected. Example ntfy messa
 jobs):
 
 ```text
-3 new jobs for go-zurich
+3 new jobs for example
 • Senior Backend Engineer (Go) – Beispiel Software AG, Zürich, CHF 110'000–130'000 per year
   https://www.jobs.ch/de/stellenangebote/detail/.../
-• Platform Engineer – Muster Cloud GmbH, Winterthur
+• Platform Engineer – Muster Cloud GmbH, Basel
   https://www.jobup.ch/fr/emplois/detail/.../
 • Go Developer – Fiktiv Data AG, Zürich, from CHF 120'000 per year
   https://www.jobs.ch/de/stellenangebote/detail/.../
@@ -416,8 +416,8 @@ as a test message, marked `[Test]`, to every configured channel; it fails if non
 configured. Test messages are not recorded in `alerts_sent`.
 
 ```bash
-go run ./cmd/scraper alerts test --profile go-zurich --dry-run
-# Profile go-zurich: 3 of 214 jobs first seen since 2026-12-01 match
+go run ./cmd/scraper alerts test --profile example --dry-run
+# Profile example: 3 of 214 jobs first seen since 2026-12-01 match
 # - Senior Backend Engineer (Go) – Beispiel Software AG, Zürich, CHF 110'000–130'000 per year, hybrid
 #   https://www.jobs.ch/de/stellenangebote/detail/.../
 # ...
