@@ -1,0 +1,37 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$unwind": "$mustSkills"
+        },
+        {
+          "$group": {
+            "_id": {
+              "location": "$location",
+              "skill": "$mustSkills"
+            },
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "count": {
+              "$numberInt": "-1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

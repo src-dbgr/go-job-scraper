@@ -1,0 +1,133 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "jobCategories": {
+              "$in": [
+                "SOFTWARE_DEVELOPER",
+                "SOFTWARE_ARCHITECT",
+                "FULLSTACK_DEVELOPER",
+                "BACKEND_DEVELOPER",
+                "FRONTEND_DEVELOPER",
+                "DEVOPS_ENGINEER",
+                "DATA_ENGINEER",
+                "DATA_SCIENTIST",
+                "MACHINE_LEARNING_ENGINEER",
+                "EMBEDDED_SYSTEMS_DEVELOPER",
+                "MOBILE_DEVELOPER",
+                "CLOUD_ENGINEER",
+                "CLOUD_SOLUTIONS_ARCHITECT",
+                "SITE_RELIABILITY_ENGINEER",
+                "QA_ENGINEER",
+                "SOFTWARE_TEST_ENGINEER",
+                "AUTOMATION_TESTER",
+                "DEVSECOPS_ENGINEER",
+                "BLOCKCHAIN_DEVELOPER",
+                "GAME_DEVELOPER"
+              ]
+            },
+            "$or": [
+              {
+                "title": {
+                  "$regularExpression": {
+                    "pattern": "senior|lead|principal|staff|architect",
+                    "options": "i"
+                  }
+                }
+              },
+              {
+                "yearsOfExperience": {
+                  "$gte": {
+                    "$numberInt": "5"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "$facet": {
+            "total": [
+              {
+                "$count": "n"
+              }
+            ],
+            "remote": [
+              {
+                "$match": {
+                  "remote": true
+                }
+              },
+              {
+                "$count": "n"
+              }
+            ],
+            "contract": [
+              {
+                "$match": {
+                  "employmentType": {
+                    "$regularExpression": {
+                      "pattern": "contract|freelance|contractor|\\bbefristet|temporary",
+                      "options": "i"
+                    }
+                  }
+                }
+              },
+              {
+                "$count": "n"
+              }
+            ],
+            "exp": [
+              {
+                "$match": {
+                  "yearsOfExperience": {
+                    "$gt": {
+                      "$numberInt": "0"
+                    }
+                  }
+                }
+              },
+              {
+                "$group": {
+                  "_id": null,
+                  "avg": {
+                    "$avg": "$yearsOfExperience"
+                  },
+                  "n": {
+                    "$sum": {
+                      "$numberInt": "1"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "metric": "jobs",
+      "value": 12
+    },
+    {
+      "metric": "remotePct",
+      "value": 41.7
+    },
+    {
+      "metric": "contractPct",
+      "value": 0
+    },
+    {
+      "metric": "avgExperienceYears",
+      "value": 4.3
+    },
+    {
+      "metric": "experienceSampleSize",
+      "value": 7
+    }
+  ]
+}

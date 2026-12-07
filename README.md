@@ -1,824 +1,423 @@
-# Job Scraper - Go Application
+# Job Scraper
 
-[![Go Version](https://img.shields.io/badge/Go-1.23+-00ADD8.svg)](https://golang.org/doc/devel/release.html)
+[![Go Version](https://img.shields.io/badge/Go-1.27+-00ADD8.svg)](https://go.dev/doc/devel/release)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 
-A scalable job scraping application written in Go that collects, processes, and analyzes job postings from various sources. The application leverages OpenAI's ChatGPT API by default (while maintaining extensibility for other LLM services with API support) for intelligent data extraction and provides comprehensive monitoring and analytics through Prometheus and Grafana.
+A Go service that scrapes IT job postings from the Swiss portals **jobs.ch** and **jobup.ch**,
+structures each posting with an LLM (a local **Ollama** model by default, **OpenAI**
+optionally), stores the result in **MongoDB** and serves statistics over a **REST API**, with
+**Prometheus** metrics and provisioned **Grafana** dashboards.
 
-<details>
-<summary><strong>Table of Contents</strong></summary>
-
-- [Job Scraper - Go Application](#job-scraper---go-application)
-  - [Features](#features)
-    - [Core Features](#core-features)
-  - [Architecture](#architecture)
-  - [Initial Setup and Configuration](#initial-setup-and-configuration)
-    - [Prerequisites](#prerequisites)
-    - [Environment Setup](#environment-setup)
-    - [Deployment and Local Execution Options](#deployment-and-local-execution-options)
-      - [Local Development](#local-development)
-      - [Starting / Running Locally](#starting--running-locally)
-      - [Docker Deployment](#docker-deployment)
-      - [Kubernetes Deployment (Minikube and MacOS)](#kubernetes-deployment-minikube-and-macos)
-      - [Service Access](#service-access)
-    - [Verification](#verification)
-  - [Usage](#usage)
-    - [API Endpoints](#api-endpoints)
-      - [Scraping Operations](#scraping-operations)
-      - [Data Access](#data-access)
-  - [Monitoring \& Observability](#monitoring--observability)
-    - [Prometheus Metrics](#prometheus-metrics)
-      - [API Metrics](#api-metrics)
-      - [Scraper Metrics](#scraper-metrics)
-      - [Processor Metrics](#processor-metrics)
-      - [Storage Metrics](#storage-metrics)
-    - [Prometheus Configuration](#prometheus-configuration)
-    - [Grafana Setup and Usage](#grafana-setup-and-usage)
-      - [Initial Access](#initial-access)
-      - [Setting up the Grafana API Key to Set Up the Data Sources](#setting-up-the-grafana-api-key-to-set-up-the-data-sources)
-      - [Installing the JSON API Connection to Grafana](#installing-the-json-api-connection-to-grafana)
-      - [Automated Datasource Setup using Scripts](#automated-datasource-setup-using-scripts)
-      - [Importing the Dashboard](#importing-the-dashboard)
-      - [Additional Data Sources (Optional)](#additional-data-sources-optional)
-      - [Grafana Dashboard Maintenance](#grafana-dashboard-maintenance)
-    - [Troubleshooting](#troubleshooting)
-  - [Extending the Application](#extending-the-application)
-    - [Adding a New Scraper](#adding-a-new-scraper)
-    - [Adding New Metrics](#adding-new-metrics)
-    - [Adding New API Endpoints](#adding-new-api-endpoints)
-  - [Testing](#testing)
-    - [Running Tests](#running-tests)
-    - [Code Style Guidelines](#code-style-guidelines)
-    - [Security Considerations](#security-considerations)
-  - [License](#license)
-</details>
-
-## Features
-
-### Core Features
-- Modular scraper architecture extensible for multiple job portals
-- Intelligent job data extraction using ChatGPT
-- MongoDB persistence layer
-- RESTful API for data access and control
-- Comprehensive metrics and monitoring
-- Kubernetes-ready deployment
-- Scheduled scraping with configurable intervals
+- [Architecture](#architecture)
+- [Quickstart (docker compose)](#quickstart-docker-compose)
+- [Local development](#local-development)
+- [Configuration](#configuration)
+- [API reference](#api-reference)
+- [Metrics](#metrics)
+- [Grafana](#grafana)
+- [Kubernetes](#kubernetes)
+- [Operations and security](#operations-and-security)
+- [Troubleshooting](#troubleshooting)
+- [Changelog](CHANGELOG.md) · [License](#license)
 
 ## Architecture
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': { 'lineColor': '#000' }}}%%
-graph TD
-    subgraph Architecture ["System Architecture"]
-        subgraph External [" "]
-            A[REST API]
-            CR[⏰ Cron Scheduler]
-        end
-        
-        subgraph Core ["Core Application"]
-            A --> B[Scraper Service]
-            CR --> B
-            B --> C[Job Processors]
-            C --> D[Storage Layer]
-            B --> E[Metrics Collector]
-            C --> F[LLM Processor Interface]
-            D --> G[(MongoDB)]
-            E --> H[Prometheus]
-            
-            subgraph LLM ["LLM Services"]
-                F --> I[OpenAI Service]
-                F --> J[...]
-                F --> K[Other LLM API Services, i.e. Anthropic, Gemini etc.]
-            end
-        end
-
-        GF([📊 Grafana Dashboard]) -.-> H
-        GF -.-> G
-    end
-    
-    style A fill:#fff,stroke:#000,color:#000
-    style CR fill:#fff,stroke:#000,color:#000
-    style B fill:#fff,stroke:#000,color:#000
-    style C fill:#fff,stroke:#000,color:#000
-    style D fill:#fff,stroke:#000,color:#000
-    style E fill:#fff,stroke:#000,color:#000
-    style F fill:#fff,stroke:#000,color:#000
-    style G fill:#fff,stroke:#000,color:#000
-    style H fill:#fff,stroke:#000,color:#000
-    style I fill:#fff,stroke:#000,color:#000
-    style GF fill:#fff,stroke:#000,color:#000
-
-    style J fill:#f0f0f0,stroke:#000,color:#000
-    style K fill:#f0f0f0,stroke:#000,color:#000
-
-    classDef subgraphStyle fill:transparent,stroke-dasharray: 5 5,stroke:#000,color:#000;
-    class LLM subgraphStyle;
-
-    classDef coreStyle fill:#fafafa,stroke-dasharray: 2 2, stroke:#000,color:#000;
-    class Core,External coreStyle;
-
-    classDef architectureStyle fill:#fff,stroke:#000,color:#000;
-    class Architecture architectureStyle;
+graph LR
+    CR[Cron scheduler] --> S[Scraper service]
+    API[REST API /api/v1] --> S
+    S --> SC["Scrapers jobs.ch / jobup.ch<br/>(shared HTTP client)"]
+    SC --> P["LLM processor<br/>Ollama (default) / OpenAI"]
+    P --> DB[(MongoDB)]
+    API --> DB
+    S -. metrics .-> PR[Prometheus]
+    GF[Grafana] --> PR
+    GF -- Infinity --> API
 ```
 
-The application follows a modular, layered architecture:
-- **API Layer**: HTTP endpoints for control and data access
-- **Service Layer**: Business logic and orchestration
-- **Processor Layer**: Data processing and enrichment
-- **Storage Layer**: Data persistence and retrieval
-- **Metrics Layer**: Performance and operational metrics
+- **Runs** start from a cron schedule per scraper or from `POST /api/v1/scrape/{scraper}`.
+  At most one run per scraper runs at a time; every run ends after `scrape_run_timeout`.
+- **Scrapers** use the JobCloud search API of both portals through one outbound HTTP client
+  (`internal/httpx`): an honest User-Agent, a timeout per attempt, retries with backoff for
+  429/502/503/504 and network errors (honouring `Retry-After`), a minimum `request_delay`
+  between requests of one portal, and a circuit breaker that aborts a run after
+  `max_consecutive_failures` failed fetches in a row.
+- **Processor:** each new posting is turned into compact plain text and sent to an
+  OpenAI-compatible chat endpoint. At most `concurrency` LLM requests are in flight,
+  shared by all scrapers. Postings already stored are skipped; clearly non-IT postings are
+  skipped by the LLM (`{"relevant": false}`).
+- **Storage:** MongoDB collection `jobs`, unique by the posting's API URL.
+- **Code:** entry point `cmd/scraper`, wiring in `internal/app`, HTTP handlers in
+  `internal/api`, run lifecycle in `internal/services`.
 
-## Initial Setup and Configuration
+## Quickstart (docker compose)
 
-### Prerequisites
-- Go 1.23+
-- Docker and Docker Compose
-- MongoDB 6.0+
-- OpenAI API key
-- Kubernetes (If you want a production deployment, or Minikube for local testing in K8s)
+Prerequisites: Docker with Compose v2, and either [Ollama](https://ollama.com) on the host or
+an OpenAI API key.
 
-### Environment Setup
-
-1. Clone the repository:
 ```bash
 git clone https://github.com/src-dbgr/go-job-scraper.git
 cd go-job-scraper
+cp .env.example .env
+# edit .env: set GRAFANA_ADMIN_PASSWORD (required), optionally API_TOKEN
 ```
 
-2. Configure environment variables:
-```bash
-# Create an environment file
-touch .env
-```
-
-3. Set required environment variables in `.env`:
-
-Variables Explanation:
-- MONGODB_URI: MongoDB connection string
-- MONGODB_DATABASE: Database name
-- OPENAI_API_KEY: Your OpenAI API key
-- SCRAPER_JOBSCH_BASE_URL: Base URL for the jobs.ch API
-- SCRAPER_JOBSCH_API_KEY: API key for jobs.ch (if required)
-- GRAFANA_ADMIN_PASSWORD: Password for Grafana admin user
-
-Example
-```bash
-# Core Settings
-MONGODB_URI=mongodb://mongodb:27017
-MONGODB_DATABASE=jobsdb
-OPENAI_API_KEY=<your-openai-api-key>
-OPENAI_API_URL=https://api.openai.com/v1/chat/completions
-
-# Monitoring Settings
-GRAFANA_ADMIN_PASSWORD=admin
-```
-
-4. Configure application settings if required in `config.yaml`:
-```yaml
-api:
-  port: 8080  # Default port, overwritten by env var
-
-mongodb:
-  uri: ${MONGODB_URI}
-  database: ${MONGODB_DATABASE}
-
-scrapers:
-  jobsch:
-    base_url: https://www.jobs.ch/api/v1
-    api_key: ${SCRAPER_JOBSCH_API_KEY}
-    default_pages: 5         # Default # of pages for the scheduler
-    max_pages: 20            # No. of jobs per page
-    schedule: "0 */6 * * *"  # Cron expression for every 6 hours
-
-logging:
-  level: "info"
-  file: "logs/job_scraper.log"
-
-prometheus:
-  port: 2112
-
-openai:
-  api_key: ${OPENAI_API_KEY}
-  api_url: ${OPENAI_API_URL}
-  model: gpt-4o-mini
-  timeout: 300s
-  temperature: 1
-  max_tokens: 500
-  top_p: 1
-  frequency_penalty: 0
-  presence_penalty: 0
-```
-
-### Deployment and Local Execution Options
-
-#### Local Development
-1. Install dependencies:
-```bash
-make deps
-```
-
-2. Start required services:
-```bash
-docker compose up -d mongodb prometheus grafana
-```
-
-3. Build and run the application:
-```bash
-make build
-./dist/job-scraper # runs the application
-```
-
-#### Starting / Running Locally
-1. cd into `go-job-scraper`
-2. Start the application by executing `go run ./cmd/scraper/main.go`
-3. Trigger the scrape process: `curl -X POST "http://localhost:8080/api/v1/scrape/jobsch?pages=2"`
-   1. Adjust the number of considered pages to your needs. Notice, you need to have a ChatGPT API Key in place.
-   2. One page on jobsch contains 20 Jobs, so 2 pages as set here will contain 40 jobs that will be processed by ChatGPT
-
-#### Docker Deployment
-Start the complete application stack:
-```bash
-docker compose up -d
-```
-
-This includes:
-- Job Scraper application
-- MongoDB database
-- Prometheus monitoring
-- Grafana dashboards
-
-#### Kubernetes Deployment (Minikube and MacOS)
-
-1. **Install `kubectl`**:
-
-   ```bash
-   brew install kubectl
-   ```
-
-2. **Install Minikube**:
-
-   ```bash
-   brew install minikube
-   ```
-
-3. **Start Minikube**:
-
-   ```bash
-   minikube start
-   ```
-
-4. **Navigate to the project directory**:
-
-   ```bash
-   cd <your-path>/go-job-scraper
-   ```
-
-5. **Build the Docker image**:
-
-   ```bash
-   docker build -t job-scraper:latest .
-   ```
-
-6. **Load the Docker image into Minikube**:
-
-   ```bash
-   minikube image load job-scraper:latest
-   ```
-
-7. **Create a new Kubernetes namespace**:
-
-   ```bash
-   kubectl create namespace job-scraper
-   ```
-
-8. **Apply the Kubernetes configurations**:
-
-   ```bash
-   kubectl apply -k deployments/kubernetes/
-   ```
-
-9. **Check Pod status** (repeat until all pods are in the "Running" state):
-
-   ```bash
-   kubectl get pods -n job-scraper
-   ```
-
-   Expected output:
-
-   ```bash
-   NAME                           READY   STATUS    RESTARTS   AGE
-   job-scraper-59db9bd6cb-wtr2m   1/1     Running   0          43s
-   mongodb-0                      1/1     Running   0          43s
-   mongodb-1                      1/1     Running   0          30s
-   mongodb-2                      1/1     Running   0          28s
-   prometheus-0                   1/1     Running   0          43s
-   ```
-
-10. **Port-forward services**:
-
-    - **Prometheus** (in a new terminal, keep this terminal open):
-
-      ```bash
-      kubectl port-forward svc/prometheus -n job-scraper 9090:9090
-      ```
-
-    - **Job Scraper API** (in a new terminal, keep this terminal open):
-
-      ```bash
-      kubectl port-forward svc/job-scraper-api -n job-scraper 8080:8080
-      ```
-
-    - **Prometheus Metrics** (in a new terminal, keep this terminal open):
-
-      ```bash
-      kubectl port-forward svc/job-scraper-metrics -n job-scraper 2112:2112
-      ```
-
-11. **Verify the application is running**:
-
-    - **Check application health**:
-
-      ```bash
-      curl http://localhost:8080/health
-      ```
-
-      Expected result:
-
-      ```bash
-      {"status":"healthy"}
-      ```
-
-    - **Check jobs in the database** (should be empty initially):
-
-      ```bash
-      curl http://localhost:8080/api/v1/jobs
-      ```
-
-      Expected result:
-
-      ```bash
-      null
-      ```
-
-12. **Start a scraping job**:
-
-    ```bash
-    curl -X POST "http://localhost:8080/api/v1/scrape/jobsch?pages=1"
-    ```
-
-    Expected result:
-
-    ```bash
-    {"message":"Scraping job started","pages":"1","scraper":"jobsch"}
-    ```
-
-13. **Inspect application logs**:
-
-    ```bash
-    kubectl logs -f deployment/job-scraper -n job-scraper
-    ```
-
-    Expected output:
-
-    ```bash
-    # Something like this
-    {"level":"warn","error":"open .env: no such file or directory","time":"2024-11-25T16:10:30Z","message":"Error loading .env file"}
-    {"level":"info","time":"2024-11-25T16:10:30Z","message":"Application initialized, starting..."}
-    {"level":"info","time":"2024-11-25T16:10:30Z","message":"Application started successfully"}
-    {"level":"info","time":"2024-11-25T16:10:30Z","message":"Starting application..."}
-    {"level":"info","address":":8080","time":"2024-11-25T16:10:30Z","message":"Starting API server"}
-    {"level":"info","port":2112,"time":"2024-11-25T16:10:30Z","message":"Starting Prometheus metrics server"}
-    {"level":"info","time":"2024-11-25T16:10:30Z","message":"Starting Prometheus metrics server on :2112"}
-    {"level":"info","scraper":"jobsch","pages":1,"time":"2024-11-25T16:21:36Z","message":"Starting scraper"}
-    {"level":"info","page":1,"pageSize":20,"url":"https://www.jobs.ch/api/v1/public/search?page=1&query=software&rows=20","time":"2024-11-25T16:21:36Z","message":"Scraping jobs.ch page"}
-    {"level":"info","job_title":"System Engineer Junior/Senior","extracted_skills":[],"time":"2024-11-25T16:21:42Z","message":"Processed job with OpenAI"}
-    {"level":"info","job_url":"https://www.jobs.ch/api/v1/public/search/job/3b711e5a-f0e6-40b8-a8c8-df1c5bea1458","job_title":"System Engineer Junior/Senior","time":"2024-11-25T16:21:42Z","message":"Successfully processed and saved job"}
-    {"level":"info","job_title":"Applikations-SupporterIn","extracted_skills":[],"time":"2024-11-25T16:21:51Z","message":"Processed job with OpenAI"}
-    {"level":"info","job_url":"https://www.jobs.ch/api/v1/public/search/job/9fa18efa-f0b1-4632-ac72-4c9fc7773551","job_title":"Applikations-SupporterIn","time":"2024-11-25T16:21:51Z","message":"Successfully processed and saved job"}
-    ...
-    ```
-
-14. **Inspect Prometheus metrics**:
-
-    ```bash
-    curl http://localhost:2112/metrics
-    ```
-
-    Expected output:
-
-    ```bash
-    # HELP go_gc_duration_seconds A summary of the wall-time pause (stop-the-world) duration in garbage collection cycles.
-    # TYPE go_gc_duration_seconds summary
-    go_gc_duration_seconds{quantile="0"} 4.6666e-05
-    go_gc_duration_seconds{quantile="0.25"} 9.4958e-05
-    ...
-    jobscraper_http_request_duration_seconds_bucket{handler="/api/v1/scrape/{scraper}",method="POST",status="202",le="1"} 1
-    ...
-    jobscraper_storage_operation_duration_seconds_bucket{operation="save_job",status="success",le="10"} 20
-    ...
-    promhttp_metric_handler_requests_total{code="200"} 61
-    promhttp_metric_handler_requests_total{code="500"} 0
-    promhttp_metric_handler_requests_total{code="503"} 0
-    # HELP total_jobs Total number of jobs
-    # TYPE total_jobs gauge
-    total_jobs 20
-    ```
-
-15. **Open the Prometheus GUI**:
-
-    ```bash
-    open http://localhost:9090
-    ```
-
-    The Prometheus GUI should open in your browser.
-
-16. **K8s Dasboard (optional)**:
-    In order to enable a K8s dasboard you can proceed with the following steps:
-    ```bash
-    # activates the dashboard
-    minikube addons enable dashboard
-    ```
-    
-    ```bash
-    # starts the dashboard
-    minikube dashboard
-    ```
-    - Switch the namespace in the dropdown at the top of the page from `default` to `job-scraper`
-    
-    <details>
-    <summary>K8s Dashboard (click to expand)</summary>
-
-    ![K8s Dashboard](misc/screenshots/job-scraper-k8s-dashboard.png)
-    </details>
-    
-    [Local Kubernetes Dashboard](http://127.0.0.1:50052/api/v1/namespaces/kubernetes-dashboard/services/http:kubernetes-dashboard:/proxy/#/workloads?namespace=job-scraper)
-
-17.  **Stop Minikube**
-    
-      ```bash
-      minikube stop
-      ```
-
-18.  **Delete the setup if required (WARNING: This will delete all data)**:
-
-      **Delete the namespace**:
-
-      ```bash
-      kubectl delete namespace job-scraper
-      ```
-
-      **Delete Minikube cluster**:
-
-      ```bash
-      minikube delete
-      ```
-
-**Note**: Before deploying, make sure to:
-- Replace the registry with your actual container registry
-- Update the host in the Ingress configuration
-- Set your actual secrets in `secrets.yaml`
-  - Base64 encoding: `echo -n "your-string-here" | base64`
-  - Base64 decoding: `echo "your-string-here" | base64 --decode`
-- Adjust resource limits based on your needs
-
-#### Service Access
-After successful deployment, access services at:
-- Job Scraper API: http://localhost:8080
-- Prometheus: http://localhost:9090
-- Grafana: http://localhost:3000
-- MongoDB: localhost:27017
-
-### Verification
-Verify the setup with:
-```bash
-# Check service health
-curl http://localhost:8080/health
-
-# Verify metrics endpoint
-curl http://localhost:2112/metrics
-
-# Test API access
-curl http://localhost:8080/api/v1/scrapers/status
-```
-
-## Usage
-
-### API Endpoints
-
-#### Scraping Operations
-```bash
-# Start a scraping job
-curl -X POST http://localhost:8080/api/v1/scrape/jobsch
-
-# Check scraper status
-curl http://localhost:8080/api/v1/scrapers/status
-
-# Get specific job by ID
-curl http://localhost:8080/api/v1/jobs/{id}
-```
-
-#### Data Access
-```bash
-# Get all jobs
-curl http://localhost:8080/api/v1/jobs
-
-# Get job statistics
-curl http://localhost:8080/api/v1/stats/job-categories-counts
-```
-
-## Monitoring & Observability
-
-### Prometheus Metrics
-
-The application exposes metrics at `:2112/metrics`. Here are the key metric categories:
-
-#### API Metrics
-```go
-HTTPRequestDuration // Duration of HTTP requests
-HTTPRequestsTotal   // Total number of HTTP requests
-ActiveRequests      // Number of currently active requests
-```
-
-#### Scraper Metrics
-```go
-ScrapingDuration    // Duration of scraping operations
-ScrapedJobsTotal    // Total number of scraped jobs
-ScraperErrors       // Total number of scraper errors
-```
-
-#### Processor Metrics
-```go
-ProcessorDuration   // Duration of processing operations
-ProcessorErrors     // Total number of processor errors
-OpenAITokensUsed    // Total number of OpenAI tokens used
-```
-
-#### Storage Metrics
-```go
-DBOperationDuration // Duration of database operations
-DBOperationsTotal   // Total number of database operations
-DBConnectionsActive // Number of active database connections
-```
-
-### Prometheus Configuration
-
-The application uses the following Prometheus config (prometheus.yml) for the K8s deployment:
-1. Access Prometheus GUI at http://localhost:9090
-2. Retrieve the Prometheus metrics
-
-    ```bash
-    curl http://localhost:2112/metrics
-    ```
-
-### Grafana Setup and Usage
-
-#### Initial Access
-1. Access Grafana at http://localhost:3000
-2. Login with default credentials:
-   - Username: `admin`
-   - Password: Value from `GRAFANA_ADMIN_PASSWORD` in your `.env`, default PW `admin`
-
-#### Setting up the Grafana API Key to Set Up the Data Sources
-Before using the automation scripts, you need to create a Grafana API key:
-
-1. Go to Administration > Users and access > Service accounts
-2. Click "Add service account"
-3. Display name *: `job-scraper-admin`
-4. Role: `Admin`
-5. Click "Create"
-6. Click "Add service account token"
-7. Add Display name *: `job-scraper-admin`
-8. Choose the Expiration as you like
-9. Click "Generate token"
-10. Copy the token by clicking: "Copy to clipboard and close"
-11. **Important**: Save the generated API key securely, you will need it for the datasource setup script
-
-#### Installing the JSON API Connection to Grafana
-1. Go to Connections > Add new connection
-2. Search for `json api`
-3. Choose `JSON API` result
-4. Install
-
-#### Automated Datasource Setup using Scripts
-
-The project includes an automation script to set up all required datasources:
+**LLM, option A: Ollama on the host (default).** The app reaches it at
+`host.docker.internal:11434`.
 
 ```bash
-# Make the script executable
-chmod +x scripts/manage_grafana_v1_datasources.sh
-
-# Run the script (you will be prompted for your Grafana API key)
-./scripts/manage_grafana_v1_datasources.sh
-# Choose option 1 when prompted to create all datasources
+ollama pull qwen3.8:27b
+ollama serve            # if it is not already running as a service
 ```
 
-This script will create all necessary datasources including:
-- Jobs endpoint
-- Job category statistics
-- Salary statistics
-- Various job market analytics endpoints
+> **Resource use.** The default 27B model loads into (V)RAM roughly at its download size
+> (`ollama list`) and keeps the GPU busy for about 30–45 s per posting; with
+> `keep_alive: 30m` it stays loaded between jobs. A run of 5 pages × 20 hits can take an hour
+> and noticeably slows the machine. On smaller hardware pick a smaller model
+> (`OLLAMA_MODEL=...` in `.env`), scrape fewer pages, run less often (`scrapers.*.schedule`),
+> or set `JOBSCRAPER_OLLAMA_KEEP_ALIVE=0` to free the memory after each request.
 
-#### Importing the Dashboard
+**LLM, option B: OpenAI.** In `.env` set `PROCESSOR_TYPE=openai` and `OPENAI_API_KEY=...`.
 
-The project includes a pre-configured dashboard for job scraping analytics:
-
-1. Go to Dashboards > New > Import
-2. Click "Upload JSON file"
-3. Select `configs/dashboards/job_scaper_dashboard.json`
-4. Click "Import"
-
-The dashboard includes:
-- Job scraping overview
-- Category distribution
-- Geographical insights
-- Salary trends
-- Processing metrics
-
-> Note: Your scraping application must be running as it exposes the necessary REST endpoints. Also you need scraped data to be available in your MongoDB in order to visualize anything in grafana
-
-#### Additional Data Sources (Optional)
-
-While the main dashboard uses the JSON API datasources, you can optionally add Prometheus as an additional data source for system metrics:
-
-1. Go to Configuration > Data Sources
-2. Add Prometheus
-3. URL: `http://prometheus:9090`
-4. Click "Save & Test"
-
-This allows monitoring of system-level metrics like scraping performance and API response times alongside the job market analytics.
-
-#### Grafana Dashboard Maintenance
-
-Check the dashboard's health:
-1. Verify all panels are loading data correctly
-2. Check API endpoint connectivity
-3. Review any error messages in panel queries
-4. Update time ranges for relevant insights
-
-If you need to reset or recreate the datasources, you can use the script with the delete option:
-```bash
-./scripts/manage_grafana_v1_datasources.sh
-# Choose option 2 when prompted to delete all datasources
-```
-
-### Troubleshooting
-
-Common issues and solutions:
-
-1. Metrics not showing up:
-   - Check if the application is exposing metrics on port 2112 for Prometheus or 8080 for API access, example: 
-      ```bash
-      curl http://localhost:8080/api/v1/stats/job-categories-counts
-      ```
-   - Verify Prometheus target is reachable
-   - Check for any firewall issues
-
-2. Grafana connection issues:
-   - Verify Prometheus data source configuration (according Prometheus datasource needs to be configured) and the Datasource connection URL needs to be: `http://host.docker.internal:<port>` in case you run it locally in Docker
-   - Check network connectivity between containers
-   - Validate authentication settings
-   - MongoDB must be up and running and should contain Documents (scraped job data) in database `jobsdb` that hold the collection `jobs`
-     - You can utilize a tool such as `MongoDB Compass` to inspect the database
-     
-     - Checking MongoDB connection with mongosh:
-      ```bash
-      # Using mongosh
-      mongosh "mongodb://localhost:27017/jobsdb"
-
-      # Check collections
-      show collections
-
-      # Check job data
-      db.jobs.findOne()
-      ```
-
-3. Missing data points:
-   - Check scrape interval configuration
-   - Verify metric collection is active
-   - Check for any rate limiting issues
-
-## Extending the Application
-
-### Adding a New Scraper
-
-1. Create a new scraper package:
-```go
-// internal/scraper/newportal/newportal_scraper.go
-
-package newportal
-
-type NewPortalScraper struct {
-    client     HTTPClient
-    baseURL    string
-    jobFetcher JobFetcher
-}
-
-func NewNewPortalScraper(config Config) *NewPortalScraper {
-    return &NewPortalScraper{
-        client:  &http.Client{},
-        baseURL: config.BaseURL,
-    }
-}
-
-func (s *NewPortalScraper) Scrape(ctx context.Context) ([]models.Job, error) {
-    // Implement scraping logic
-}
-```
-
-2. Register the scraper in the factory:
-```go
-// internal/scraper/factory.go
-
-func NewScraper(name string, config map[string]string) (Scraper, error) {
-    switch name {
-    case "newportal":
-        return newNewPortalScraper(config)
-    // ...
-    }
-}
-```
-
-3. Add configuration:
-```yaml
-scrapers:
-  newportal:
-    base_url: https://api.newportal.com
-    schedule: "0 */6 * * *"
-```
-
-### Adding New Metrics
-
-1. Define metrics in a domain file:
-```go
-// internal/metrics/domains/newmetrics.go
-
-var (
-    NewMetric = promauto.NewCounter(
-        prometheus.CounterOpts{
-            Name: "jobscraper_new_metric_total",
-            Help: "Description of the metric",
-        },
-    )
-)
-```
-
-2. Implement collection logic in relevant components.
-
-### Adding New API Endpoints
-
-1. Create handler function:
-```go
-// internal/api/new_handler.go
-
-func (a *API) handleNewEndpoint(w http.ResponseWriter, r *http.Request) {
-    // Implement handler logic
-}
-```
-
-2. Register route:
-```go
-// internal/api/api.go
-
-func (a *API) setupRoutes() {
-    v1Router.HandleFunc("/new/endpoint", a.handleNewEndpoint).Methods("GET")
-}
-```
-
-## Testing
-
-### Running Tests
+Start the stack and trigger a first, small run:
 
 ```bash
-# Run all tests
-make test
-
-# Run unit tests only
-make test-unit
-
-# Run integration tests
-make test-integration
-
-# Generate coverage report
-make cover
+docker compose up -d --build
+curl http://127.0.0.1:8080/health                        # {"status":"healthy"}
+curl -X POST "http://127.0.0.1:8080/api/v1/scrape/jobsch?pages=1"
+# with API_TOKEN set: add -H "Authorization: Bearer $API_TOKEN"
+curl http://127.0.0.1:8080/api/v1/scrapers/status        # watch the counts grow
+curl -i "http://127.0.0.1:8080/api/v1/jobs?limit=5"
 ```
 
-### Code Style Guidelines
+| Service | URL (loopback only) |
+|---------|---------------------|
+| API | <http://127.0.0.1:8080> |
+| Metrics | <http://127.0.0.1:2112/metrics> |
+| Prometheus | <http://127.0.0.1:9090> |
+| Grafana | <http://127.0.0.1:3001> (user `admin`, password `GRAFANA_ADMIN_PASSWORD`) |
+| MongoDB | `mongodb://127.0.0.1:27018` (no auth) |
 
-- Follow Go best practices and idioms
-- Use meaningful variable and function names
-- Write tests for new functionality
-- Update documentation as needed
-- Add appropriate logging and metrics
+The scheduler also starts runs on its own: jobs.ch every 6 hours at minute 0, jobup.ch at
+minute 30 (cron in the container's time zone, UTC).
 
-### Security Considerations
-- All API keys and sensitive data should be stored securely
-- The application doesn't implement authentication by default
-- For production deployments, consider adding:
-  - API authentication
-  - HTTPS/TLS
-  - Network policies in Kubernetes
-  - Rate limiting
+## Local development
+
+Requirements: Go 1.27+, [golangci-lint](https://golangci-lint.run) v2, Docker for the
+integration tests.
+
+```bash
+docker compose up -d mongodb      # MongoDB on 127.0.0.1:27018
+cp .env.example .env              # loaded automatically outside containers
+go run ./cmd/scraper              # or: make run (builds dist/job-scraper)
+```
+
+Outside the container the app reads `configs/config.yaml` and `prompts/` relative to the
+working directory, so start it from the repository root. With Ollama on the same machine set
+`OLLAMA_API_URL=http://localhost:11434/v1/chat/completions`.
+
+| Make target | What it does |
+|-------------|--------------|
+| `make check` | gofmt, build, vet, unit tests with `-race`, golangci-lint; fast, no Docker. Run before every commit. |
+| `make lint` | golangci-lint only (config in `.golangci.yml`) |
+| `make test-unit` | `go test -race ./...` |
+| `make test-integration` | testcontainers suite in `tests/integration` (build tag `integration`, needs Docker) |
+| `make sec-check` | `govulncheck ./...` (install: `go install golang.org/x/vuln/cmd/govulncheck@latest`) |
+| `make k8s-manifests` | render the Kubernetes manifests (see [Kubernetes](#kubernetes)) |
+| `make build` / `make run` | build `dist/job-scraper` / build and run it |
+| `make docker-up` / `make docker-down` | `docker compose up -d` / `down` |
+
+`make deps`, `make cover` and `make all` change `go.mod`/`go.sum` or start Docker; do not use
+them as a quick check. CI (`.github/workflows/ci.yml`) runs on every push and pull request:
+formatting, build, vet, unit tests, golangci-lint, govulncheck and the integration tests.
+
+Contributor notes (adding a scraper, an endpoint or a metric): [docs/development.md](docs/development.md).
+
+## Configuration
+
+`configs/config.yaml` is the single place for defaults. **Every key can be overridden by an
+environment variable** named after its path in upper case with dots replaced by underscores
+(`ollama.model` → `OLLAMA_MODEL`, `scrapers.jobsch.query` → `SCRAPERS_JOBSCH_QUERY`). Empty
+variables are ignored; `${VAR}` placeholders in the YAML are not expanded. **Durations need a
+unit** (`500ms`, `20s`, `2h`); a bare number is rejected. Invalid values stop the app at
+startup with a message naming the key.
+
+| Key | Env variable | Default | Meaning |
+|-----|--------------|---------|---------|
+| `api.port` | `API_PORT` | `8080` | API port (1..65535) |
+| `api.token` | `API_TOKEN` | empty | Bearer token for state-changing requests; empty = open (local use only). Never set it in the file. |
+| `mongodb.uri` | `MONGODB_URI` | `mongodb://localhost:27018` | `mongodb://` or `mongodb+srv://` URI (compose: `mongodb://mongodb:27017`) |
+| `mongodb.database` | `MONGODB_DATABASE` | `jobsdb` | Database name |
+| `processor.type` | `PROCESSOR_TYPE` | `ollama` | `ollama` or `openai` |
+| `processor.prompt_dir` | `PROCESSOR_PROMPT_DIR`, `JOBSCRAPER_PROMPT_PATH` | `prompts` | Directory with `job_extraction.txt`, relative to the working directory |
+| `processor.structured_output` | `PROCESSOR_STRUCTURED_OUTPUT` | `true` | Send the result's JSON schema as `response_format` `json_schema` (strict); `false` = plain JSON mode (`json_object`) |
+| `scrape_run_timeout` | `SCRAPE_RUN_TIMEOUT` | `2h` | **Required.** Deadline of every run; a hanging run is cancelled and frees its scraper |
+| `scrape_failure_threshold` | `SCRAPE_FAILURE_THRESHOLD` | `0.2` | Share (0..1) of failed relevant jobs above which a run ends as `CompletedWithErrors` (or `Failed` if nothing was saved) |
+| `scrape_failure_min_jobs` | `SCRAPE_FAILURE_MIN_JOBS` | `5` | Relevant jobs (>= 1) from which on the share is judged; below, any failure means `CompletedWithErrors` |
+| `scrapers.<name>.base_url` | `SCRAPERS_JOBSCH_BASE_URL`, `SCRAPERS_JOBUP_BASE_URL` | `https://www.jobs.ch/api/v1`, `https://www.jobup.ch/api/v1` | JobCloud API base URL; a scraper without config section is disabled |
+| `scrapers.<name>.api_key` | `SCRAPERS_<NAME>_API_KEY` | unset | Optional; the API needs none today |
+| `scrapers.<name>.default_pages` | `SCRAPERS_<NAME>_DEFAULT_PAGES` | `5` | Pages per scheduled run and per API run without `pages` (<= `max_pages`) |
+| `scrapers.<name>.max_pages` | `SCRAPERS_<NAME>_MAX_PAGES` | `20` | Upper limit for `pages` |
+| `scrapers.<name>.page_size` | `SCRAPERS_<NAME>_PAGE_SIZE` | `20` | Search hits per page |
+| `scrapers.<name>.query` | `SCRAPERS_<NAME>_QUERY` | `software` | Search term; empty = all listed jobs |
+| `scrapers.<name>.schedule` | `SCRAPERS_<NAME>_SCHEDULE` | `0 */6 * * *` (jobsch), `30 */6 * * *` (jobup) | Five-field cron expression |
+| `scrapers.<name>.request_delay` | `SCRAPERS_<NAME>_REQUEST_DELAY` | `500ms` | Minimum gap between requests of one portal; `0` or >= `10ms` |
+| `scrapers.<name>.max_consecutive_failures` | `SCRAPERS_<NAME>_MAX_CONSECUTIVE_FAILURES` | `5` | Circuit breaker: abort the run after this many failed fetches in a row |
+| `http_client.timeout` | `HTTP_CLIENT_TIMEOUT` | `20s` | Per attempt, >= `1s` |
+| `http_client.user_agent` | `HTTP_CLIENT_USER_AGENT` | `job-scraper/{version} (+https://github.com/src-dbgr/go-job-scraper)` | `{version}` = build version; set your own contact URL in a fork, do not pose as a browser |
+| `http_client.max_attempts` | `HTTP_CLIENT_MAX_ATTEMPTS` | `3` | 1..10 attempts for 429/502/503/504 and network errors (idempotent requests only) |
+| `http_client.backoff_base` | `HTTP_CLIENT_BACKOFF_BASE` | `500ms` | First retry backoff (>= `10ms`), doubles per retry, with jitter |
+| `http_client.max_retry_after` | `HTTP_CLIENT_MAX_RETRY_AFTER` | `30s` | Cap for a server's `Retry-After` (>= `1s`) |
+| `logging.level` | `LOGGING_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `prometheus.port` | `PROMETHEUS_PORT` | `2112` | Metrics port; `0` = pick a free port |
+| `ollama.api_url` | `OLLAMA_API_URL` | `http://host.docker.internal:11434/v1/chat/completions` | OpenAI-compatible endpoint of Ollama |
+| `ollama.api_key` | `OLLAMA_API_KEY` | `ollama` | Sent as bearer token; a local Ollama ignores it (the `ollama` CLI reads this name for ollama.com, so do not export a real key under it in the server shell) |
+| `ollama.model` | `OLLAMA_MODEL` | `qwen3.8:27b` | Model name as in `ollama list` |
+| `ollama.timeout` | `OLLAMA_TIMEOUT` | `300s` | Per request (>= `1s`), without the wait for a free slot |
+| `ollama.concurrency` | `OLLAMA_CONCURRENCY` | `1` | 1..64 requests in flight; raise only with `OLLAMA_NUM_PARALLEL` > 1 on the Ollama server |
+| `ollama.keep_alive` | `JOBSCRAPER_OLLAMA_KEEP_ALIVE` | `30m` | `-1` = keep the model loaded, `0` = unload after each request, else a duration >= `1s`. `OLLAMA_KEEP_ALIVE` is deliberately not read. |
+| `ollama.temperature` | `OLLAMA_TEMPERATURE` | `0` | Sampling temperature |
+| `ollama.max_tokens` | `OLLAMA_MAX_TOKENS` | `2048` | Completion token limit |
+| `ollama.top_p` | `OLLAMA_TOP_P` | `1` | Nucleus sampling |
+| `openai.api_key` | `OPENAI_API_KEY` | empty | Required when `processor.type` is `openai` |
+| `openai.api_url` | `OPENAI_API_URL` | `https://api.openai.com/v1/chat/completions` | Chat completions endpoint |
+| `openai.model` | `OPENAI_MODEL` | `gpt-4o-mini` | Model name |
+| `openai.timeout` | `OPENAI_TIMEOUT` | `300s` | Per request (>= `1s`), without the slot wait |
+| `openai.concurrency` | `OPENAI_CONCURRENCY` | `4` | 1..64 requests in flight |
+| `openai.temperature` | `OPENAI_TEMPERATURE` | `0` | Sampling temperature |
+| `openai.max_tokens` | `OPENAI_MAX_TOKENS` | `4096` | Completion token limit |
+| `openai.top_p` | `OPENAI_TOP_P` | `1` | Nucleus sampling |
+| `openai.frequency_penalty` | `OPENAI_FREQUENCY_PENALTY` | `0` | Sent only if not 0 |
+| `openai.presence_penalty` | `OPENAI_PRESENCE_PENALTY` | `0` | Sent only if not 0 |
+
+`<name>` is `jobsch` or `jobup`, `<NAME>` the same in upper case. Further environment
+variables:
+
+| Variable | Meaning |
+|----------|---------|
+| `JOBSCRAPER_CONFIG_PATH` | Extra directory searched for `config.yaml` before `./configs` (`/app/configs` in the image) |
+| `JOBSCRAPER_IN_CONTAINER` | `true` skips loading `.env` |
+| `GRAFANA_ADMIN_PASSWORD` | **Required by docker compose**; Grafana admin password for a new `grafana_data` volume |
+
+**LLM behaviour.** Requests ask for JSON output. With `processor.structured_output: true`
+(default) they send the JSON schema of the result as `response_format:
+{"type":"json_schema", ...}` in strict mode: every field of a job plus `relevant`, with enums
+for `employmentType`, `workModel` and the categories named in the prompt. OpenAI enforces the
+schema; Ollama supports it according to the strings of the Ollama 0.40.21 binary (not yet
+verified in a real run) and turns it into a grammar. If the endpoint rejects the schema with
+a 400, the job is retried once with `json_object`, a warning is logged and `json_object` is
+used for the rest of the process. Further: for Ollama the app also disables reasoning
+(`think: false` and `reasoning_effort: "none"`; only the latter takes effect on Ollama's
+OpenAI-compatible endpoint, tested with Ollama 0.40.21, older versions may keep reasoning).
+The slot wait does not count against the request
+`timeout` but does count against `scrape_run_timeout`; at startup the app logs a worst-case
+estimate (`max_pages × page_size × timeout / concurrency`). A connection error, 5xx or 429 is
+retried once (after 2 s or the 429's `Retry-After`, at most 30 s); a timeout is not retried.
+
+**Normalisation of LLM results.** Independently of the model, every result is cleaned up
+right after parsing, so answers of older prompts or other models profit as well:
+
+- Skills become single canonical names from a small taxonomy
+  (`internal/parser/taxonomy.go`): `golang` → `Go`, `k8s` → `Kubernetes`, `Java 17` → `Java`,
+  `.net core` → `.NET`, `postgres` → `PostgreSQL`. Entries are always split at `,` `;` `|`;
+  filler such as "experience with", "Kenntnisse in" or "mindestens 3 Jahre" is cut off;
+  "or", "and" and `/` split only when every part is a known skill (`Ruby or Golang or C++` →
+  `Ruby`, `Go`, `C++`; `SWIFT/SEPA` and `UI/UX` stay whole). Short names stay as written
+  (`Abacus ERP`, `Azure DevOps`); sentences are reduced to the known skills they name.
+- Spoken languages move from the skill lists to `languages`, which holds English names only
+  (`German C1`, `Stilsicheres Deutsch in Wort und Schrift` → `German`).
+- Duplicates are removed case-insensitively; a must-have skill is not repeated as optional.
+- `employmentType` becomes `full-time`, `part-time`, `contract`, `internship` (also
+  apprenticeships) or `temporary`; a workload range counts by its upper bound (`80-100%` →
+  `full-time`). Unrecognised text is kept.
+- The new field `workModel` is `onsite`, `hybrid` or `remote`. `remote` keeps its meaning
+  "remote work possible" (true for `hybrid` and `remote`), so existing statistics stay
+  comparable.
+- Empty lists are stored as `[]`, never `null`.
+
+Jobs stored before this change are not rewritten. The skill endpoints
+(`/stats/mustskills/{skill}` etc.) accept synonyms and also find older jobs stored under one
+(`golang` finds `Go` and `golang`).
+
+## API reference
+
+Base path `/api/v1` (except `/health`). All responses are JSON; errors are
+`{"error": "...", "code": "..."}`. Behaviour, status codes and examples:
+[docs/api.md](docs/api.md).
+
+| Method | Path | Parameters | Returns |
+|--------|------|------------|---------|
+| GET | `/health` | | `{"status":"healthy"}` |
+| POST | `/api/v1/scrape/{scraper}` | `{scraper}` = `jobsch` \| `jobup`; `pages` 1..`max_pages` (default `default_pages`); bearer token if configured | 202, or 400/401/404/409/503 |
+| GET | `/api/v1/scrapers/status` | | Current or last run per scraper with counts |
+| GET | `/api/v1/jobs` | `limit` 1..500 (50), `skip`/`offset`, `sort` `-postingDate` \| `postingDate` | Page of jobs without `description`; header `X-Total-Count` |
+| GET | `/api/v1/jobs/urls` | | URLs of all stored jobs |
+| GET | `/api/v1/jobs/{id}` | `{id}` = 24-char hex ObjectID | Full job |
+| GET | `/api/v1/stats/top-job-categories` | | Most frequent categories |
+| GET | `/api/v1/stats/avg-experience-by-category` | | Average years of experience per category |
+| GET | `/api/v1/stats/remote-vs-onsite` | | Remote vs on-site counts |
+| GET | `/api/v1/stats/top-skills` | | Most frequent must-have skills |
+| GET | `/api/v1/stats/top-optional-skills` | | Most frequent optional skills |
+| GET | `/api/v1/stats/benefits-by-company-size` | | Benefits per company size |
+| GET | `/api/v1/stats/avg-salary-by-education` | | Average numeric salary per education level |
+| GET | `/api/v1/stats/job-postings-trend` | | Postings over time |
+| GET | `/api/v1/stats/languages-by-location` | | Required languages per location |
+| GET | `/api/v1/stats/employment-types` | | Employment type counts |
+| GET | `/api/v1/stats/remote-work-by-category` | | Remote share per category |
+| GET | `/api/v1/stats/technology-trends` | | Skill counts over time |
+| GET | `/api/v1/stats/job-requirements-by-location` | | Requirements per location |
+| GET | `/api/v1/stats/remote-vs-onsite-by-industry` | | Remote vs on-site per industry |
+| GET | `/api/v1/stats/job-categories-by-company-size` | | Categories per company size |
+| GET | `/api/v1/stats/skills-by-experience-level` | | Skills per experience level |
+| GET | `/api/v1/stats/companies-by-size` | | Companies with their largest known size |
+| GET | `/api/v1/stats/companies-by-size/{sizeType}` | `{sizeType}` = `small` \| `medium` \| `large` | Companies of that size |
+| GET | `/api/v1/stats/company-size-distribution` | | Jobs per size bucket incl. `Unknown` |
+| GET | `/api/v1/stats/job-postings-per-day` | | Postings per day |
+| GET | `/api/v1/stats/job-postings-per-month` | | Postings per month |
+| GET | `/api/v1/stats/job-postings-per-company` | | Postings per company |
+| GET | `/api/v1/stats/mustskills/{skill}` | `{skill}` literal, case-insensitive; synonyms included (`golang` = `Go`) | Daily frequency as must-have skill |
+| GET | `/api/v1/stats/optionalskills/{skill}` | `{skill}` | Daily frequency as optional skill |
+| GET | `/api/v1/stats/job-categories-counts` | | Jobs per category |
+| GET | `/api/v1/stats/location-count` | `q` 1..10 times, 1..100 chars | `{"count": n}` of jobs whose location contains any `q` |
+| GET | `/api/v1/stats/dev/role-mix` | | Dev/Architect role mix |
+| GET | `/api/v1/stats/dev/top-skills` | | Top whitelist must-have skills of Dev jobs |
+| GET | `/api/v1/stats/dev/top-optional-skills` | | Top whitelist optional skills of Dev jobs |
+| GET | `/api/v1/stats/dev/remote-vs-onsite` | | Remote vs on-site for Dev jobs |
+| GET | `/api/v1/stats/dev/remote-by-role` | | Remote share per role |
+| GET | `/api/v1/stats/dev/postings-per-month` | | Dev postings per month |
+| GET | `/api/v1/stats/dev/postings-per-day` | | Dev postings per day |
+| GET | `/api/v1/stats/dev/employers` | | Top Dev employers |
+| GET | `/api/v1/stats/dev/by-metro` | | Dev jobs per metro area |
+| GET | `/api/v1/stats/dev/languages-by-metro` | | Required languages per metro area |
+| GET | `/api/v1/stats/dev/skills-by-metro` | | Skills per metro area |
+| GET | `/api/v1/stats/dev/mustskills/{skill}` | `{skill}` | Daily frequency in Dev jobs |
+| GET | `/api/v1/stats/dev/skill-movers` | `months` 1..36 (6), or `fromA`, `toA`, `fromB`, `toB` (`YYYY-MM-DD`) | Skill share change between two windows |
+| GET | `/api/v1/stats/dev/skill-share-by-month` | | Monthly skill shares |
+| GET | `/api/v1/stats/dev/skill-share/{skill}` | `{skill}` | Monthly share of one skill |
+| GET | `/api/v1/stats/dev/role-share-by-month` | | Monthly role shares |
+| GET | `/api/v1/stats/dev/remote-share-by-month` | | Monthly remote share |
+| GET | `/api/v1/stats/dev/contract-share-by-month` | | Monthly contract share |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/summary` | `{cohort}` = `dev` \| `architect` \| `senior` | Cohort summary |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/top-skills` | `{cohort}` | Top skills of the cohort |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/remote` | `{cohort}` | Remote share of the cohort |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/languages` | `{cohort}` | Languages of the cohort |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/metros` | `{cohort}` | Metro areas of the cohort |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/employers` | `{cohort}` | Employers of the cohort |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/employment-types` | `{cohort}` | Employment types of the cohort |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/experience` | `{cohort}` | Experience distribution of the cohort |
+
+## Metrics
+
+Prometheus metrics are served on `:2112/metrics` (compose: Prometheus scrapes `app:2112`
+every 15 s, see `prometheus.yml`).
+
+| Metric | Labels | Meaning |
+|--------|--------|---------|
+| `jobscraper_http_request_duration_seconds` | `handler`, `method`, `status` | API request duration (histogram) |
+| `jobscraper_http_requests_total` | `handler`, `method`, `status` | API requests |
+| `jobscraper_http_active_requests` | | Requests in progress |
+| `jobscraper_scraper_operation_duration_seconds` | `scraper`, `status` | One fetch (search page with its detail requests) |
+| `jobscraper_scraper_run_duration_seconds` | `scraper`, `status` | Whole run incl. LLM and saving; `status` = `completed`, `completed_with_errors`, `failed`, `cancelled` |
+| `jobscraper_scraper_jobs_total` | `scraper`, `status` | Jobs returned by fetch operations |
+| `jobscraper_scraper_job_results_total` | `scraper`, `result` | Every job a run found, by outcome `saved`, `skipped_known`, `skipped_non_it`, `failed` |
+| `jobscraper_scraper_errors_total` | `scraper`, `error_type` | Scraper errors (incl. `panic`) |
+| `jobscraper_processor_operation_duration_seconds` | `processor`, `status` | One LLM request, without the slot wait |
+| `jobscraper_processor_errors_total` | `processor`, `error_type` | `timeout`, `connection`, `http_5xx`, `http_429`, `http_4xx`, `http_status`, `decode`, `empty`, `parse`, `no_title` |
+| `jobscraper_processor_retries_total` | `processor` | LLM retries |
+| `jobscraper_processor_tokens_total` | `processor`, `model`, `type` | Tokens from the response usage; `type` = `prompt`, `completion` |
+| `jobscraper_processor_slot_wait_seconds` | `processor` | Wait for a free request slot |
+| `jobscraper_processor_slot_waiting` | `processor` | Jobs waiting for a slot |
+| `jobscraper_processor_requests_in_flight` | `processor` | LLM requests in flight |
+| `jobscraper_storage_operation_duration_seconds` | `operation`, `status` | MongoDB operation duration |
+| `jobscraper_storage_operations_total` | `operation`, `status` | MongoDB operations |
+| `jobscraper_storage_connections_active` | | Active MongoDB connections |
+| `total_jobs`, `jobs_by_category` | `category` | Stored jobs, read from MongoDB (cached 30 s) |
+
+`processor` is the provider (`ollama`, `openai`); `scraper` is the config key (`jobsch`,
+`jobup`). Per run the app logs `Scrape run LLM summary` (requests, LLM time, slot wait,
+tokens) at info level, per request `LLM request finished` at debug level.
+
+## Grafana
+
+docker compose provisions Grafana with the Prometheus datasource, one
+[Infinity](https://grafana.com/grafana/plugins/yesoreyeram-infinity-datasource/) datasource
+for the REST API (`http://app:8080/api/v1`) and two dashboards from `configs/dashboards`
+(overview and Dev/Architect market). Log in at <http://127.0.0.1:3001> as `admin` with
+`GRAFANA_ADMIN_PASSWORD`. The password is applied only to a new `grafana_data` volume; for an
+existing one run
+`docker compose exec grafana grafana cli admin reset-admin-password '<new-password>'`.
+
+Adding panels, editing the dashboard JSON and upgrading from the old JSON API plugin:
+[docs/grafana.md](docs/grafana.md).
+
+## Kubernetes
+
+The manifests in `deployments/kubernetes/` run the app (with the OpenAI processor), a single
+MongoDB 7 instance and Prometheus. In short:
+
+```bash
+docker build -t job-scraper:latest .        # then load it into your cluster
+kubectl create namespace job-scraper
+kubectl create secret generic app-secrets -n job-scraper \
+  --from-literal=OPENAI_API_KEY=CHANGE_ME --from-literal=API_TOKEN="$(openssl rand -hex 32)"
+kubectl create secret generic mongodb-secrets -n job-scraper \
+  --from-literal=root-username=CHANGE_ME --from-literal=root-password=CHANGE_ME \
+  --from-literal=CONNECTION_STRING='mongodb://CHANGE_ME:CHANGE_ME@mongodb:27017'
+make -s k8s-manifests | kubectl apply -f -
+```
+
+- The ConfigMaps are generated from `configs/config.yaml` and `prompts/`; `kubectl apply -k`
+  does not work, always render with `make k8s-manifests`.
+- The Secrets are created by hand and never committed (template: `secrets.example.yaml`).
+  `API_TOKEN` is required; the pod does not start without it.
+- The Ingress is optional and not part of the build, because GET endpoints need no token.
+
+Full steps, the Ingress and the upgrade from the earlier 3-replica MongoDB:
+[docs/kubernetes.md](docs/kubernetes.md).
+
+## Operations and security
+
+- **Loopback only.** docker compose publishes every port on `127.0.0.1` only. MongoDB runs
+  without authentication and the API is open without a token, so neither must be reachable
+  from the network. For remote access use an SSH tunnel or a reverse proxy with
+  authentication instead of binding to `0.0.0.0`. (Mongo auth is not enabled on purpose:
+  switching an existing `mongodb_data` volume needs a manual user migration.)
+- **API token.** Set `API_TOKEN` whenever the API is reachable by others; it protects every
+  state-changing request (today `POST /api/v1/scrape/{scraper}`). GET endpoints, including
+  all job data, stay readable. Without a token the app warns at startup if the API listens
+  beyond localhost.
+- **Secrets** belong in `.env` (git-ignored), the shell or Kubernetes Secrets, never in
+  `configs/config.yaml` or a commit. `.env.example` lists the variables.
+- **Polite scraping.** Keep the honest User-Agent (with your own contact URL in a fork),
+  `request_delay` and the default schedules; the circuit breaker stops a run when a portal
+  fails or blocks.
+- **Shutdown.** On SIGINT/SIGTERM the app stops the scheduler, cancels running scrapes
+  (status `Cancelled`, error `cancelled: shutdown`), stops the servers and closes MongoDB
+  within about 25 s; compose and Kubernetes allow 30 s.
+- **Upgrading** from an earlier version: read the breaking changes in
+  [CHANGELOG.md](CHANGELOG.md).
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---------|---------------|
+| `docker compose` aborts with `set GRAFANA_ADMIN_PASSWORD` | Set it in `.env`. |
+| `required configuration field missing: scrape_run_timeout` | A custom `config.yaml` lacks the key; add `scrape_run_timeout: 2h` or set `SCRAPE_RUN_TIMEOUT`. |
+| `invalid duration "20" (use a unit ...)` | Durations need a unit (`20s`). |
+| Runs end as `CompletedWithErrors`/`Failed`, log shows `Client.Timeout` or `connection refused` to the LLM | Ollama is not running or not reachable from the container (`curl http://localhost:11434/api/tags` on the host), the model is not pulled, or it is too slow: raise `ollama.timeout`, use a smaller model. |
+| Every job of a run counts as `skipped_known` | The jobs are already stored; nothing to do. |
+| A run ends `Failed` with `scrape failed` | The portal failed `max_consecutive_failures` times in a row (blocked, down, network); see the log and retry later. |
+| `POST /scrape/...` returns 409 | That scraper is already running (also scheduled runs); check `/api/v1/scrapers/status`. |
+| `POST /scrape/...` returns 401 | `API_TOKEN` is set; send `Authorization: Bearer <token>`. |
+| Status shows `timeout` | The run exceeded `scrape_run_timeout`; scrape fewer pages, raise the timeout or `ollama.concurrency` (with `OLLAMA_NUM_PARALLEL`). |
+| Grafana panels are empty | The app must run and MongoDB must hold jobs; see [docs/grafana.md](docs/grafana.md#troubleshooting). |
+| Grafana login fails | The volume predates the password; reset it (see [Grafana](#grafana)). |
+| Prometheus target down | With the app on the host instead of in compose, point `prometheus.yml` at `host.docker.internal:2112` (see the comment there). |
+| `kubectl apply -k` fails | Expected; use `make -s k8s-manifests \| kubectl apply -f -`. |
+
+Inspect the data directly with `mongosh "mongodb://127.0.0.1:27018/jobsdb"` and
+`db.jobs.findOne()`. Raise `LOGGING_LEVEL=debug` to see every LLM request.
 
 ## License
 
-This project is licensed under the GPL v3 License - see the [LICENSE](LICENSE) file for details.
+GPL v3, see [LICENSE](LICENSE).

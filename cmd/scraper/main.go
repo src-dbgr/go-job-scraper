@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"job-scraper/internal/app"
 	"job-scraper/internal/apperrors"
 	"os"
@@ -13,40 +15,63 @@ import (
 )
 
 func main() {
-	// Only try to load .env file if we're not in a container
+	os.Exit(run())
+}
+
+func run() int {
+	// Containers get their settings as real environment variables, not from a .env file.
 	if os.Getenv("JOBSCRAPER_IN_CONTAINER") != "true" {
-		if err := godotenv.Load(); err != nil {
+		if err := loadDotEnv(".env"); err != nil {
 			log.Warn().Err(err).Msg("Error loading .env file")
 		}
 	}
 
-	if err := godotenv.Load(); err != nil {
-		log.Warn().Err(err).Msg("Error loading .env file")
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	// App-wide base context: cancelled on SIGINT/SIGTERM and passed to every scrape run.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
 	application, err := app.New(ctx)
 	if err != nil {
-		log.Fatal().Err(apperrors.NewBaseError(
+		log.Error().Err(apperrors.NewBaseError(
 			apperrors.ErrCodeInitialization,
 			"Failed to initialize application",
 			err,
 		)).Msg("Application startup failed")
+		return 1
 	}
 
 	log.Info().Msg("Application initialized, starting...")
-	go application.Run(ctx)
+	runErr := make(chan error, 1)
+	go func() { runErr <- application.Run(ctx) }()
 
-	waitForShutdown(cancel)
-	application.Shutdown(ctx)
+	exitCode := 0
+	select {
+	case err := <-runErr:
+		if err != nil {
+			log.Error().Err(err).Msg("Application failed")
+			exitCode = 1
+		}
+	case <-ctx.Done():
+	}
+	// Restore default signal handling: a second SIGINT/SIGTERM terminates immediately.
+	stop()
+
+	log.Info().Msg("Shutting down gracefully...")
+	// Shutdown logs its own closing line ("Shutdown complete" or "Shutdown incomplete").
+	if err := application.Shutdown(ctx); err != nil {
+		exitCode = 1
+	}
+	return exitCode
 }
 
-func waitForShutdown(cancel context.CancelFunc) {
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-	log.Info().Msg("Shutting down gracefully...")
-	cancel()
+// loadDotEnv loads path into the environment (variables already set win). A missing
+// file is normal (containers, CI, settings from the shell) and only logged at debug
+// level; any other error, e.g. a syntax error in the file, is returned.
+func loadDotEnv(path string) error {
+	err := godotenv.Load(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		log.Debug().Str("path", path).Msg("No .env file, using the environment only")
+		return nil
+	}
+	return err
 }

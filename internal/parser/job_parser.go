@@ -1,14 +1,23 @@
 package parser
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
+	"regexp"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/rs/zerolog/log"
 )
 
+// JobParser turns the JSON an LLM returns into a models.Job. It is deliberately
+// tolerant: a field with an unexpected type or an unparseable value is left empty and
+// logged instead of failing the whole job. Only input that is not a JSON object fails.
 type JobParser struct{}
 
 func NewJobParser() *JobParser {
@@ -16,94 +25,310 @@ func NewJobParser() *JobParser {
 }
 
 func (jp *JobParser) ParseJob(data []byte) (*models.Job, error) {
-	var aux struct {
-		models.Job
-		PostingDate       string      `json:"postingDate"`
-		ExpirationDate    string      `json:"expirationDate"`
-		YearsOfExperience interface{} `json:"yearsOfExperience"`
-		CompanySize       interface{} `json:"companySize"`
-		Remote            interface{} `json:"remote"`
-		Salary            interface{} `json:"salary"`
-	}
-
-	if err := json.Unmarshal(data, &aux); err != nil {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
 		return nil, apperrors.NewBaseError(apperrors.ErrCodeParser, "Failed to parse job data", err)
 	}
-
-	job := &aux.Job
-
-	var err error
-	job.PostingDate, err = parseDate(aux.PostingDate)
-	if err != nil {
-		return nil, apperrors.NewBaseError(apperrors.ErrCodeParser, "Error parsing posting date", err)
+	if fields == nil {
+		return nil, apperrors.NewBaseError(apperrors.ErrCodeParser, "Failed to parse job data", fmt.Errorf("expected a JSON object"))
 	}
 
-	job.ExpirationDate, err = parseDate(aux.ExpirationDate)
-	if err != nil {
-		return nil, apperrors.NewBaseError(apperrors.ErrCodeParser, "Error parsing expiration date", err)
+	job := &models.Job{
+		URL:               asString(fields["url"]),
+		Title:             asString(fields["title"]),
+		Description:       asString(fields["description"]),
+		Company:           asString(fields["company"]),
+		Location:          asString(fields["location"]),
+		EmploymentType:    asString(fields["employmentType"]),
+		PostingDate:       asDate("postingDate", fields["postingDate"]),
+		ExpirationDate:    asDate("expirationDate", fields["expirationDate"]),
+		IsActive:          asBool(fields["isActive"]),
+		JobCategories:     asStringList("jobCategories", fields["jobCategories"]),
+		MustSkills:        asStringList("mustSkills", fields["mustSkills"]),
+		OptionalSkills:    asStringList("optionalSkills", fields["optionalSkills"]),
+		Salary:            asString(fields["salary"]),
+		YearsOfExperience: asInt("yearsOfExperience", fields["yearsOfExperience"]),
+		EducationLevel:    asString(fields["educationLevel"]),
+		Benefits:          asStringList("benefits", fields["benefits"]),
+		CompanySize:       asInt("companySize", fields["companySize"]),
+		WorkCulture:       asString(fields["workCulture"]),
+		Remote:            asBool(fields["remote"]),
+		WorkModel:         asString(fields["workModel"]),
+		Languages:         asStringList("languages", fields["languages"]),
 	}
-
-	job.YearsOfExperience = parseIntOrString(aux.YearsOfExperience)
-	job.CompanySize = parseIntOrString(aux.CompanySize)
-	job.Remote = parseBool(aux.Remote)
-	job.Salary = parseSalary(aux.Salary)
-
 	return job, nil
 }
 
-func parseDate(dateStr string) (time.Time, error) {
+// ParseDate parses the date formats LLMs and the JobCloud API return. Empty values and
+// placeholders such as "Not specified" yield the zero time without an error.
+func ParseDate(s string) (time.Time, error) {
+	s = strings.TrimSpace(s)
+	if isPlaceholder(s) {
+		return time.Time{}, nil
+	}
 	layouts := []string{
-		"2006-01-02T15:04:05Z07:00",
-		"2006-01-02",
+		time.RFC3339Nano,
 		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+		"02.01.2006",
+		"2.1.2006",
 	}
 	for _, layout := range layouts {
-		if t, err := time.Parse(layout, dateStr); err == nil {
+		if t, err := time.Parse(layout, s); err == nil {
 			return t, nil
 		}
 	}
-	return time.Time{}, apperrors.NewBaseError(
-		apperrors.ErrCodeParser,
-		fmt.Sprintf("Unable to parse date: %s", dateStr),
-		nil,
-	)
+	return time.Time{}, fmt.Errorf("unable to parse date %q", s)
 }
 
-func parseIntOrString(v interface{}) int {
+func isPlaceholder(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "not specified", "n/a", "na", "unknown", "none", "null", "-":
+		return true
+	}
+	return false
+}
+
+func asDate(field string, raw json.RawMessage) time.Time {
+	if isNull(raw) {
+		return time.Time{}
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		logIgnored(field, raw, "not a string")
+		return time.Time{}
+	}
+	t, err := ParseDate(s)
+	if err != nil {
+		logIgnored(field, raw, err.Error())
+		return time.Time{}
+	}
+	return t
+}
+
+// asString accepts strings, numbers, booleans and lists of those (joined with ", ").
+// Objects are kept as compact JSON so no information is lost. Placeholders such as
+// "Not specified" become "", so they never overwrite real data or pass as a title.
+func asString(raw json.RawMessage) string {
+	if isNull(raw) {
+		return ""
+	}
+	var v interface{}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return ""
+	}
+	switch value := v.(type) {
+	case string:
+		if isPlaceholder(value) {
+			return ""
+		}
+		return value
+	case []interface{}:
+		return strings.Join(asStringList("", raw), ", ")
+	case map[string]interface{}:
+		var buf bytes.Buffer
+		if err := json.Compact(&buf, raw); err != nil {
+			return ""
+		}
+		return buf.String()
+	default:
+		return scalarString(value)
+	}
+}
+
+// listItemKeys are tried in order to name an object inside a list.
+var listItemKeys = []string{"name", "title", "value", "language", "skill", "label"}
+
+// asStringList accepts a list (of strings, numbers or objects), a map (its keys) or a
+// single comma-separated string. Commas inside brackets do not split. Entries that
+// cannot be read are logged under field (no log when field is "").
+func asStringList(field string, raw json.RawMessage) []string {
+	if isNull(raw) {
+		return nil
+	}
+	var v interface{}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil
+	}
+	var out []string
+	add := func(s string) {
+		if s = strings.TrimSpace(s); !isPlaceholder(s) {
+			out = append(out, s)
+		}
+	}
+	ignore := func(item interface{}, reason string) {
+		if field != "" {
+			b, _ := json.Marshal(item)
+			logIgnored(field, b, reason)
+		}
+	}
+	switch value := v.(type) {
+	case string:
+		for _, part := range splitOutsideBrackets(value) {
+			add(part)
+		}
+	case []interface{}:
+		for _, item := range value {
+			switch it := item.(type) {
+			case string:
+				add(it)
+			case float64, bool:
+				add(scalarString(it))
+			case map[string]interface{}:
+				if name := objectName(it); name != "" {
+					add(name)
+				} else {
+					ignore(it, "list entry without a string value")
+				}
+			default:
+				ignore(it, "unsupported list entry")
+			}
+		}
+	case map[string]interface{}:
+		keys := make([]string, 0, len(value))
+		for k := range value {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			add(k)
+		}
+	default:
+		add(scalarString(value))
+	}
+	return out
+}
+
+// objectName returns the first known name key, else the first string value (by key).
+func objectName(obj map[string]interface{}) string {
+	for _, key := range listItemKeys {
+		if s, ok := obj[key].(string); ok && strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if s, ok := obj[k].(string); ok && strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// splitOutsideBrackets splits on commas that are not inside (), [] or {}.
+func splitOutsideBrackets(s string) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i, r := range s {
+		switch r {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, s[start:])
+}
+
+func scalarString(v interface{}) string {
+	switch value := v.(type) {
+	case float64:
+		return strconv.FormatFloat(value, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(value)
+	default:
+		return ""
+	}
+}
+
+// leadingNumber matches strings that start (after at most 12 non-digits such as "ca."
+// or "approx.") with a number or a range and contain no further digits afterwards.
+// Thousands separators are ' ’ , or _ (never a space, so "3 000" is not 3000).
+// The first number wins: for a range "5-10" that is the lower bound.
+var leadingNumber = regexp.MustCompile(`^\D{0,12}?(\d{1,3}(?:['’,_]\d{3})+|\d+)(?:[.,]\d+)?(?:\s*(?:-|–|to|bis)\s*(?:\d{1,3}(?:['’,_]\d{3})+|\d+)(?:[.,]\d+)?)?\D*$`)
+
+// asInt accepts numbers and strings such as "3", "3+ years", "ca. 200" or "1'000-5'000".
+// Anything else (e.g. "Seit 1995, rund 200 Mitarbeitende") yields 0 and is logged.
+func asInt(field string, raw json.RawMessage) int {
+	if isNull(raw) {
+		return 0
+	}
+	var v interface{}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return 0
+	}
 	switch value := v.(type) {
 	case float64:
 		return int(value)
 	case string:
-		if value == "" || value == "Not specified" {
+		if isPlaceholder(value) {
 			return 0
 		}
-		i, _ := strconv.Atoi(value)
+		m := leadingNumber.FindStringSubmatch(strings.TrimSpace(value))
+		if m == nil {
+			logIgnored(field, raw, "no single leading number or range")
+			return 0
+		}
+		i, err := strconv.Atoi(strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return r
+			}
+			return -1
+		}, m[1]))
+		if err != nil {
+			logIgnored(field, raw, err.Error())
+			return 0
+		}
 		return i
 	default:
-		return 0
+		logIgnored(field, raw, "not a number")
 	}
+	return 0
 }
 
-func parseBool(v interface{}) bool {
+func asBool(raw json.RawMessage) bool {
+	if isNull(raw) {
+		return false
+	}
+	var v interface{}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return false
+	}
 	switch value := v.(type) {
 	case bool:
 		return value
+	case float64:
+		return value != 0
 	case string:
-		return value == "Yes" || value == "true"
-	default:
-		return false
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "yes", "true", "ja", "oui", "y", "1", "active", "aktiv", "actif":
+			return true
+		}
 	}
+	return false
 }
 
-func parseSalary(v interface{}) string {
-	switch value := v.(type) {
-	case string:
-		return value
-	case float64:
-		return fmt.Sprintf("%.2f", value)
-	case int:
-		return strconv.Itoa(value)
-	default:
-		return ""
+func isNull(raw json.RawMessage) bool {
+	return len(raw) == 0 || string(raw) == "null"
+}
+
+func logIgnored(field string, raw json.RawMessage, reason string) {
+	value := string(raw)
+	if r := []rune(value); len(r) > 100 {
+		value = string(r[:100]) + "…"
 	}
+	log.Warn().Str("field", field).Str("value", value).Str("reason", reason).
+		Msg("Ignoring unparseable field in LLM result; job is kept")
 }

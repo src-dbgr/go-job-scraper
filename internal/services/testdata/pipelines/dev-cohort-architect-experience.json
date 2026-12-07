@@ -1,0 +1,109 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "jobCategories": {
+              "$in": [
+                "SOFTWARE_ARCHITECT",
+                "CLOUD_SOLUTIONS_ARCHITECT"
+              ]
+            }
+          }
+        },
+        {
+          "$match": {
+            "yearsOfExperience": {
+              "$gt": {
+                "$numberInt": "0"
+              }
+            }
+          }
+        },
+        {
+          "$project": {
+            "bucket": {
+              "$switch": {
+                "branches": [
+                  {
+                    "case": {
+                      "$lte": [
+                        "$yearsOfExperience",
+                        {
+                          "$numberInt": "2"
+                        }
+                      ]
+                    },
+                    "then": "1-2y"
+                  },
+                  {
+                    "case": {
+                      "$lte": [
+                        "$yearsOfExperience",
+                        {
+                          "$numberInt": "4"
+                        }
+                      ]
+                    },
+                    "then": "3-4y"
+                  },
+                  {
+                    "case": {
+                      "$lte": [
+                        "$yearsOfExperience",
+                        {
+                          "$numberInt": "7"
+                        }
+                      ]
+                    },
+                    "then": "5-7y"
+                  },
+                  {
+                    "case": {
+                      "$lte": [
+                        "$yearsOfExperience",
+                        {
+                          "$numberInt": "10"
+                        }
+                      ]
+                    },
+                    "then": "8-10y"
+                  }
+                ],
+                "default": "11y+"
+              }
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": "$bucket",
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$project": {
+            "bucket": "$_id",
+            "count": {
+              "$numberInt": "1"
+            },
+            "_id": {
+              "$numberInt": "0"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

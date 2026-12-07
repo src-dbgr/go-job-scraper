@@ -4,4 +4,8 @@ global:
 scrape_configs:
   - job_name: 'job-scraper'
     static_configs:
-      - targets: ['host.docker.internal:2112']
+      # The app service of docker-compose.yml in the shared "monitoring" network
+      # (metrics port PROMETHEUS_PORT=2112). If you run the scraper on the host instead
+      # (go run / make run), use 'host.docker.internal:2112' and add
+      # extra_hosts: ["host.docker.internal:host-gateway"] to the prometheus service.
+      - targets: ['app:2112']

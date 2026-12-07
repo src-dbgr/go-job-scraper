@@ -1,0 +1,42 @@
+version: "2"
+
+run:
+  # Lint the testcontainers suite too; it only builds with this tag.
+  build-tags:
+    - integration
+
+linters:
+  # standard: errcheck, govet, ineffassign, staticcheck, unused
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gocritic
+    - gosec
+    - misspell
+    - noctx
+    - unconvert
+  settings:
+    gosec:
+      excludes:
+        # G104 duplicates errcheck.
+        - G104
+  exclusions:
+    generated: lax
+    rules:
+      # Tests use fixed fixtures, local listeners and throwaway servers; the security and
+      # request-context rules only add noise there.
+      - path: _test\.go
+        linters:
+          - gosec
+          - noctx
+          - bodyclose
+
+formatters:
+  enable:
+    - gofmt
+
+issues:
+  # Report every finding, not only the first three of a kind.
+  max-issues-per-linter: 0
+  max-same-issues: 0

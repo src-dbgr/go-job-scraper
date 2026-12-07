@@ -1,0 +1,48 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$unwind": "$mustSkills"
+        },
+        {
+          "$project": {
+            "monthYear": {
+              "$dateToString": {
+                "format": "%Y-%m",
+                "date": "$postingDate"
+              }
+            },
+            "skill": "$mustSkills"
+          }
+        },
+        {
+          "$group": {
+            "_id": {
+              "monthYear": "$monthYear",
+              "skill": "$skill"
+            },
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id.monthYear": {
+              "$numberInt": "1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

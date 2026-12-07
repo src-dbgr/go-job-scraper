@@ -2,8 +2,10 @@ package mongodb
 
 import (
 	"context"
+	"errors"
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
+	"job-scraper/internal/storage"
 
 	"github.com/rs/zerolog/log"
 	"go.mongodb.org/mongo-driver/bson"
@@ -16,7 +18,7 @@ import (
 type JobRepository interface {
 	SaveJob(ctx context.Context, job models.Job) error
 	GetJobByID(ctx context.Context, id string) (*models.Job, error)
-	GetJobs(ctx context.Context) ([]models.Job, error)
+	ListJobs(ctx context.Context, opts storage.JobListOptions) ([]models.Job, int64, error)
 	GetJobCountByCategory(ctx context.Context) (map[string]int, error)
 	GetTotalJobCount(ctx context.Context) (int, error)
 	GetExistingURLs(ctx context.Context) (map[string]bool, error)
@@ -47,34 +49,73 @@ func NewClient(ctx context.Context, uri, dbName string) (*Client, error) {
 	return c, nil
 }
 
-func (c *Client) ensureIndexes(ctx context.Context) error {
-	_, err := c.db.Collection("jobs").Indexes().CreateOne(ctx, mongo.IndexModel{
-		Keys:    bson.D{{Key: "url", Value: 1}},
-		Options: options.Index().SetUnique(true).SetName("uniq_url"),
-	})
-	if err != nil {
-		return err
+// jobIndexes are created at startup. uniq_url makes SaveJob idempotent per URL;
+// posting_date_id serves the sorted, paginated ListJobs (both directions).
+func jobIndexes() []mongo.IndexModel {
+	return []mongo.IndexModel{
+		{
+			Keys:    bson.D{{Key: "url", Value: 1}},
+			Options: options.Index().SetUnique(true).SetName("uniq_url"),
+		},
+		{
+			Keys:    bson.D{{Key: "postingDate", Value: -1}, {Key: "_id", Value: -1}},
+			Options: options.Index().SetName("posting_date_id"),
+		},
 	}
-	log.Info().Msg("Ensured unique index on jobs.url")
-	return nil
+}
+
+func (c *Client) ensureIndexes(ctx context.Context) error {
+	// One call per index: a failing uniq_url (duplicate URLs in old data) must not
+	// prevent the other indexes.
+	var errs []error
+	for _, model := range jobIndexes() {
+		name, err := c.db.Collection("jobs").Indexes().CreateOne(ctx, model)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		log.Info().Str("index", name).Msg("Ensured index on jobs")
+	}
+	return errors.Join(errs...)
 }
 
 func (c *Client) GetMongoClient() *mongo.Client {
 	return c.client
 }
 
-func (c *Client) GetJobs(ctx context.Context) ([]models.Job, error) {
-	var jobs []models.Job
-	cursor, err := c.db.Collection("jobs").Find(ctx, bson.M{})
-	if err != nil {
-		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to fetch jobs", err)
+// jobListFindOptions turns a page request into Mongo find options: sort by postingDate
+// with _id as tie-breaker (stable pages), skip/limit on the server and no description,
+// the only large field.
+func jobListFindOptions(opts storage.JobListOptions) *options.FindOptions {
+	dir := -1
+	if opts.Ascending {
+		dir = 1
 	}
-	defer cursor.Close(ctx)
+	return options.Find().
+		SetSort(bson.D{{Key: "postingDate", Value: dir}, {Key: "_id", Value: dir}}).
+		SetSkip(opts.Skip).
+		SetLimit(opts.Limit).
+		SetProjection(bson.D{{Key: "description", Value: 0}})
+}
 
-	if err = cursor.All(ctx, &jobs); err != nil {
-		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to decode jobs", err)
+func (c *Client) ListJobs(ctx context.Context, opts storage.JobListOptions) ([]models.Job, int64, error) {
+	coll := c.db.Collection("jobs")
+	total, err := coll.CountDocuments(ctx, bson.D{})
+	if err != nil {
+		return nil, 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to count jobs", err)
 	}
-	return jobs, nil
+
+	cursor, err := coll.Find(ctx, bson.D{}, jobListFindOptions(opts))
+	if err != nil {
+		return nil, 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to fetch jobs", err)
+	}
+	defer closeCursor(ctx, cursor)
+
+	jobs := []models.Job{}
+	if err = cursor.All(ctx, &jobs); err != nil {
+		return nil, 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to decode jobs", err)
+	}
+	return jobs, total, nil
 }
 
 func (c *Client) GetJobByID(ctx context.Context, id string) (*models.Job, error) {
@@ -85,7 +126,7 @@ func (c *Client) GetJobByID(ctx context.Context, id string) (*models.Job, error)
 
 	var job models.Job
 	err = c.db.Collection("jobs").FindOne(ctx, bson.M{"_id": objectID}).Decode(&job)
-	if err == mongo.ErrNoDocuments {
+	if errors.Is(err, mongo.ErrNoDocuments) {
 		return nil, apperrors.NewNotFoundError("Job", id)
 	}
 	if err != nil {
@@ -107,15 +148,24 @@ func (c *Client) SaveJob(ctx context.Context, job models.Job) error {
 	return nil
 }
 
-func (c *Client) GetJobCountByCategory(ctx context.Context) (map[string]int, error) {
-	pipeline := []bson.M{
-		{"$group": bson.M{"_id": "$jobCategories", "count": bson.M{"$sum": 1}}},
+// jobCountByCategoryPipeline counts jobs per category. jobCategories is an array,
+// so it is unwound first; jobs without categories are not counted.
+func jobCountByCategoryPipeline() mongo.Pipeline {
+	return mongo.Pipeline{
+		{{Key: "$unwind", Value: "$jobCategories"}},
+		{{Key: "$group", Value: bson.D{
+			{Key: "_id", Value: "$jobCategories"},
+			{Key: "count", Value: bson.D{{Key: "$sum", Value: 1}}},
+		}}},
 	}
-	cursor, err := c.db.Collection("jobs").Aggregate(ctx, pipeline)
+}
+
+func (c *Client) GetJobCountByCategory(ctx context.Context) (map[string]int, error) {
+	cursor, err := c.db.Collection("jobs").Aggregate(ctx, jobCountByCategoryPipeline())
 	if err != nil {
 		return nil, err
 	}
-	defer cursor.Close(ctx)
+	defer closeCursor(ctx, cursor)
 
 	var results []struct {
 		ID    string `bson:"_id"`
@@ -142,7 +192,7 @@ func (c *Client) GetExistingURLs(ctx context.Context) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer cursor.Close(ctx)
+	defer closeCursor(ctx, cursor)
 
 	urls := make(map[string]bool)
 	for cursor.Next(ctx) {
@@ -171,11 +221,19 @@ func (c *Client) AggregateJobs(ctx context.Context, pipeline mongo.Pipeline) ([]
 	if err != nil {
 		return nil, err
 	}
-	defer cursor.Close(ctx)
+	defer closeCursor(ctx, cursor)
 
 	var results []bson.M
 	if err = cursor.All(ctx, &results); err != nil {
 		return nil, err
 	}
 	return results, nil
+}
+
+// closeCursor closes a cursor in a defer. The results are already decoded by then, so a
+// failed close (the server-side cursor stays open until it times out) is only logged.
+func closeCursor(ctx context.Context, cursor *mongo.Cursor) {
+	if err := cursor.Close(ctx); err != nil {
+		log.Warn().Err(err).Msg("Failed to close MongoDB cursor")
+	}
 }
