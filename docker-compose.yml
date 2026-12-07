@@ -3,9 +3,11 @@ services:
     build: .
     # Graceful shutdown needs up to 25 s (see internal/app/app.go); Docker's default is 10 s.
     stop_grace_period: 30s
+    # Host ports bind to loopback only: the API (open without API_TOKEN), the metrics and
+    # MongoDB (no auth) must not be reachable from other machines on the network.
     ports:
-      - "8080:8080"  # API Port
-      - "2112:2112"  # Prometheus metrics port
+      - "127.0.0.1:8080:8080"  # API Port
+      - "127.0.0.1:2112:2112"  # Prometheus metrics port
     environment:
       - MONGODB_URI=mongodb://mongodb:27017
       - MONGODB_DATABASE=${MONGODB_DATABASE}
@@ -33,7 +35,8 @@ services:
     ports:
       # Host 27018 avoids conflict with other local MongoDB instances on 27017.
       # Container-internal port stays 27017; named volume mongodb_data is unchanged.
-      - "27018:27017"
+      # MongoDB runs without auth, so it is published on loopback only.
+      - "127.0.0.1:27018:27017"
     volumes:
       - mongodb_data:/data/db
     networks:
@@ -42,22 +45,23 @@ services:
   prometheus:
     image: prom/prometheus:v2.54.1
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
     networks:
       - monitoring
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
 
   grafana:
     image: grafana/grafana:11.2.0
     ports:
       # Host 3001 avoids conflict with other Grafana instances on 3000.
-      - "3001:3000"
+      - "127.0.0.1:3001:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      # Required: compose refuses to start without it. Grafana applies it only when it
+      # initialises an empty grafana_data volume (see README for existing volumes).
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD}
+      - GF_AUTH_ANONYMOUS_ENABLED=false
       - GF_INSTALL_PLUGINS=marcusolsson-json-datasource
       - GF_PATHS_PROVISIONING=/etc/grafana/provisioning
       - GF_USERS_DEFAULT_THEME=dark

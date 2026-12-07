@@ -1666,7 +1666,13 @@
           "method": "GET",
           "queryParams": "",
           "refId": "A",
-          "urlPath": ""
+          "urlPath": "",
+          "params": [
+            [
+              "limit",
+              "500"
+            ]
+          ]
         }
       ],
       "title": "Jobs With Salary Info",
@@ -1784,7 +1790,13 @@
           "method": "GET",
           "queryParams": "",
           "refId": "A",
-          "urlPath": ""
+          "urlPath": "",
+          "params": [
+            [
+              "limit",
+              "500"
+            ]
+          ]
         }
       ],
       "title": "Max Years of Experience Demanded",
@@ -2601,7 +2613,7 @@
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1-jobs"
+        "uid": "v1-location-count"
       },
       "fieldConfig": {
         "defaults": {
@@ -2654,58 +2666,35 @@
           "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1-jobs"
+            "uid": "v1-location-count"
           },
           "fields": [
             {
-              "jsonPath": "location",
+              "jsonPath": "count",
               "language": "jsonata",
-              "name": "location"
+              "name": "count"
             }
           ],
           "method": "GET",
           "queryParams": "",
           "refId": "A",
-          "urlPath": ""
+          "urlPath": "",
+          "params": [
+            [
+              "q",
+              "thun"
+            ]
+          ]
         }
       ],
       "title": "Location Thun",
-      "transformations": [
-        {
-          "id": "filterByValue",
-          "options": {
-            "filters": [
-              {
-                "config": {
-                  "id": "regex",
-                  "options": {
-                    "value": ".*thun|Thun.*"
-                  }
-                },
-                "fieldName": "location"
-              }
-            ],
-            "match": "any",
-            "type": "include"
-          }
-        },
-        {
-          "id": "reduce",
-          "options": {
-            "includeTimeField": false,
-            "mode": "seriesToRows",
-            "reducers": [
-              "count"
-            ]
-          }
-        }
-      ],
+      "transformations": [],
       "type": "stat"
     },
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1-jobs"
+        "uid": "v1-location-count"
       },
       "fieldConfig": {
         "defaults": {
@@ -2758,58 +2747,35 @@
           "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1-jobs"
+            "uid": "v1-location-count"
           },
           "fields": [
             {
-              "jsonPath": "location",
+              "jsonPath": "count",
               "language": "jsonata",
-              "name": "location"
+              "name": "count"
             }
           ],
           "method": "GET",
           "queryParams": "",
           "refId": "A",
-          "urlPath": ""
+          "urlPath": "",
+          "params": [
+            [
+              "q",
+              "bern"
+            ]
+          ]
         }
       ],
       "title": "Location Bern",
-      "transformations": [
-        {
-          "id": "filterByValue",
-          "options": {
-            "filters": [
-              {
-                "config": {
-                  "id": "regex",
-                  "options": {
-                    "value": ".*bern.*|.*Bern.*|.*BERN.*"
-                  }
-                },
-                "fieldName": "location"
-              }
-            ],
-            "match": "any",
-            "type": "include"
-          }
-        },
-        {
-          "id": "reduce",
-          "options": {
-            "includeTimeField": false,
-            "mode": "seriesToRows",
-            "reducers": [
-              "count"
-            ]
-          }
-        }
-      ],
+      "transformations": [],
       "type": "stat"
     },
     {
       "datasource": {
         "type": "marcusolsson-json-datasource",
-        "uid": "v1-jobs"
+        "uid": "v1-location-count"
       },
       "fieldConfig": {
         "defaults": {
@@ -2862,52 +2828,37 @@
           "cacheDurationSeconds": 30,
           "datasource": {
             "type": "marcusolsson-json-datasource",
-            "uid": "v1-jobs"
+            "uid": "v1-location-count"
           },
           "fields": [
             {
-              "jsonPath": "location",
+              "jsonPath": "count",
               "language": "jsonata",
-              "name": "location"
+              "name": "count"
             }
           ],
           "method": "GET",
           "queryParams": "",
           "refId": "A",
-          "urlPath": ""
+          "urlPath": "",
+          "params": [
+            [
+              "q",
+              "zurich"
+            ],
+            [
+              "q",
+              "zuerich"
+            ],
+            [
+              "q",
+              "z\u00fcrich"
+            ]
+          ]
         }
       ],
       "title": "Location Z\u00fcrich",
-      "transformations": [
-        {
-          "id": "filterByValue",
-          "options": {
-            "filters": [
-              {
-                "config": {
-                  "id": "regex",
-                  "options": {
-                    "value": ".*zurich.*|.*Zurich.*|.*ZURICH.*|.*zuerich.*|.*Zuerich.*|.*ZUERICH.*|.*z\u00fcrich.*|.*Z\u00fcrich.*|.*ZURICH.*"
-                  }
-                },
-                "fieldName": "location"
-              }
-            ],
-            "match": "any",
-            "type": "include"
-          }
-        },
-        {
-          "id": "reduce",
-          "options": {
-            "includeTimeField": false,
-            "mode": "seriesToRows",
-            "reducers": [
-              "count"
-            ]
-          }
-        }
-      ],
+      "transformations": [],
       "type": "stat"
     },
     {

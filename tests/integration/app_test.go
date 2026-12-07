@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -442,6 +443,24 @@ func TestJobScraper(t *testing.T) {
 			assert.True(t, strings.HasPrefix(job.URL, upstream.URL), "job URL %q should point to the fake portal", job.URL)
 		}
 		assert.Empty(t, upstream.unexpectedRequests(), "fake upstream got unexpected requests")
+	})
+
+	t.Run("Job List Pagination", func(t *testing.T) {
+		resp, err := client.Get(baseURL + "/api/v1/jobs?limit=1&sort=postingDate")
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, strconv.Itoa(len(fakeJobs)), resp.Header.Get("X-Total-Count"))
+
+		var page []map[string]interface{}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&page))
+		require.Len(t, page, 1, "limit=1 must be applied by MongoDB")
+		assert.NotContains(t, page[0], "description", "the list omits the description field")
+
+		bad, err := client.Get(baseURL + "/api/v1/jobs?limit=501")
+		require.NoError(t, err)
+		_ = bad.Body.Close()
+		assert.Equal(t, http.StatusBadRequest, bad.StatusCode)
 	})
 
 	t.Run("Job Statistics", func(t *testing.T) {
