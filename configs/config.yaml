@@ -15,6 +15,10 @@ mongodb:
 processor:
   # ollama = local LLM (generic for all portals); openai = cloud LLM
   type: ollama  # override with PROCESSOR_TYPE
+  # Directory with job_extraction.txt, relative to the working directory (repo root
+  # locally, /app in the container). Override with PROCESSOR_PROMPT_DIR or
+  # JOBSCRAPER_PROMPT_PATH (set by Dockerfile, docker-compose and Kubernetes).
+  prompt_dir: prompts
 
 scrapers:
   jobsch:

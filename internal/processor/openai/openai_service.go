@@ -12,15 +12,26 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 )
 
+// promptName is the prompt file (without .txt) used for job extraction.
+const promptName = "job_extraction"
+
+// promptPlaceholder marks where the job posting goes in the prompt. It is replaced
+// literally (no fmt verbs), so a % in the prompt or the posting is harmless.
+const promptPlaceholder = "%s"
+
+// maxLoggedResponseRunes caps how much of an unusable LLM response is logged.
+const maxLoggedResponseRunes = 500
+
 type Processor struct {
-	client     HTTPClient
-	config     Config
-	promptRepo PromptRepository
-	jobParser  *parser.JobParser
+	client    HTTPClient
+	config    Config
+	prompt    string
+	jobParser *parser.JobParser
 }
 
 type HTTPClient interface {
@@ -48,7 +59,16 @@ type PromptRepository interface {
 	GetPrompt(name string) (string, error)
 }
 
-func NewProcessor(config Config, promptRepo PromptRepository) *Processor {
+// NewProcessor loads the extraction prompt once; it fails if the prompt is missing or
+// has no placeholder for the job posting.
+func NewProcessor(config Config, promptRepo PromptRepository) (*Processor, error) {
+	prompt, err := promptRepo.GetPrompt(promptName)
+	if err != nil {
+		return nil, fmt.Errorf("load prompt %q: %w", promptName, err)
+	}
+	if !strings.Contains(prompt, promptPlaceholder) {
+		return nil, fmt.Errorf("prompt %q has no %s placeholder for the job posting", promptName, promptPlaceholder)
+	}
 	timeout := config.Timeout
 	if timeout <= 0 {
 		timeout = 300 * time.Second
@@ -57,15 +77,16 @@ func NewProcessor(config Config, promptRepo PromptRepository) *Processor {
 		config.Provider = "openai"
 	}
 	return &Processor{
-		client:     &http.Client{Timeout: timeout},
-		config:     config,
-		promptRepo: promptRepo,
-		jobParser:  parser.NewJobParser(),
-	}
+		client:    &http.Client{Timeout: timeout},
+		config:    config,
+		prompt:    prompt,
+		jobParser: parser.NewJobParser(),
+	}, nil
 }
 
 func (p *Processor) Process(ctx context.Context, job models.Job) (models.Job, error) {
-	updatedJob, err := p.extractJobInfo(ctx, job.Description)
+	posting := buildLLMInput(job.Description)
+	updatedJob, err := p.extractJobInfo(ctx, posting.Input)
 	if err != nil {
 		return job, apperrors.NewProcessingError(
 			job.ID.Hex(),
@@ -76,6 +97,19 @@ func (p *Processor) Process(ctx context.Context, job models.Job) (models.Job, er
 
 	// Preserve the original URL and any other fields that should not be overwritten
 	updatedJob.URL = job.URL
+	// Dates from the source data are authoritative; the LLM only copies (or guesses) them.
+	if !posting.PostingDate.IsZero() {
+		updatedJob.PostingDate = posting.PostingDate
+	}
+	if !posting.ExpirationDate.IsZero() {
+		updatedJob.ExpirationDate = posting.ExpirationDate
+	}
+	if updatedJob.Company == "" {
+		updatedJob.Company = posting.Company
+	}
+	if updatedJob.Location == "" {
+		updatedJob.Location = posting.Location
+	}
 
 	log.Info().
 		Str("provider", p.config.Provider).
@@ -86,22 +120,12 @@ func (p *Processor) Process(ctx context.Context, job models.Job) (models.Job, er
 	return *updatedJob, nil
 }
 
-func (p *Processor) extractJobInfo(ctx context.Context, jobDescription string) (*models.Job, error) {
-	// Cap prompt size so local models stay responsive.
-	const maxDescriptionChars = 8000
-	if len(jobDescription) > maxDescriptionChars {
-		jobDescription = jobDescription[:maxDescriptionChars]
-	}
-
-	prompt, err := p.promptRepo.GetPrompt("job_extraction")
-	if err != nil {
-		return nil, apperrors.NewProcessingError("", "Failed to get prompt", err)
-	}
-
+// extractJobInfo sends the compact posting text (see buildLLMInput) to the LLM.
+func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models.Job, error) {
 	log.Debug().
 		Str("provider", p.config.Provider).
 		Str("model", p.config.Model).
-		Int("description_chars", len(jobDescription)).
+		Int("input_runes", utf8.RuneCountInString(posting)).
 		Msg("Sending job to LLM")
 
 	payload := map[string]interface{}{
@@ -109,7 +133,7 @@ func (p *Processor) extractJobInfo(ctx context.Context, jobDescription string) (
 		"messages": []map[string]string{
 			{
 				"role":    "user",
-				"content": fmt.Sprintf(prompt, jobDescription),
+				"content": strings.Replace(p.prompt, promptPlaceholder, posting, 1),
 			},
 		},
 		"temperature": p.config.Temperature,
@@ -182,35 +206,36 @@ func (p *Processor) extractJobInfo(ctx context.Context, jobDescription string) (
 		return nil, apperrors.NewProcessingError("", "LLM returned empty content (increase max_tokens or disable thinking)", fmt.Errorf("empty message content"))
 	}
 
-	jsonContent, err := extractJSONFromContent(content)
+	job, err := p.jobParser.ParseJob([]byte(extractJSONFromContent(content)))
 	if err != nil {
-		return nil, apperrors.NewProcessingError("", "Failed to extract JSON from LLM response", err)
+		p.logUnusableResponse(err, content)
+		return nil, apperrors.NewProcessingError("", "Failed to parse job information", err)
 	}
-
-	job, err := p.jobParser.ParseJob([]byte(jsonContent))
-	if err != nil {
-		log.Info().Msg("---------------------------------------------------------------------------------")
-		var prettyJSON bytes.Buffer
-		if indentErr := json.Indent(&prettyJSON, []byte(result.Choices[0].Message.Content), "", "    "); indentErr != nil {
-			log.Error().
-				Err(err).
-				Msgf("\n\n%s\n\n", result.Choices[0].Message.Content)
-		} else {
-			log.Error().
-				Err(err).
-				Msgf("\n\n%s\n\n", prettyJSON.String())
-		}
-		log.Info().Msg("---------------------------------------------------------------------------------")
+	if strings.TrimSpace(job.Title) == "" {
+		// The prompt asks the LLM to skip non-IT jobs; without a title the result is unusable.
+		err := fmt.Errorf("LLM result has no title (job skipped by the prompt or unusable)")
+		p.logUnusableResponse(err, content)
 		return nil, apperrors.NewProcessingError("", "Failed to parse job information", err)
 	}
 
 	return job, nil
 }
 
-func extractJSONFromContent(content string) (string, error) {
-	content = strings.TrimSpace(content)
-	content = strings.TrimPrefix(content, "```json")
-	content = strings.TrimPrefix(content, "```")
-	content = strings.TrimSuffix(content, "```")
-	return strings.TrimSpace(content), nil
+func (p *Processor) logUnusableResponse(err error, content string) {
+	log.Debug().
+		Err(err).
+		Str("provider", p.config.Provider).
+		Str("llm_response", truncateForLog(content, maxLoggedResponseRunes)).
+		Msg("Unusable LLM response")
+}
+
+// extractJSONFromContent returns the outermost {...} of the response, dropping code
+// fences or prose the model put around it.
+func extractJSONFromContent(content string) string {
+	start := strings.Index(content, "{")
+	end := strings.LastIndex(content, "}")
+	if start < 0 || end < start {
+		return strings.TrimSpace(content)
+	}
+	return content[start : end+1]
 }
