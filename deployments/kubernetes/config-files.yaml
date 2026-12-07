@@ -6,15 +6,17 @@ data:
   config.yaml: |
     api:
       port: 8080
+    # Env variables override any key (MONGODB_URI, OPENAI_API_KEY, ...); ${VAR} is not expanded.
     mongodb:
-      uri: ${MONGODB_URI}
-      database: ${MONGODB_DATABASE}
+      uri: mongodb://mongodb:27017
+      database: jobsdb
     scrapers:
       jobsch:
         base_url: https://www.jobs.ch/api/v1
-        api_key: ${SCRAPER_JOBSCH_API_KEY}
         default_pages: 5
         max_pages: 20
+        page_size: 20
+        query: software
         schedule: "0 */6 * * *"
     logging:
       level: "info"
@@ -23,8 +25,8 @@ data:
     processor:
       type: "openai"
     openai:
-      api_key: ${OPENAI_API_KEY}
-      api_url: ${OPENAI_API_URL}
+      api_key: ""
+      api_url: https://api.openai.com/v1/chat/completions
       model: gpt-4o-mini
       timeout: 300s
       temperature: 1

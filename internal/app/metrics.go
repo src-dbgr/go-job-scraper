@@ -50,9 +50,9 @@ func trackConnections(storage storage.Storage) {
 	}
 }
 
-// startPrometheusServer initiates the metrics server
+// startPrometheusServer initiates the metrics server. Port 0 picks a free port.
 func startPrometheusServer(port int) error {
-	server, err := setupServer(port)
+	server, port, err := setupServer(port)
 	if err != nil {
 		return err
 	}
@@ -65,12 +65,14 @@ func startPrometheusServer(port int) error {
 	return nil
 }
 
-func setupServer(port int) (*http.Server, error) {
+// setupServer starts serving metrics and returns the port actually bound.
+func setupServer(port int) (*http.Server, int, error) {
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to create listener for Prometheus metrics server")
-		return nil, err
+		return nil, 0, err
 	}
+	port = listener.Addr().(*net.TCPAddr).Port
 
 	server := &http.Server{
 		Handler: promhttp.Handler(),
@@ -85,7 +87,7 @@ func setupServer(port int) (*http.Server, error) {
 		}
 	}()
 
-	return server, nil
+	return server, port, nil
 }
 
 func runServerWithVerification(server *http.Server, port int) error {
