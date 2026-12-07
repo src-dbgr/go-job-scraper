@@ -55,7 +55,7 @@ func New(ctx context.Context) (*App, error) {
 	}
 
 	scrapers := initScrapers(cfg)
-	initMetrics(storage)
+	initMetrics(ctx, storage)
 
 	// Initialise the processor from the configuration
 	processor, err := initProcessor(cfg)

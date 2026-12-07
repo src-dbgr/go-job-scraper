@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -23,9 +24,11 @@ type goldenStorage struct {
 	storage.Storage
 	results   [][]bson.M
 	pipelines []mongo.Pipeline
+	ctxs      []context.Context
 }
 
-func (g *goldenStorage) AggregateJobs(_ context.Context, p mongo.Pipeline) ([]bson.M, error) {
+func (g *goldenStorage) AggregateJobs(ctx context.Context, p mongo.Pipeline) ([]bson.M, error) {
+	g.ctxs = append(g.ctxs, ctx)
 	g.pipelines = append(g.pipelines, p)
 	if len(g.results) == 0 {
 		return nil, nil
@@ -48,124 +51,124 @@ type goldenCase struct {
 
 func goldenCases() []goldenCase {
 	cases := []goldenCase{
-		{"top-job-categories", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetTopJobCategories()
+		{"top-job-categories", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetTopJobCategories(ctx)
 		}},
-		{"avg-experience-by-category", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetAvgExperienceByCategory()
+		{"avg-experience-by-category", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetAvgExperienceByCategory(ctx)
 		}},
-		{"remote-vs-onsite", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetRemoteVsOnsite()
+		{"remote-vs-onsite", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetRemoteVsOnsite(ctx)
 		}},
-		{"top-skills", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetTopSkills()
+		{"top-skills", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetTopSkills(ctx)
 		}},
-		{"top-optional-skills", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetTopOptionalSkills()
+		{"top-optional-skills", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetTopOptionalSkills(ctx)
 		}},
-		{"benefits-by-company-size", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetBenefitsByCompanySize()
+		{"benefits-by-company-size", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetBenefitsByCompanySize(ctx)
 		}},
-		{"avg-salary-by-education", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetAvgSalaryByEducation()
+		{"avg-salary-by-education", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetAvgSalaryByEducation(ctx)
 		}},
-		{"job-postings-trend", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetJobPostingsTrend()
+		{"job-postings-trend", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetJobPostingsTrend(ctx)
 		}},
-		{"languages-by-location", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetLanguagesByLocation()
+		{"languages-by-location", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetLanguagesByLocation(ctx)
 		}},
-		{"employment-types", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetEmploymentTypes()
+		{"employment-types", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetEmploymentTypes(ctx)
 		}},
-		{"remote-work-by-category", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetRemoteWorkByCategory()
+		{"remote-work-by-category", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetRemoteWorkByCategory(ctx)
 		}},
-		{"technology-trends", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetTechnologyTrends()
+		{"technology-trends", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetTechnologyTrends(ctx)
 		}},
-		{"job-requirements-by-location", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetJobRequirementsByLocation()
+		{"job-requirements-by-location", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetJobRequirementsByLocation(ctx)
 		}},
-		{"remote-vs-onsite-by-industry", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetRemoteVsOnsiteByIndustry()
+		{"remote-vs-onsite-by-industry", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetRemoteVsOnsiteByIndustry(ctx)
 		}},
-		{"job-categories-by-company-size", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetJobCategoriesByCompanySize()
+		{"job-categories-by-company-size", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetJobCategoriesByCompanySize(ctx)
 		}},
-		{"skills-by-experience-level", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetSkillsByExperienceLevel()
+		{"skills-by-experience-level", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetSkillsByExperienceLevel(ctx)
 		}},
-		{"companies-by-size", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetCompaniesBySize()
+		{"companies-by-size", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetCompaniesBySize(ctx)
 		}},
-		{"company-size-distribution", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetCompanySizeDistribution()
+		{"company-size-distribution", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetCompanySizeDistribution(ctx)
 		}},
-		{"job-postings-per-day", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetJobPostingsPerDay()
+		{"job-postings-per-day", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetJobPostingsPerDay(ctx)
 		}},
-		{"job-postings-per-month", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetJobPostingsPerMonth()
+		{"job-postings-per-month", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetJobPostingsPerMonth(ctx)
 		}},
-		{"job-postings-per-company", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetJobPostingsPerCompany()
+		{"job-postings-per-company", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetJobPostingsPerCompany(ctx)
 		}},
-		{"mustskills", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetMustSkillFrequencyPerDay("C++")
+		{"mustskills", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetMustSkillFrequencyPerDay(ctx, "C++")
 		}},
-		{"optionalskills", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetOptionalSkillFrequencyPerDay("go")
+		{"optionalskills", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetOptionalSkillFrequencyPerDay(ctx, "go")
 		}},
-		{"job-categories-counts", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetJobCategoryCounts()
+		{"job-categories-counts", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetJobCategoryCounts(ctx)
 		}},
 		{"location-count", [][]bson.M{{{"count": int32(7)}}}, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
 			return s.CountJobsByLocation(ctx, []string{"Zürich", "a.b"})
 		}},
 
-		{"dev-role-mix", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevRoleMix()
+		{"dev-role-mix", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevRoleMix(ctx)
 		}},
-		{"dev-top-skills", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevTopSkills()
+		{"dev-top-skills", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevTopSkills(ctx)
 		}},
-		{"dev-top-optional-skills", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevTopOptionalSkills()
+		{"dev-top-optional-skills", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevTopOptionalSkills(ctx)
 		}},
-		{"dev-remote-vs-onsite", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevRemoteVsOnsite()
+		{"dev-remote-vs-onsite", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevRemoteVsOnsite(ctx)
 		}},
-		{"dev-remote-by-role", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevRemoteByRole()
+		{"dev-remote-by-role", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevRemoteByRole(ctx)
 		}},
-		{"dev-postings-per-month", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevPostingsPerMonth()
+		{"dev-postings-per-month", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevPostingsPerMonth(ctx)
 		}},
-		{"dev-postings-per-day", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevPostingsPerDay()
+		{"dev-postings-per-day", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevPostingsPerDay(ctx)
 		}},
-		{"dev-employers", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevEmployers()
+		{"dev-employers", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevEmployers(ctx)
 		}},
-		{"dev-by-metro", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevJobsByMetro()
+		{"dev-by-metro", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevJobsByMetro(ctx)
 		}},
-		{"dev-languages-by-metro", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevLanguagesByMetro()
+		{"dev-languages-by-metro", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevLanguagesByMetro(ctx)
 		}},
-		{"dev-skills-by-metro", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevSkillsByMetro()
+		{"dev-skills-by-metro", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevSkillsByMetro(ctx)
 		}},
-		{"dev-mustskills", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevMustSkillFrequencyPerDay("Go")
+		{"dev-mustskills", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevMustSkillFrequencyPerDay(ctx, "Go")
 		}},
 
-		{"dev-skill-share-by-month", skillShareResult, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevSkillShareByMonth()
+		{"dev-skill-share-by-month", skillShareResult, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevSkillShareByMonth(ctx)
 		}},
-		{"dev-skill-share-go", skillShareResult, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevSkillShareForSkill(" Go ")
+		{"dev-skill-share-go", skillShareResult, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevSkillShareForSkill(ctx, " Go ")
 		}},
 		{"dev-skill-movers", [][]bson.M{
 			windowResult(100, map[string]int{"go": 10, "java": 30}),
@@ -184,32 +187,32 @@ func goldenCases() []goldenCase {
 				bson.M{"_id": bson.M{"month": "2024-01", "category": "BACKEND_DEVELOPER"}, "count": int32(7)},
 				bson.M{"_id": bson.M{"month": "2024-03", "category": "QA_ENGINEER"}, "count": int32(2)},
 			},
-		}}}, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevRoleShareByMonth()
+		}}}, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevRoleShareByMonth(ctx)
 		}},
 		{"dev-remote-share-by-month", [][]bson.M{{
 			{"_id": bson.M{"month": "2024-02", "remote": true}, "count": int32(3)},
 			{"_id": bson.M{"month": "2024-02", "remote": false}, "count": int64(5)},
 			{"_id": bson.M{"month": "2024-01", "remote": nil}, "count": 2.0},
 			{"_id": bson.M{"month": "2024-01", "remote": true}, "count": int32(1)},
-		}}, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevRemoteShareByMonth()
+		}}, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevRemoteShareByMonth(ctx)
 		}},
 		{"dev-contract-share-by-month", [][]bson.M{{
 			{"_id": "2024-01", "total": int32(9), "contract": int32(2)},
 			{"_id": "2024-02", "total": int32(0), "contract": int32(0)},
-		}}, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevContractShareByMonth()
+		}}, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevContractShareByMonth(ctx)
 		}},
-		{"dev-cohort-invalid", passthrough, func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-			return s.GetDevCohortRemote("nobody")
+		{"dev-cohort-invalid", passthrough, func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+			return s.GetDevCohortRemote(ctx, "nobody")
 		}},
 	}
 
 	cohortCalls := []struct {
 		name    string
 		results [][]bson.M
-		call    func(s *JobStatisticsService, cohort string) ([]bson.M, error)
+		call    func(s *JobStatisticsService, ctx context.Context, cohort string) ([]bson.M, error)
 	}{
 		{"top-skills", passthrough, (*JobStatisticsService).GetDevCohortTopSkills},
 		{"remote", passthrough, (*JobStatisticsService).GetDevCohortRemote},
@@ -231,8 +234,8 @@ func goldenCases() []goldenCase {
 			cases = append(cases, goldenCase{
 				name:    "dev-cohort-" + cohort + "-" + c.name,
 				results: c.results,
-				call: func(_ context.Context, s *JobStatisticsService) (interface{}, error) {
-					return c.call(s, cohort)
+				call: func(ctx context.Context, s *JobStatisticsService) (interface{}, error) {
+					return c.call(s, ctx, cohort)
 				},
 			})
 		}
@@ -317,6 +320,27 @@ func TestStatsPipelinesGolden(t *testing.T) {
 			}
 			if string(got) != string(want) {
 				t.Fatalf("%s differs from the golden file\n got: %s\nwant: %s", tc.name, got, want)
+			}
+		})
+	}
+}
+
+// TestStatsQueriesUseCallerContext checks that every stats query runs on the caller's
+// ctx (cancelled with it) and with a timeout of its own.
+func TestStatsQueriesUseCallerContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, tc := range goldenCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &goldenStorage{results: tc.results}
+			_, _ = tc.call(ctx, NewJobStatisticsService(st))
+			for i, qctx := range st.ctxs {
+				if !errors.Is(qctx.Err(), context.Canceled) {
+					t.Fatalf("query %d does not run on the caller's ctx (Err = %v)", i, qctx.Err())
+				}
+				if _, ok := qctx.Deadline(); !ok {
+					t.Fatalf("query %d has no timeout", i)
+				}
 			}
 		})
 	}

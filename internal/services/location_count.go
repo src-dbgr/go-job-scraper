@@ -27,6 +27,8 @@ func (s *JobStatisticsService) CountJobsByLocation(ctx context.Context, terms []
 	if len(terms) == 0 {
 		return 0, nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
 	results, err := s.storage.AggregateJobs(ctx, locationCountPipeline(terms))
 	if err != nil {
 		return 0, err
