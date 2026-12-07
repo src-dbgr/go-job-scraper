@@ -5,12 +5,32 @@
         {
           "$match": {
             "optionalSkills": {
-              "$regex": {
-                "$regularExpression": {
-                  "pattern": "^go$",
-                  "options": "i"
+              "$in": [
+                {
+                  "$regularExpression": {
+                    "pattern": "^Go$",
+                    "options": "i"
+                  }
+                },
+                {
+                  "$regularExpression": {
+                    "pattern": "^go lang$",
+                    "options": "i"
+                  }
+                },
+                {
+                  "$regularExpression": {
+                    "pattern": "^go-lang$",
+                    "options": "i"
+                  }
+                },
+                {
+                  "$regularExpression": {
+                    "pattern": "^golang$",
+                    "options": "i"
+                  }
                 }
-              }
+              ]
             }
           }
         },

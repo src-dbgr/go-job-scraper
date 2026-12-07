@@ -5,12 +5,26 @@
         {
           "$match": {
             "mustSkills": {
-              "$regex": {
-                "$regularExpression": {
-                  "pattern": "^C\\+\\+$",
-                  "options": "i"
+              "$in": [
+                {
+                  "$regularExpression": {
+                    "pattern": "^C\\+\\+$",
+                    "options": "i"
+                  }
+                },
+                {
+                  "$regularExpression": {
+                    "pattern": "^c plus plus$",
+                    "options": "i"
+                  }
+                },
+                {
+                  "$regularExpression": {
+                    "pattern": "^cpp$",
+                    "options": "i"
+                  }
                 }
-              }
+              ]
             }
           }
         },

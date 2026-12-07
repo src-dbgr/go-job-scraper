@@ -86,11 +86,11 @@ func (s *JobStatsService) GetOptionalSkillFrequencyPerDay(ctx context.Context, s
 	return s.skillFrequencyPerDay(ctx, skill, "optionalSkills")
 }
 
-// skillFrequencyPerDay counts per day the jobs whose skillField holds skill (exact,
-// case-insensitive).
+// skillFrequencyPerDay counts per day the jobs whose skillField holds skill or a synonym
+// (exact, case-insensitive; see skillMatch).
 func (s *JobStatsService) skillFrequencyPerDay(ctx context.Context, skill, skillField string) ([]bson.M, error) {
 	pipeline := mongo.Pipeline{
-		{{Key: "$match", Value: bson.D{{Key: skillField, Value: bson.D{{Key: "$regex", Value: exactMatchRegex(skill)}}}}}},
+		{{Key: "$match", Value: bson.D{{Key: skillField, Value: skillMatch(skill)}}}},
 		groupCount(postingDateString(dayFormat)),
 		{{Key: "$project", Value: bson.D{
 			{Key: "_id", Value: 0},

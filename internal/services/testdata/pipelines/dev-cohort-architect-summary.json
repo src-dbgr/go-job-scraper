@@ -34,7 +34,7 @@
                 "$match": {
                   "employmentType": {
                     "$regularExpression": {
-                      "pattern": "contract|freelance|contractor|befristet",
+                      "pattern": "contract|freelance|contractor|befristet|temporary",
                       "options": "i"
                     }
                   }

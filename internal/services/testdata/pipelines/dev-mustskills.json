@@ -29,12 +29,32 @@
               ]
             },
             "mustSkills": {
-              "$regex": {
-                "$regularExpression": {
-                  "pattern": "^Go$",
-                  "options": "i"
+              "$in": [
+                {
+                  "$regularExpression": {
+                    "pattern": "^Go$",
+                    "options": "i"
+                  }
+                },
+                {
+                  "$regularExpression": {
+                    "pattern": "^go lang$",
+                    "options": "i"
+                  }
+                },
+                {
+                  "$regularExpression": {
+                    "pattern": "^go-lang$",
+                    "options": "i"
+                  }
+                },
+                {
+                  "$regularExpression": {
+                    "pattern": "^golang$",
+                    "options": "i"
+                  }
                 }
-              }
+              ]
             },
             "postingDate": {
               "$ne": null

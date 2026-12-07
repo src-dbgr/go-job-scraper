@@ -76,8 +76,9 @@ func (s *JobStatsService) GetLanguagesByLocation(ctx context.Context) ([]bson.M,
 }
 
 func (s *JobStatsService) GetEmploymentTypes(ctx context.Context) ([]bson.M, error) {
+	// Case-insensitive: older jobs hold "Full-time", normalised ones "full-time".
 	pipeline := mongo.Pipeline{
-		groupCount("$employmentType"),
+		groupCount(bson.D{{Key: "$toLower", Value: "$employmentType"}}),
 		sortDesc("count"),
 	}
 	return s.aggregate(ctx, queryTimeout, pipeline)

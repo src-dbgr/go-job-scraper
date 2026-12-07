@@ -629,6 +629,13 @@ func TestJobScraper(t *testing.T) {
 		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/mustskills/nosuchskill", &empty))
 		assert.JSONEq(t, "[]", string(empty))
 
+		// A synonym finds the canonical skill (and older data under the synonym): golang -> Go.
+		var bySynonym, byCanonical json.RawMessage
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/mustskills/golang", &bySynonym))
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/mustskills/Go", &byCanonical))
+		assert.NotEqual(t, "[]", string(byCanonical))
+		assert.JSONEq(t, string(byCanonical), string(bySynonym))
+
 		// The fixtures are from 2024: the default windows (last 6 months) hold no job.
 		var movers []map[string]interface{}
 		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/dev/skill-movers", &movers))
