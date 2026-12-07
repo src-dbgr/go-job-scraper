@@ -2,7 +2,10 @@ package services
 
 import (
 	"context"
+	"fmt"
+	"job-scraper/internal/lease"
 	"job-scraper/internal/metrics/domains"
+	"job-scraper/internal/storage"
 	"sort"
 	"strings"
 	"time"
@@ -13,19 +16,46 @@ import (
 // beginRun registers a run of key and returns its context, which ends when ctx or the
 // base context ends (then carrying the base context's cause, ErrShuttingDown after
 // Shutdown) or after runTimeout, and its counters, which Statuses shows while the run is
-// going on. It fails with ErrShuttingDown after Shutdown and with ErrAlreadyRunning
-// while key runs. The returned func must be called with the run's outcome when the run
+// going on. It fails with ErrShuttingDown after Shutdown, with ErrAlreadyRunning while
+// key runs and with ErrMaintenanceRunning during maintenance (checked in this order).
+// The run holds its scrape lease until the returned func is called. The returned func must be called with the run's outcome when the run
 // is over; it records the outcome as the key's last status.
 func (s *ScraperService) beginRun(ctx context.Context, key string, pages int) (context.Context, *runCounters, func(*ScrapingResult, error), error) {
+	// Reserve key (counted in s.runs, so Shutdown waits for the setup too), then take
+	// the run's lease and look for the maintenance lock outside the mutex (both talk to
+	// MongoDB). The lease comes first: reprocess checks for leases after taking its
+	// lock, so the two cannot both start.
+	if err := s.reserve(key); err != nil {
+		return nil, nil, nil, err
+	}
+	started := false
+	defer func() {
+		if !started {
+			s.mu.Lock()
+			delete(s.starting, key)
+			s.mu.Unlock()
+			s.runs.Done()
+		}
+	}()
+	releaseLease := s.takeLease(ctx, key)
+	maintenanceErr := s.checkMaintenance(ctx)
+
 	s.mu.Lock()
+	var err error
+	switch {
+	case s.closing || s.base.Err() != nil: // base ends on SIGINT/SIGTERM before Shutdown sets closing
+		err = ErrShuttingDown
+	case maintenanceErr != nil:
+		err = maintenanceErr
+	}
+	if err != nil {
+		s.mu.Unlock()
+		releaseLease()
+		return nil, nil, nil, err
+	}
 	defer s.mu.Unlock()
-	// base ends on SIGINT/SIGTERM before Shutdown sets closing.
-	if s.closing || s.base.Err() != nil {
-		return nil, nil, nil, ErrShuttingDown
-	}
-	if _, busy := s.running[key]; busy {
-		return nil, nil, nil, ErrAlreadyRunning
-	}
+	delete(s.starting, key)
+	started = true
 	counters := &runCounters{
 		key:           key,
 		threshold:     s.failureThreshold,
@@ -35,7 +65,6 @@ func (s *ScraperService) beginRun(ctx context.Context, key string, pages int) (c
 	s.running[key] = counters
 	status := RunStatus{Name: key, Status: StatusRunning, Pages: pages, StartedAt: time.Now().UTC()}
 	s.last[key] = status
-	s.runs.Add(1)
 
 	runCtx, cancel := context.WithCancelCause(ctx)
 	stop := context.AfterFunc(s.base, func() { cancel(context.Cause(s.base)) })
@@ -67,12 +96,68 @@ func (s *ScraperService) beginRun(ctx context.Context, key string, pages int) (c
 		duration := finished.Sub(status.StartedAt)
 		domains.ScraperRunDuration.WithLabelValues(key, statusLabel(status.Status)).Observe(duration.Seconds())
 		logRunFinished(status, duration)
+		releaseLease()
 		s.mu.Lock()
 		delete(s.running, key)
 		s.last[key] = status
 		s.mu.Unlock()
 		s.runs.Done()
 	}, nil
+}
+
+// reserve marks key as starting and counts it in s.runs; it fails with ErrShuttingDown
+// after Shutdown and with ErrAlreadyRunning while key runs or starts.
+func (s *ScraperService) reserve(key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing || s.base.Err() != nil {
+		return ErrShuttingDown
+	}
+	if _, busy := s.running[key]; busy || s.starting[key] {
+		return ErrAlreadyRunning
+	}
+	s.starting[key] = true
+	s.runs.Add(1)
+	return nil
+}
+
+// lockCheckTimeout bounds the lock calls before a run.
+const lockCheckTimeout = 3 * time.Second
+
+// takeLease takes the lease of a run of key and returns the func that gives it back.
+// Fail-open: without the lease (locks unreachable, held elsewhere) the run starts
+// anyway; a lease not taken or lost is taken again every heartbeat (lease.Keep).
+func (s *ScraperService) takeLease(ctx context.Context, key string) func() {
+	if s.locks == nil {
+		return func() {}
+	}
+	held, release := lease.Keep(ctx, s.locks, storage.ScrapeLockPrefix+key, lease.Owner("scrape "+key),
+		lease.TTL, lease.Heartbeat)
+	if !held {
+		log.Warn().Str("scraper", key).Msg("Could not take the scrape lease; starting the run anyway")
+	}
+	return release
+}
+
+// checkMaintenance returns ErrMaintenanceRunning (with the lock's owner and expiry)
+// while a maintenance command holds the lock. A failed lookup is logged and lets the
+// run start: the lock only protects the LLM from overload.
+func (s *ScraperService) checkMaintenance(ctx context.Context) error {
+	if s.locks == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, lockCheckTimeout)
+	defer cancel()
+	locks, err := s.locks.ActiveLocks(ctx, storage.MaintenanceLockID)
+	if err != nil {
+		log.Warn().Err(err).Msg("Could not read the maintenance lock; starting the run anyway")
+		return nil
+	}
+	if len(locks) > 0 {
+		return fmt.Errorf("%w (%s, lock expires %s unless renewed)", ErrMaintenanceRunning,
+			locks[0].Owner, locks[0].ExpiresAt.UTC().Format(time.RFC3339))
+	}
+	return nil
 }
 
 // statusLabel is the status label of jobscraper_scraper_run_duration_seconds for a run

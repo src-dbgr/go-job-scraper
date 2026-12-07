@@ -63,6 +63,25 @@ Read these before you update an existing installation.
 
 ### Added
 
+- The source data of every job a scrape inserts (the JobCloud detail JSON as fetched) is
+  kept in the new collection `job_sources` (unique `url`, `source`, `fetchedAt`, `hash`),
+  so jobs can be processed again without the portal. Job documents and `/jobs` are
+  unchanged.
+- Command `job-scraper normalize [--dry-run] [--limit N]`: applies the current skill,
+  language, benefit, category and employment type normalization to stored jobs, also old
+  ones without source data.
+- Command `job-scraper reprocess [--dry-run | --preview] [--allow-empty] [--limit N]
+  [--since DATE] [--scraper NAME]`: runs stored source data through the configured LLM
+  again and writes the changed fields the processor derives (keeps `_id`, `url`, `link`
+  and other fields; empty results do not replace stored values unless `--allow-empty`);
+  `--preview` shows the changes without writing; stops cleanly on Ctrl-C. Back up with
+  `mongodump` before either command; with Ollama, reprocess takes about jobs × 30 s. See
+  README, "Reworking stored jobs". Without a command the binary starts the server as
+  before; an unknown command exits with 2.
+- Scrapes and `reprocess` exclude each other through leases in the new collection
+  `locks` (TTL index): while `reprocess` runs, scheduled scrapes are skipped and
+  `POST /api/v1/scrape/{scraper}` returns 409; while a scrape runs, `reprocess` refuses to
+  start. A lease of a crashed process expires after 2 minutes.
 - `ollama.keep_alive` (default `30m`, env `JOBSCRAPER_OLLAMA_KEEP_ALIVE`) keeps the model
   loaded between jobs; reasoning is disabled via `reasoning_effort: "none"`.
 - `ollama.concurrency` / `openai.concurrency`: a limit of LLM requests in flight, shared by

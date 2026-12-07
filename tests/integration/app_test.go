@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,11 +19,15 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"job-scraper/internal/app"
+	"job-scraper/internal/lease"
+	"job-scraper/internal/maintenance"
 	"job-scraper/internal/models"
+	"job-scraper/internal/storage/mongodb"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -185,6 +190,31 @@ type fakeUpstream struct {
 
 	mu         sync.Mutex
 	unexpected []string
+	// replies replaces the LLM answer for a company (see setLLMReply).
+	replies map[string]string
+
+	portalRequests atomic.Int64 // search and detail requests
+	llmRequests    atomic.Int64
+}
+
+// setLLMReply makes the fake LLM answer reply for postings of company from now on, as a
+// new model or prompt would.
+func (f *fakeUpstream) setLLMReply(company, reply string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.replies == nil {
+		f.replies = map[string]string{}
+	}
+	f.replies[company] = reply
+}
+
+func (f *fakeUpstream) llmReply(j fakeJob) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r, ok := f.replies[j.company]; ok {
+		return r
+	}
+	return j.llmReply
 }
 
 func (f *fakeUpstream) recordUnexpected(r *http.Request) {
@@ -206,6 +236,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 
 	// Search: page 1 lists all fake jobs, later pages are empty (end of results).
 	mux.HandleFunc("/api/v1/public/search", func(w http.ResponseWriter, r *http.Request) {
+		f.portalRequests.Add(1)
 		docs := []map[string]interface{}{}
 		if r.URL.Query().Get("page") == "1" {
 			for _, j := range portalJobs() {
@@ -217,6 +248,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 
 	// Job detail by ID.
 	mux.HandleFunc("/api/v1/public/search/job/", func(w http.ResponseWriter, r *http.Request) {
+		f.portalRequests.Add(1)
 		id := path.Base(r.URL.Path)
 		for _, j := range portalJobs() {
 			if j.id == id {
@@ -230,6 +262,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 
 	// OpenAI-compatible chat completions; the answer is chosen by the company in the prompt.
 	mux.HandleFunc("/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		f.llmRequests.Add(1)
 		var body struct {
 			Messages []struct {
 				Content string `json:"content"`
@@ -249,7 +282,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 			if strings.Contains(prompt, j.company) {
 				writeJSON(w, map[string]interface{}{
 					"choices": []map[string]interface{}{
-						{"message": map[string]interface{}{"content": j.llmReply}},
+						{"message": map[string]interface{}{"content": f.llmReply(j)}},
 					},
 				})
 				return
@@ -305,7 +338,7 @@ func startMongo(ctx context.Context, t *testing.T) string {
 	t.Helper()
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "mongo:6.0",
+			Image:        "mongo:7",
 			ExposedPorts: []string{"27017/tcp"},
 			WaitingFor:   wait.ForLog("Waiting for connections").WithStartupTimeout(2 * time.Minute),
 		},
@@ -519,6 +552,65 @@ func TestJobScraper(t *testing.T) {
 		assert.Empty(t, upstream.unexpectedRequests(), "fake upstream got unexpected requests")
 	})
 
+	t.Run("Job Sources", func(t *testing.T) {
+		// Every saved job keeps its scraped detail data in job_sources (not in jobs), so
+		// that it can be reprocessed without the portal; skipped and failed jobs do not.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+
+		cur, err := mc.Database("jobsdb_test").Collection("job_sources").Find(ctx, bson.D{})
+		require.NoError(t, err)
+		var sources []models.JobSource
+		require.NoError(t, cur.All(ctx, &sources))
+		require.Len(t, sources, len(fakeJobs), "one source record per saved job")
+
+		byID := map[string]fakeJob{}
+		for _, j := range fakeJobs {
+			byID[j.id] = j
+		}
+		for _, src := range sources {
+			id := path.Base(src.URL)
+			fj, ok := byID[id]
+			require.True(t, ok, "source for unsaved job %s", src.URL)
+			want, err := json.Marshal(fj.detail)
+			require.NoError(t, err)
+			assert.JSONEq(t, string(want), src.Data, "source data of %s is the portal's detail JSON", id)
+			assert.Equal(t, "jobsch", src.Source)
+			assert.Equal(t, upstream.URL+"/de/stellenangebote/detail/"+id+"/", src.Link)
+			assert.Len(t, src.Hash, 64)
+			assert.WithinDuration(t, time.Now(), src.FetchedAt, time.Minute)
+		}
+
+		idx, err := mc.Database("jobsdb_test").Collection("job_sources").Indexes().ListSpecifications(ctx)
+		require.NoError(t, err)
+		unique := false
+		for _, spec := range idx {
+			if spec.Name == "uniq_url" && spec.Unique != nil && *spec.Unique {
+				unique = true
+			}
+		}
+		assert.True(t, unique, "job_sources has a unique index on url")
+
+		// A record fetched again replaces the old one in full, even fields now empty.
+		store, err := mongodb.NewClient(ctx, mongoURI, "jobsdb_test")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close(context.Background()) })
+		url := upstream.URL + "/upsert-test"
+		require.NoError(t, store.SaveJobSource(ctx, models.JobSource{URL: url, Link: "https://example.test/old", Source: "jobsch", Data: "old"}))
+		require.NoError(t, store.SaveJobSource(ctx, models.JobSource{URL: url, Source: "jobsch", Data: "new"}))
+		var doc bson.M
+		coll := mc.Database("jobsdb_test").Collection("job_sources")
+		require.NoError(t, coll.FindOne(ctx, bson.M{"url": url}).Decode(&doc))
+		assert.Equal(t, "new", doc["data"])
+		assert.NotContains(t, doc, "link", "an empty link replaces the old one")
+		n, err := coll.CountDocuments(ctx, bson.M{"url": url})
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), n)
+		_, err = coll.DeleteOne(ctx, bson.M{"url": url})
+		require.NoError(t, err)
+	})
+
 	t.Run("Job List Pagination", func(t *testing.T) {
 		resp, err := client.Get(baseURL + "/api/v1/jobs?limit=1&sort=postingDate")
 		require.NoError(t, err)
@@ -610,6 +702,75 @@ func TestJobScraper(t *testing.T) {
 		}
 	})
 
+	t.Run("Normalize Command", func(t *testing.T) {
+		// An old job (no source data, skills as an older model wrote them) is normalized
+		// in place; the jobs stored by the scrape are normalized already.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		jobs := mc.Database("jobsdb_test").Collection("jobs")
+		res, err := jobs.InsertOne(ctx, bson.M{
+			"title":          "Legacy Engineer",
+			"company":        "Old Data AG",
+			"url":            upstream.URL + "/legacy-1",
+			"link":           "https://example.test/legacy-1",
+			"mustSkills":     []string{"golang", "Deutsch"},
+			"optionalSkills": []string{"GO", "k8s"},
+			"languages":      []string{"English"},
+			"benefits":       []string{"Gym", "gym"},
+			"jobCategories":  []string{"SOFTWARE_DEVELOPER"},
+			"employmentType": "Vollzeit",
+			"remote":         true,
+			"postingDate":    time.Date(2024, 10, 22, 0, 0, 0, 0, time.UTC),
+		})
+		require.NoError(t, err)
+		// Without languages: the update condition must match a missing field.
+		noLangs, err := jobs.InsertOne(ctx, bson.M{
+			"title":       "Legacy Analyst",
+			"url":         upstream.URL + "/legacy-2",
+			"mustSkills":  []string{"SQL", "Deutsch"},
+			"postingDate": time.Date(2024, 10, 22, 0, 0, 0, 0, time.UTC),
+		})
+		require.NoError(t, err)
+		before := bson.M{}
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": res.InsertedID}).Decode(&before))
+
+		var out strings.Builder
+		require.NoError(t, app.RunNormalize(ctx, maintenance.NormalizeOptions{DryRun: true, Examples: 5}, &out))
+		t.Logf("dry run:\n%s", out.String())
+		assert.Contains(t, out.String(), "2 would change")
+		after := bson.M{}
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": res.InsertedID}).Decode(&after))
+		assert.Equal(t, before, after, "a dry run writes nothing")
+
+		out.Reset()
+		require.NoError(t, app.RunNormalize(ctx, maintenance.NormalizeOptions{}, &out))
+		assert.Contains(t, out.String(), "2 changed, 2 updated, 0 changed concurrently, 0 failed")
+		var got models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": res.InsertedID}).Decode(&got))
+		assert.Equal(t, []string{"Go"}, got.MustSkills)
+		assert.Equal(t, []string{"Kubernetes"}, got.OptionalSkills)
+		assert.ElementsMatch(t, []string{"English", "German"}, got.Languages)
+		assert.Equal(t, []string{"Gym"}, got.Benefits)
+		assert.Equal(t, "full-time", got.EmploymentType)
+		assert.Equal(t, "Legacy Engineer", got.Title)
+		assert.Equal(t, "https://example.test/legacy-1", got.Link)
+		assert.Empty(t, got.WorkModel, "workModel is not guessed")
+		assert.True(t, got.Remote)
+
+		var analyst models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": noLangs.InsertedID}).Decode(&analyst))
+		assert.Equal(t, []string{"SQL"}, analyst.MustSkills)
+		assert.Equal(t, []string{"German"}, analyst.Languages)
+
+		out.Reset()
+		require.NoError(t, app.RunNormalize(ctx, maintenance.NormalizeOptions{}, &out))
+		assert.Contains(t, out.String(), "0 changed", "normalize is idempotent")
+
+		_, err = jobs.DeleteMany(ctx, bson.M{"_id": bson.M{"$in": bson.A{res.InsertedID, noLangs.InsertedID}}})
+		require.NoError(t, err)
+	})
+
 	t.Run("API Responses", func(t *testing.T) {
 		resp, err := client.Get(baseURL + "/api/v1/jobs/doesnotexist")
 		require.NoError(t, err)
@@ -647,5 +808,160 @@ func TestJobScraper(t *testing.T) {
 			assert.Equal(t, "unknown", m["direction"], "empty early window: %v", m)
 			assert.Equal(t, true, m["lowConfidence"])
 		}
+	})
+	t.Run("Reprocess Command", func(t *testing.T) {
+		// Last subtest: it changes the skills of a stored job.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		jobs := mc.Database("jobsdb_test").Collection("jobs")
+		var before models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"company": "Tech Corp"}).Decode(&before))
+		// A field outside models.Job (set by hand or a later version) must survive.
+		_, err = jobs.UpdateOne(ctx, bson.M{"_id": before.ID}, bson.M{"$set": bson.M{"reviewNote": "keep me"}})
+		require.NoError(t, err)
+
+		var out strings.Builder
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{DryRun: true}, &out))
+		assert.Contains(t, out.String(), fmt.Sprintf(": %d jobs", len(fakeJobs)), "dry run counts the jobs with source data")
+		out.Reset()
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{DryRun: true, Scraper: "jobup"}, &out))
+		assert.Contains(t, out.String(), ": 0 jobs")
+
+		// A new model answers differently for Tech Corp.
+		upstream.setLLMReply("Tech Corp", `{
+			"title": "Staff Software Engineer",
+			"company": "Tech Corp",
+			"description": "Reprocessed description",
+			"location": "Zürich",
+			"employmentType": "Vollzeit",
+			"isActive": true,
+			"jobCategories": ["SOFTWARE_DEVELOPER"],
+			"mustSkills": ["Rust", "golang"],
+			"optionalSkills": [],
+			"yearsOfExperience": 8,
+			"benefits": [],
+			"companySize": 0,
+			"workModel": "Hybrid",
+			"languages": ["English"]
+		}`)
+		portalBefore, llmBefore := upstream.portalRequests.Load(), upstream.llmRequests.Load()
+
+		out.Reset()
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{Since: time.Now().Add(time.Hour)}, &out))
+		assert.Contains(t, out.String(), "0 selected", "--since in the future selects nothing")
+		assert.Equal(t, llmBefore, upstream.llmRequests.Load())
+
+		// A preview calls the LLM but writes nothing.
+		out.Reset()
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{Preview: true}, &out))
+		t.Logf("preview:\n%s", out.String())
+		assert.Contains(t, out.String(), `title: "Software Engineer" -> "Staff Software Engineer"`)
+		assert.Contains(t, out.String(), fmt.Sprintf("%d selected, 1 would update", len(fakeJobs)))
+		var unchanged models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": before.ID}).Decode(&unchanged))
+		assert.Equal(t, before.Title, unchanged.Title, "the preview wrote nothing")
+		llmBefore = upstream.llmRequests.Load()
+
+		out.Reset()
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{Limit: 1}, &out))
+		assert.Contains(t, out.String(), "1 selected, ")
+		assert.Equal(t, llmBefore+1, upstream.llmRequests.Load(), "--limit 1 sends one job to the LLM")
+
+		out.Reset()
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{Scraper: "jobsch"}, &out))
+		assert.Contains(t, out.String(), fmt.Sprintf("%d selected, ", len(fakeJobs)))
+		assert.Contains(t, out.String(), "0 not relevant, 0 missing, 0 failed, 0 not done")
+		assert.Equal(t, portalBefore, upstream.portalRequests.Load(), "reprocess does not contact the portal")
+
+		var after models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": before.ID}).Decode(&after))
+		assert.Equal(t, before.URL, after.URL)
+		assert.Equal(t, before.Link, after.Link)
+		assert.Equal(t, "Staff Software Engineer", after.Title)
+		assert.Equal(t, "Reprocessed description", after.Description)
+		assert.Equal(t, []string{"Rust", "Go"}, after.MustSkills, "the new result is normalized")
+		assert.Equal(t, "full-time", after.EmploymentType)
+		assert.Equal(t, "hybrid", after.WorkModel)
+		assert.Equal(t, 8, after.YearsOfExperience)
+		assert.Equal(t, "Software Engineer", after.SourceTitle, "source facts come from the stored detail data")
+		assert.Equal(t, before.CompanySize, after.CompanySize, "an empty result (0) keeps the stored value")
+		assert.Equal(t, before.OptionalSkills, after.OptionalSkills, "an empty list keeps the stored one")
+		var raw bson.M
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": before.ID}).Decode(&raw))
+		assert.Equal(t, "keep me", raw["reviewNote"], "fields outside the allowlist stay")
+		n, err := jobs.CountDocuments(ctx, bson.M{"url": before.URL})
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), n, "the job is updated, not duplicated")
+		assert.Empty(t, upstream.unexpectedRequests())
+	})
+	t.Run("Maintenance Lock", func(t *testing.T) {
+		store, err := mongodb.NewClient(ctx, mongoURI, "jobsdb_test")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close(context.Background()) })
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		locks := mc.Database("jobsdb_test").Collection("locks")
+
+		// The scrape run of the earlier subtests gave its lease back.
+		n, err := locks.CountDocuments(ctx, bson.M{"_id": bson.M{"$regex": "^scrape:"}})
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), n, "no scrape lease after the run ended")
+
+		// While a scrape run holds its lease, reprocess is refused and names the scraper.
+		ok, _, err := store.AcquireLock(ctx, "scrape:jobup", "scrape jobup elsewhere", time.Minute)
+		require.NoError(t, err)
+		require.True(t, ok)
+		err = app.RunReprocess(ctx, maintenance.ReprocessOptions{Limit: 1}, io.Discard)
+		require.ErrorIs(t, err, lease.ErrLocked)
+		assert.Contains(t, err.Error(), "scrape running for jobup")
+		require.NoError(t, store.ReleaseLock(ctx, "scrape:jobup", "scrape jobup elsewhere"))
+		n, err = locks.CountDocuments(ctx, bson.M{"_id": "maintenance"})
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), n, "the refused reprocess gave the maintenance lock back")
+
+		// Another reprocess holds the lock.
+		ok, _, err = store.AcquireLock(ctx, "maintenance", "other reprocess", time.Minute)
+		require.NoError(t, err)
+		require.True(t, ok)
+
+		err = app.RunReprocess(ctx, maintenance.ReprocessOptions{Limit: 1}, io.Discard)
+		require.ErrorIs(t, err, lease.ErrLocked, "a second reprocess is refused")
+		assert.Contains(t, err.Error(), "other reprocess")
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{DryRun: true}, io.Discard),
+			"a dry run needs no lock")
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/v1/scrape/jobsch?pages=1", nil)
+		require.NoError(t, err)
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		var apiErr struct{ Error string }
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&apiErr))
+		require.NoError(t, resp.Body.Close())
+		assert.Equal(t, http.StatusConflict, resp.StatusCode, "no scrape run during maintenance")
+		assert.Contains(t, apiErr.Error, "maintenance")
+
+		// The holder crashed: once its lock has expired, the next reprocess takes it over
+		// and gives it back when done.
+		_, err = locks.UpdateOne(ctx, bson.M{"_id": "maintenance"},
+			bson.M{"$set": bson.M{"expiresAt": time.Now().Add(-time.Second)}})
+		require.NoError(t, err)
+		var out strings.Builder
+		require.NoError(t, app.RunReprocess(ctx, maintenance.ReprocessOptions{Limit: 1}, &out))
+		assert.Contains(t, out.String(), "1 selected")
+		n, err = locks.CountDocuments(ctx, bson.M{})
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), n, "the lock is released after the run")
+
+		idx, err := locks.Indexes().ListSpecifications(ctx)
+		require.NoError(t, err)
+		ttl := false
+		for _, spec := range idx {
+			if spec.ExpireAfterSeconds != nil && *spec.ExpireAfterSeconds == 0 {
+				ttl = true
+			}
+		}
+		assert.True(t, ttl, "locks has a TTL index on expiresAt")
 	})
 }
