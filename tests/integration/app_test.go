@@ -538,4 +538,36 @@ func TestJobScraper(t *testing.T) {
 			assert.NoError(t, getJSON(client, baseURL+"/api/v1/stats/"+path, nil), path)
 		}
 	})
+
+	t.Run("API Responses", func(t *testing.T) {
+		resp, err := client.Get(baseURL + "/api/v1/jobs/doesnotexist")
+		require.NoError(t, err)
+		var apiErr struct{ Error, Code string }
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&apiErr))
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+		assert.Equal(t, "VALIDATION_ERROR", apiErr.Code)
+
+		resp, err = client.Get(baseURL + "/api/v1/jobs/000000000000000000000000")
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+
+		var empty json.RawMessage
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/mustskills/nosuchskill", &empty))
+		assert.JSONEq(t, "[]", string(empty))
+
+		// The fixtures are from 2024: the default windows (last 6 months) hold no job.
+		var movers []map[string]interface{}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/dev/skill-movers", &movers))
+		assert.Empty(t, movers)
+		require.NoError(t, getJSON(client,
+			baseURL+"/api/v1/stats/dev/skill-movers?fromA=2024-01-01&toA=2024-10-01&fromB=2024-10-01&toB=2024-11-01", &movers))
+		require.NotEmpty(t, movers)
+		for _, m := range movers {
+			assert.Equal(t, "unknown", m["direction"], "empty early window: %v", m)
+			assert.Equal(t, true, m["lowConfidence"])
+		}
+	})
 }

@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"job-scraper/internal/api/middleware"
 	"job-scraper/internal/config"
@@ -22,6 +23,7 @@ type API struct {
 	processor       processor.JobProcessor
 	scraperService  *services.ScraperService
 	jobStatsService *services.JobStatisticsService
+	now             func() time.Time // clock for date windows; replaced in tests
 }
 
 // Options configures the API beyond its dependencies.
@@ -51,6 +53,7 @@ func NewAPI(
 		processor:       processor,
 		scraperService:  scraperService,
 		jobStatsService: jobStatsService,
+		now:             time.Now,
 	}
 	api.setupRoutes()
 	return api
@@ -59,12 +62,15 @@ func NewAPI(
 func (a *API) setupRoutes() {
 
 	a.router.Use(middleware.ErrorHandler)
+	setJSONFallbacks(a.router)
 
 	// State-changing routes belong on v1Router: only there does requireToken apply.
 	// The root router carries read-only routes such as /health.
 
 	// Create a subrouter for v1
 	v1Router := a.router.PathPrefix("/api/v1").Subrouter()
+	// The subrouter needs its own fallbacks, else it answers with plain-text 404s.
+	setJSONFallbacks(v1Router)
 
 	// Middleware that sets the api version and metrics
 	v1Router.Use(func(next http.Handler) http.Handler {
@@ -145,6 +151,16 @@ func (a *API) setupRoutes() {
 
 	a.router.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		respondJSON(w, map[string]string{"status": "healthy"})
+	})
+}
+
+// setJSONFallbacks makes unknown paths and wrong methods answer with a JSON error.
+func setJSONFallbacks(r *mux.Router) {
+	r.NotFoundHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		respondError(w, "not found", http.StatusNotFound)
+	})
+	r.MethodNotAllowedHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		respondError(w, "method not allowed", http.StatusMethodNotAllowed)
 	})
 }
 

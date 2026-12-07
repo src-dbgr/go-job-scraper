@@ -18,13 +18,13 @@ const (
 func (a *API) getLocationCount(w http.ResponseWriter, r *http.Request) {
 	terms := r.URL.Query()["q"]
 	if len(terms) == 0 || len(terms) > maxLocationTerms {
-		http.Error(w, fmt.Sprintf("give 1 to %d q parameters", maxLocationTerms), http.StatusBadRequest)
+		respondError(w, fmt.Sprintf("give 1 to %d q parameters", maxLocationTerms), http.StatusBadRequest)
 		return
 	}
 	for i, term := range terms {
 		term = strings.TrimSpace(term)
 		if term == "" || len(term) > maxLocationTermLen {
-			http.Error(w, fmt.Sprintf("q must be 1 to %d characters", maxLocationTermLen), http.StatusBadRequest)
+			respondError(w, fmt.Sprintf("q must be 1 to %d characters", maxLocationTermLen), http.StatusBadRequest)
 			return
 		}
 		terms[i] = term
@@ -33,7 +33,7 @@ func (a *API) getLocationCount(w http.ResponseWriter, r *http.Request) {
 	count, err := a.jobStatsService.CountJobsByLocation(r.Context(), terms)
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to count jobs by location")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	respondJSON(w, map[string]int64{"count": count})

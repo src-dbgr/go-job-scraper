@@ -13,6 +13,9 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 )
 
+// ErrInvalidSizeType is returned for a size type other than small, medium or large.
+var ErrInvalidSizeType = errors.New("invalid size type: use small, medium or large")
+
 type JobStatisticsService struct {
 	storage storage.Storage
 }
@@ -398,7 +401,7 @@ func (s *JobStatisticsService) GetCompaniesBySizeAndType(sizeType string) ([]bso
 	case "large":
 		sizeCriteria = bson.D{{Key: "$gt", Value: 250}}
 	default:
-		return nil, errors.New("invalid size type")
+		return nil, ErrInvalidSizeType
 	}
 
 	pipeline := mongo.Pipeline{

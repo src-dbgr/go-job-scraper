@@ -11,7 +11,7 @@ func (a *API) getDevRoleMix(w http.ResponseWriter, r *http.Request) {
 	result, err := a.jobStatsService.GetDevRoleMix()
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to get dev role mix")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	respondJSON(w, result)
@@ -21,7 +21,7 @@ func (a *API) getDevTopSkills(w http.ResponseWriter, r *http.Request) {
 	result, err := a.jobStatsService.GetDevTopSkills()
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to get dev top skills")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	respondJSON(w, result)
@@ -31,7 +31,7 @@ func (a *API) getDevTopOptionalSkills(w http.ResponseWriter, r *http.Request) {
 	result, err := a.jobStatsService.GetDevTopOptionalSkills()
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to get dev top optional skills")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	respondJSON(w, result)
@@ -41,7 +41,7 @@ func (a *API) getDevRemoteVsOnsite(w http.ResponseWriter, r *http.Request) {
 	result, err := a.jobStatsService.GetDevRemoteVsOnsite()
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to get dev remote vs onsite")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	respondJSON(w, result)
@@ -51,7 +51,7 @@ func (a *API) getDevRemoteByRole(w http.ResponseWriter, r *http.Request) {
 	result, err := a.jobStatsService.GetDevRemoteByRole()
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to get dev remote by role")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	respondJSON(w, result)
@@ -61,7 +61,7 @@ func (a *API) getDevPostingsPerMonth(w http.ResponseWriter, r *http.Request) {
 	result, err := a.jobStatsService.GetDevPostingsPerMonth()
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to get dev postings per month")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	respondJSON(w, result)
@@ -71,7 +71,7 @@ func (a *API) getDevPostingsPerDay(w http.ResponseWriter, r *http.Request) {
 	result, err := a.jobStatsService.GetDevPostingsPerDay()
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to get dev postings per day")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	respondJSON(w, result)
@@ -81,7 +81,7 @@ func (a *API) getDevEmployers(w http.ResponseWriter, r *http.Request) {
 	result, err := a.jobStatsService.GetDevEmployers()
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to get dev employers")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	respondJSON(w, result)
@@ -91,7 +91,7 @@ func (a *API) getDevJobsByMetro(w http.ResponseWriter, r *http.Request) {
 	result, err := a.jobStatsService.GetDevJobsByMetro()
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to get dev jobs by metro")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	respondJSON(w, result)
@@ -101,7 +101,7 @@ func (a *API) getDevLanguagesByMetro(w http.ResponseWriter, r *http.Request) {
 	result, err := a.jobStatsService.GetDevLanguagesByMetro()
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to get dev languages by metro")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	respondJSON(w, result)
@@ -111,7 +111,7 @@ func (a *API) getDevSkillsByMetro(w http.ResponseWriter, r *http.Request) {
 	result, err := a.jobStatsService.GetDevSkillsByMetro()
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to get dev skills by metro")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	respondJSON(w, result)
@@ -122,7 +122,7 @@ func (a *API) getDevMustSkillFrequencyPerDay(w http.ResponseWriter, r *http.Requ
 	result, err := a.jobStatsService.GetDevMustSkillFrequencyPerDay(skill)
 	if err != nil {
 		log.Error().Err(err).Str("skill", skill).Msg("Failed to get dev must skill frequency")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	respondJSON(w, result)

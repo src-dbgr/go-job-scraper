@@ -27,13 +27,13 @@ func (a *API) handleScrape(w http.ResponseWriter, r *http.Request) {
 	s, ok := a.scrapers[name]
 	cfg := a.scraperConfigs[name]
 	if !ok || cfg == nil {
-		http.Error(w, fmt.Sprintf("scraper %q not found", name), http.StatusNotFound)
+		respondError(w, fmt.Sprintf("scraper %q not found", name), http.StatusNotFound)
 		return
 	}
 
 	pages, err := parsePages(r.URL.Query().Get("pages"), cfg)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		respondError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
@@ -42,15 +42,15 @@ func (a *API) handleScrape(w http.ResponseWriter, r *http.Request) {
 	wait, err := a.scraperService.StartScraping(context.WithoutCancel(r.Context()), name, s, pages)
 	switch {
 	case errors.Is(err, services.ErrAlreadyRunning):
-		http.Error(w, fmt.Sprintf("scraper %q is already running", name), http.StatusConflict)
+		respondError(w, fmt.Sprintf("scraper %q is already running", name), http.StatusConflict)
 		return
 	case errors.Is(err, services.ErrShuttingDown):
 		w.Header().Set("Retry-After", shutdownRetryAfter)
-		http.Error(w, "service is shutting down", http.StatusServiceUnavailable)
+		respondError(w, "service is shutting down", http.StatusServiceUnavailable)
 		return
 	case err != nil:
 		log.Error().Err(err).Str("scraper", name).Msg("Failed to start scraper")
-		http.Error(w, "failed to start scraper", http.StatusInternalServerError)
+		respondError(w, "failed to start scraper", http.StatusInternalServerError)
 		return
 	}
 	log.Info().Str("scraper", name).Int("pages", pages).Msg("Started scraper via API")

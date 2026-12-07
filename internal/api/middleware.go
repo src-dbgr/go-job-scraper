@@ -38,7 +38,7 @@ func requireToken(token string) mux.MiddlewareFunc {
 			gotSum := sha256.Sum256([]byte(got))
 			if !ok || subtle.ConstantTimeCompare(gotSum[:], want[:]) != 1 {
 				w.Header().Set("WWW-Authenticate", `Bearer realm="job-scraper"`)
-				http.Error(w, "missing or invalid bearer token", http.StatusUnauthorized)
+				respondError(w, "missing or invalid bearer token", http.StatusUnauthorized)
 				return
 			}
 			next.ServeHTTP(w, r)

@@ -99,15 +99,19 @@ func TestGetJobUrlsRoute(t *testing.T) {
 }
 
 func TestGetJobByIDRoute(t *testing.T) {
-	st := &fakeStorage{jobs: map[string]models.Job{"abc": {}}}
+	const known, unknown = "64b7f0c2a1b2c3d4e5f60718", "64b7f0c2a1b2c3d4e5f60719"
+	st := &fakeStorage{jobs: map[string]models.Job{known: {}}}
 	a := newTestAPI(st)
 
 	for _, tc := range []struct {
-		id   string
-		want int
+		id       string
+		want     int
+		wantCode string
 	}{
-		{"abc", http.StatusOK},
-		{"missing", http.StatusNotFound},
+		{known, http.StatusOK, ""},
+		{unknown, http.StatusNotFound, "NOT_FOUND"},
+		{"doesnotexist", http.StatusBadRequest, "VALIDATION_ERROR"},
+		{"123", http.StatusBadRequest, "VALIDATION_ERROR"},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/"+tc.id, nil)
 		rec := httptest.NewRecorder()
@@ -115,9 +119,18 @@ func TestGetJobByIDRoute(t *testing.T) {
 		if rec.Code != tc.want {
 			t.Errorf("GET /jobs/%s: status = %d, want %d", tc.id, rec.Code, tc.want)
 		}
+		if tc.wantCode != "" {
+			if got := decodeError(t, rec); got.Code != tc.wantCode {
+				t.Errorf("GET /jobs/%s: code = %q, want %q", tc.id, got.Code, tc.wantCode)
+			}
+		}
 	}
 	if st.urlsCalls != 0 {
 		t.Fatalf("GetExistingURLs unexpectedly called")
+	}
+	// An invalid ID never reaches the storage.
+	if len(st.lookedUp) != 2 {
+		t.Fatalf("GetJobByID called with %v, want only the two valid IDs", st.lookedUp)
 	}
 }
 

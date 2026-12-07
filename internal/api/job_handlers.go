@@ -13,6 +13,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/rs/zerolog/log"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // Page bounds of GET /api/v1/jobs. They are part of the API contract (README), not
@@ -29,14 +30,14 @@ const (
 func (a *API) getJobs(w http.ResponseWriter, r *http.Request) {
 	opts, err := parseJobListOptions(r.URL.Query())
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		respondError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
 	jobs, total, err := a.storage.ListJobs(r.Context(), opts)
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to list jobs")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	if jobs == nil {
@@ -115,16 +116,20 @@ func (a *API) getJobByID(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	vars := mux.Vars(r)
 	id := vars["id"]
+	if _, err := primitive.ObjectIDFromHex(id); err != nil {
+		respondError(w, "invalid job id: want a 24-character hex ObjectID", http.StatusBadRequest)
+		return
+	}
 
 	job, err := a.storage.GetJobByID(ctx, id)
 	if err != nil {
 		var notFoundErr *apperrors.NotFoundError
 		if errors.As(err, &notFoundErr) {
-			http.Error(w, err.Error(), http.StatusNotFound)
+			respondError(w, notFoundErr.Message, http.StatusNotFound)
 			return
 		}
 		log.Error().Err(err).Str("id", id).Msg("Failed to get job")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 
@@ -137,7 +142,7 @@ func (a *API) getJobUrls(w http.ResponseWriter, r *http.Request) {
 	urls, err := a.storage.GetExistingURLs(ctx)
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to get job URLs")
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		respondError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 
