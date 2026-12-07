@@ -71,10 +71,10 @@ func (m *memStore) GetJobByURL(_ context.Context, url string) (*models.Job, erro
 	return nil, nil
 }
 
-func (m *memStore) UpdateJobFields(ctx context.Context, id primitive.ObjectID, set bson.D) error {
+func (m *memStore) UpdateJobFields(ctx context.Context, id primitive.ObjectID, match, set bson.D) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.memJobs.UpdateJobFields(ctx, id, set)
+	return m.memJobs.UpdateJobFields(ctx, id, match, set)
 }
 
 func (m *memStore) job(url string) models.Job {

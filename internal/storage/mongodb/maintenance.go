@@ -51,17 +51,16 @@ func (c *Client) ForEachJob(ctx context.Context, limit int64, fields []string, f
 	return cursor.Err()
 }
 
-// UpdateJobFields sets the fields in set on the job with id and leaves the rest of the
-// document alone.
-func (c *Client) UpdateJobFields(ctx context.Context, id primitive.ObjectID, set bson.D) error {
-	res, err := c.db.Collection(jobsCollection).UpdateOne(ctx, bson.D{{Key: "_id", Value: id}}, bson.D{{Key: "$set", Value: set}})
+// UpdateJobFields sets the fields in set on the job with id, if the job also matches
+// match (extra filter conditions, nil = none), and leaves the rest of the document
+// alone. matched is false if no such job is stored (any more).
+func (c *Client) UpdateJobFields(ctx context.Context, id primitive.ObjectID, match, set bson.D) (matched bool, err error) {
+	filter := append(bson.D{{Key: "_id", Value: id}}, match...)
+	res, err := c.db.Collection(jobsCollection).UpdateOne(ctx, filter, bson.D{{Key: "$set", Value: set}})
 	if err != nil {
-		return apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to update job", err)
+		return false, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to update job", err)
 	}
-	if res.MatchedCount == 0 {
-		return apperrors.NewNotFoundError("Job", id.Hex())
-	}
-	return nil
+	return res.MatchedCount > 0, nil
 }
 
 // GetJobByURL returns the job stored under url, or nil if there is none.

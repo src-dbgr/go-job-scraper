@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -22,6 +23,8 @@ type memJobs struct {
 	jobs    []models.Job
 	updates map[primitive.ObjectID]bson.D
 	failFor primitive.ObjectID // UpdateJobFields fails for this job
+	// beforeUpdate runs at the start of UpdateJobFields, e.g. to change a job meanwhile.
+	beforeUpdate func(m *memJobs)
 }
 
 func (m *memJobs) ForEachJob(ctx context.Context, limit int64, _ []string, fn func(models.Job) error) error {
@@ -39,25 +42,52 @@ func (m *memJobs) ForEachJob(ctx context.Context, limit int64, _ []string, fn fu
 	return nil
 }
 
-func (m *memJobs) UpdateJobFields(_ context.Context, id primitive.ObjectID, set bson.D) error {
+func (m *memJobs) UpdateJobFields(_ context.Context, id primitive.ObjectID, match, set bson.D) (bool, error) {
+	if m.beforeUpdate != nil {
+		m.beforeUpdate(m)
+	}
 	if id == m.failFor {
-		return errors.New("write conflict")
+		return false, errors.New("write conflict")
 	}
-	if m.updates == nil {
-		m.updates = map[primitive.ObjectID]bson.D{}
-	}
-	m.updates[id] = append(m.updates[id], set...)
 	for i := range m.jobs {
-		if m.jobs[i].ID == id {
-			applySet(&m.jobs[i], set)
-			return nil
+		if m.jobs[i].ID != id || !matches(m.jobs[i], match) {
+			continue
 		}
+		if m.updates == nil {
+			m.updates = map[primitive.ObjectID]bson.D{}
+		}
+		m.updates[id] = append(m.updates[id], set...)
+		applySet(&m.jobs[i], set)
+		return true, nil
 	}
-	return errors.New("no such job")
+	return false, nil
 }
 
-// applySet writes set into job through BSON, like $set on the stored document.
-func applySet(job *models.Job, set bson.D) {
+// matches evaluates match on job like MongoDB for the conditions Normalize uses:
+// equality and {$in: [...]}.
+func matches(job models.Job, match bson.D) bool {
+	doc := toDoc(job)
+	for _, e := range match {
+		got := doc[e.Key]
+		if cond, ok := e.Value.(bson.D); ok && len(cond) == 1 && cond[0].Key == "$in" {
+			found := false
+			for _, want := range cond[0].Value.(bson.A) {
+				found = found || sameBSON(got, want)
+			}
+			if !found {
+				return false
+			}
+			continue
+		}
+		if !sameBSON(got, e.Value) {
+			return false
+		}
+	}
+	return true
+}
+
+// toDoc returns job as a stored document.
+func toDoc(job models.Job) bson.M {
 	raw, err := bson.Marshal(job)
 	if err != nil {
 		panic(err)
@@ -66,10 +96,33 @@ func applySet(job *models.Job, set bson.D) {
 	if err := bson.Unmarshal(raw, &doc); err != nil {
 		panic(err)
 	}
+	return doc
+}
+
+// sameBSON compares a stored value with a Go value by their BSON form.
+func sameBSON(stored, want any) bool {
+	return reflect.DeepEqual(toDoc2(stored), toDoc2(want))
+}
+
+func toDoc2(v any) any {
+	raw, err := bson.Marshal(bson.M{"v": v})
+	if err != nil {
+		panic(err)
+	}
+	var doc bson.M
+	if err := bson.Unmarshal(raw, &doc); err != nil {
+		panic(err)
+	}
+	return doc["v"]
+}
+
+// applySet writes set into job through BSON, like $set on the stored document.
+func applySet(job *models.Job, set bson.D) {
+	doc := toDoc(*job)
 	for _, e := range set {
 		doc[e.Key] = e.Value
 	}
-	raw, err = bson.Marshal(doc)
+	raw, err := bson.Marshal(doc)
 	if err != nil {
 		panic(err)
 	}
@@ -195,7 +248,7 @@ func TestNormalizeRespectsLimitAndCountsFailures(t *testing.T) {
 	store := &memJobs{jobs: []models.Job{a, b, oldJob()}, failFor: a.ID}
 
 	res, err := Normalize(context.Background(), store, NormalizeOptions{Limit: 2}, &bytes.Buffer{})
-	require.NoError(t, err)
+	require.ErrorIs(t, err, ErrJobsFailed, "a failed job makes the command fail")
 	assert.Equal(t, int64(2), res.Scanned)
 	assert.Equal(t, int64(1), res.Failed)
 	assert.Equal(t, int64(1), res.Updated)
@@ -211,4 +264,23 @@ func TestNormalizeStopsOnCancel(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.Empty(t, store.updates)
 	assert.True(t, strings.HasPrefix(out.String(), "normalize:"), "the summary is printed anyway")
+}
+
+func TestNormalizeSkipsJobsChangedConcurrently(t *testing.T) {
+	a, b := oldJob(), oldJob()
+	b.Languages = nil // an empty before value: matched as missing, null or []
+	store := &memJobs{jobs: []models.Job{a, b}}
+	store.beforeUpdate = func(m *memJobs) {
+		m.beforeUpdate = nil
+		m.jobs[0].MustSkills = []string{"Rust"} // someone else wrote job a meanwhile
+	}
+	var out bytes.Buffer
+
+	res, err := Normalize(context.Background(), store, NormalizeOptions{}, &out)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), res.Concurrent)
+	assert.Equal(t, int64(1), res.Updated)
+	assert.Equal(t, []string{"Rust"}, store.jobs[0].MustSkills, "the concurrent write wins")
+	assert.Equal(t, []string{"Go", "Java", "Kotlin"}, store.jobs[1].MustSkills)
+	assert.Contains(t, out.String(), "1 changed concurrently")
 }

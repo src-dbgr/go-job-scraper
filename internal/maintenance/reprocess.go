@@ -27,7 +27,7 @@ type ReprocessStore interface {
 	// GetJobSource and GetJobByURL return nil, nil if nothing is stored under url.
 	GetJobSource(ctx context.Context, url string) (*models.JobSource, error)
 	GetJobByURL(ctx context.Context, url string) (*models.Job, error)
-	UpdateJobFields(ctx context.Context, id primitive.ObjectID, set bson.D) error
+	UpdateJobFields(ctx context.Context, id primitive.ObjectID, match, set bson.D) (matched bool, err error)
 }
 
 // ReprocessOptions configure Reprocess.
@@ -47,7 +47,7 @@ type ReprocessResult struct {
 	NotDone    int64 // not processed because the run was interrupted
 }
 
-// ErrJobsFailed is returned by Reprocess when at least one job failed.
+// ErrJobsFailed is returned by Normalize and Reprocess when at least one job failed.
 var ErrJobsFailed = errors.New("some jobs failed")
 
 // concurrencyLimiter is implemented by processors that limit their requests in flight.
@@ -210,8 +210,13 @@ func reprocessOne(ctx context.Context, store ReprocessStore, proc processor.JobP
 	if err != nil {
 		return failed(err, "Failed to reprocess job")
 	}
-	if err := store.UpdateJobFields(ctx, job.ID, structuredFields(result)); err != nil {
+	matched, err := store.UpdateJobFields(ctx, job.ID, nil, structuredFields(result))
+	if err != nil {
 		return failed(err, "Failed to update reprocessed job")
+	}
+	if !matched {
+		log.Warn().Str("job_url", url).Msg("Job deleted meanwhile, skipping")
+		return outcomeSkipped
 	}
 	log.Info().Str("job_url", url).Str("job_title", result.Title).Msg("Reprocessed job")
 	return outcomeOK
