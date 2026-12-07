@@ -63,7 +63,7 @@ func New(ctx context.Context) (*App, error) {
 		return fail(apperrors.NewBaseError(apperrors.ErrCodeProcessing, "Failed to initialize processor", err))
 	}
 
-	scraperService := services.NewScraperService(ctx, storage, processor)
+	scraperService := services.NewScraperService(ctx, storage, processor, cfg.ScrapeRunTimeout)
 
 	sched, err := initScheduler(ctx, scraperService, scrapers, cfg)
 	if err != nil {
@@ -72,7 +72,10 @@ func New(ctx context.Context) (*App, error) {
 
 	jobStatsService := services.NewJobStatisticsService(storage)
 
-	apiHandler := api.NewAPI(scrapers, storage, processor, scraperService, jobStatsService)
+	apiHandler := api.NewAPI(scrapers, storage, processor, scraperService, jobStatsService, api.Options{
+		Token:          cfg.API.Token,
+		ScraperConfigs: cfg.Scrapers,
+	})
 
 	return &App{
 		cfg:            cfg,
@@ -144,6 +147,10 @@ func (a *App) Run(ctx context.Context) error {
 func (a *App) startAPIServer(ctx context.Context) error {
 	addr := fmt.Sprintf(":%d", a.cfg.API.Port)
 	log.Info().Msgf("Starting API server on port %d", a.cfg.API.Port)
+	if exposedWithoutToken(addr, a.cfg.API.Token) {
+		log.Warn().Str("addr", addr).
+			Msg("API listens beyond localhost without api.token (API_TOKEN): anyone who reaches the port can trigger scrapes")
+	}
 
 	// First check if port is available
 	listener, err := net.Listen("tcp", addr)
@@ -174,6 +181,23 @@ func (a *App) startAPIServer(ctx context.Context) error {
 
 	log.Info().Msgf("Started API server on port %d", a.cfg.API.Port)
 	return nil
+}
+
+// exposedWithoutToken reports whether a server on addr is reachable from other hosts
+// (not bound to a loopback address) while no API token is set.
+func exposedWithoutToken(addr, token string) bool {
+	if token != "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return true
+	}
+	if host == "localhost" {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip == nil || !ip.IsLoopback()
 }
 
 // verifyAPIServer checks that the API server answers on its health endpoint.

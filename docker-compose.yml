@@ -16,6 +16,7 @@ services:
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - OPENAI_API_URL=${OPENAI_API_URL:-}
       - API_PORT=8080
+      - API_TOKEN=${API_TOKEN:-}
       - PROMETHEUS_PORT=2112
       - JOBSCRAPER_IN_CONTAINER=true
       - JOBSCRAPER_PROMPT_PATH=/app/prompts

@@ -1,8 +1,6 @@
 package api
 
-// ScraperStatus repräsentiert den Status eines laufenden Scrapers
-type ScraperStatus struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	Jobs   int    `json:"jobs"`
-}
+import "job-scraper/internal/services"
+
+// ScraperStatus is the state of the last run of a scraper, scheduled or API-triggered.
+type ScraperStatus = services.RunStatus

@@ -39,6 +39,13 @@ spec:
             secretKeyRef:
               name: app-secrets
               key: OPENAI_API_KEY
+        # Bearer token for POST endpoints. Required (fail-closed): the API is reachable
+        # through the ingress, so the pod does not start without the Secret key.
+        - name: API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: app-secrets
+              key: API_TOKEN
         envFrom:
         - configMapRef:
             name: app-config

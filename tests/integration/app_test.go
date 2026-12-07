@@ -296,6 +296,7 @@ mongodb:
   database: jobsdb_test
 processor:
   type: openai
+scrape_run_timeout: 1m
 scrapers:
   jobsch:
     base_url: %[3]q
@@ -321,6 +322,8 @@ openai:
 
 	t.Setenv("JOBSCRAPER_CONFIG_PATH", dir)
 	t.Setenv("API_PORT", fmt.Sprint(apiPort))
+	t.Setenv("API_TOKEN", "") // the API stays open in this test
+	t.Setenv("SCRAPE_RUN_TIMEOUT", "")
 	t.Setenv("MONGODB_URI", mongoURI)
 	t.Setenv("MONGODB_DATABASE", "jobsdb_test")
 	t.Setenv("PROCESSOR_TYPE", "openai")
@@ -407,17 +410,29 @@ func TestJobScraper(t *testing.T) {
 		resp.Body.Close()
 		require.Equal(t, http.StatusAccepted, resp.StatusCode, "scraping request should be accepted")
 
-		var jobs []models.Job
+		// The run ends in the background; its final status stays on the status endpoint.
 		eventually(t, 30*time.Second, 200*time.Millisecond, func() error {
-			jobs = nil
-			if err := getJSON(client, baseURL+"/api/v1/jobs", &jobs); err != nil {
+			var statuses []struct {
+				Name, Status, Error string
+				Jobs                int
+			}
+			if err := getJSON(client, baseURL+"/api/v1/scrapers/status", &statuses); err != nil {
 				return err
 			}
-			if len(jobs) < len(fakeJobs) {
-				return fmt.Errorf("got %d of %d jobs", len(jobs), len(fakeJobs))
+			for _, st := range statuses {
+				if st.Name != "jobsch" {
+					continue
+				}
+				if st.Status == "Completed" && st.Jobs == len(fakeJobs) {
+					return nil
+				}
+				return fmt.Errorf("jobsch status %q with %d jobs (error %q)", st.Status, st.Jobs, st.Error)
 			}
-			return nil
+			return fmt.Errorf("no status for jobsch in %+v", statuses)
 		})
+
+		var jobs []models.Job
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/jobs", &jobs))
 
 		require.Len(t, jobs, len(fakeJobs), "every fake posting should be stored exactly once")
 		for _, job := range jobs {
