@@ -21,6 +21,18 @@ type ScraperConfig struct {
 	MaxPages     int    `mapstructure:"max_pages"`
 	Query        string `mapstructure:"query"`     // search term; empty = all listed jobs
 	PageSize     int    `mapstructure:"page_size"` // search hits per page
+	// RequestDelay is the minimum gap between two HTTP requests of this scraper; 0 = none.
+	RequestDelay time.Duration `mapstructure:"request_delay"`
+}
+
+// HTTPClientConfig configures the outbound HTTP client shared by all scrapers
+// (internal/httpx). Zero values fall back to the httpx defaults.
+type HTTPClientConfig struct {
+	Timeout       time.Duration // per attempt
+	UserAgent     string        // "{version}" is replaced by the build version
+	MaxAttempts   int           // total attempts for 429/502/503/504 and network errors
+	BackoffBase   time.Duration // first retry backoff; doubles per retry, with jitter
+	MaxRetryAfter time.Duration // cap for a server's Retry-After
 }
 
 type Config struct {
@@ -31,8 +43,9 @@ type Config struct {
 		URI      string
 		Database string
 	}
-	Scrapers  map[string]*ScraperConfig
-	Processor struct {
+	Scrapers   map[string]*ScraperConfig
+	HTTPClient HTTPClientConfig
+	Processor  struct {
 		Type string // "openai", "ollama", etc.
 	}
 	OpenAI struct {
@@ -126,6 +139,18 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("prometheus.port must be between 0 and 65535, got %d", config.Prometheus.Port)
 	}
 
+	config.HTTPClient = HTTPClientConfig{
+		Timeout:       v.GetDuration("http_client.timeout"),
+		UserAgent:     v.GetString("http_client.user_agent"),
+		MaxAttempts:   v.GetInt("http_client.max_attempts"),
+		BackoffBase:   v.GetDuration("http_client.backoff_base"),
+		MaxRetryAfter: v.GetDuration("http_client.max_retry_after"),
+	}
+	if config.HTTPClient.Timeout < 0 || config.HTTPClient.MaxAttempts < 0 ||
+		config.HTTPClient.BackoffBase < 0 || config.HTTPClient.MaxRetryAfter < 0 {
+		return nil, fmt.Errorf("http_client values must not be negative: %+v", config.HTTPClient)
+	}
+
 	config.Scrapers = make(map[string]*ScraperConfig)
 	for name := range v.GetStringMap("scrapers") {
 		cfg, err := loadScraper(v, name)
@@ -149,6 +174,7 @@ func loadScraper(v *viper.Viper, name string) (*ScraperConfig, error) {
 		MaxPages:     v.GetInt(key("max_pages")),
 		Query:        v.GetString(key("query")),
 		PageSize:     v.GetInt(key("page_size")),
+		RequestDelay: v.GetDuration(key("request_delay")),
 	}
 
 	if cfg.BaseURL == "" {
@@ -168,6 +194,9 @@ func loadScraper(v *viper.Viper, name string) (*ScraperConfig, error) {
 	}
 	if cfg.PageSize < 0 {
 		return nil, fmt.Errorf("%s must not be negative", key("page_size"))
+	}
+	if cfg.RequestDelay < 0 {
+		return nil, fmt.Errorf("%s must not be negative", key("request_delay"))
 	}
 
 	return cfg, nil

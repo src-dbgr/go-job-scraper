@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"job-scraper/internal/httpx"
 	"job-scraper/internal/models"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -82,4 +85,35 @@ func TestJobsChScraper_Scrape(t *testing.T) {
 	// Verify that the expectations were met
 	mockClient.AssertExpectations(t)
 	mockFetcher.AssertExpectations(t)
+}
+
+// Search and detail requests both go through the shared httpx client.
+func TestJobsChScraperSendsUserAgentOnSearchAndDetail(t *testing.T) {
+	var mu sync.Mutex
+	agents := map[string]string{}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		agents[r.URL.Path] = r.Header.Get("User-Agent")
+		mu.Unlock()
+		if strings.HasPrefix(r.URL.Path, "/public/search/job/") {
+			_, _ = w.Write([]byte(`{"title":"Go Dev"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"documents": [{"job_id": "123"}]}`))
+	}))
+	defer ts.Close()
+
+	client := httpx.New(httpx.Options{UserAgent: "job-scraper/test"})
+	s := NewJobsChScraper(Config{
+		BaseURL:    ts.URL,
+		MaxPages:   1,
+		JobFetcher: NewJobsChFetcher(client, ts.URL),
+		Client:     client,
+	})
+
+	jobs, err := s.Scrape(context.Background())
+	assert.NoError(t, err)
+	assert.Len(t, jobs, 1)
+	assert.Equal(t, "job-scraper/test", agents["/public/search"])
+	assert.Equal(t, "job-scraper/test", agents["/public/search/job/123"])
 }

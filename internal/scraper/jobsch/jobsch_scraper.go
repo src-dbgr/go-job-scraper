@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"io"
 	"job-scraper/internal/apperrors"
+	"job-scraper/internal/httpx"
 	"job-scraper/internal/models"
 	"net/http"
 	"net/url"
-	"time"
 
 	"github.com/rs/zerolog/log"
 )
@@ -40,6 +40,9 @@ type Config struct {
 	Query       string // search term; empty = all currently listed jobs (newest first)
 	DisplayName string
 	JobFetcher  JobFetcher
+	// Client sends the search requests; share it with the JobFetcher so the scraper's
+	// request delay covers both. Nil = an httpx client with default settings.
+	Client HTTPClient
 }
 
 func NewJobsChScraper(config Config) *JobsChScraper {
@@ -51,8 +54,12 @@ func NewJobsChScraper(config Config) *JobsChScraper {
 	if pageSize <= 0 {
 		pageSize = 20
 	}
+	client := config.Client
+	if client == nil {
+		client = httpx.New(httpx.Options{Name: displayName})
+	}
 	return &JobsChScraper{
-		client:      &http.Client{Timeout: 15 * time.Second},
+		client:      client,
 		baseURL:     config.BaseURL,
 		maxPages:    config.MaxPages,
 		pageSize:    pageSize,
