@@ -1,0 +1,215 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "salaryCurrency": "CHF",
+            "salaryPeriod": {
+              "$in": [
+                "year",
+                "month"
+              ]
+            },
+            "salaryMin": {
+              "$gt": {
+                "$numberInt": "0"
+              }
+            },
+            "salaryMax": {
+              "$gt": {
+                "$numberInt": "0"
+              }
+            },
+            "jobCategories": "SOFTWARE_DEVELOPER",
+            "yearsOfExperience": {
+              "$gte": {
+                "$numberInt": "3"
+              }
+            },
+            "$or": [
+              {
+                "location": {
+                  "$regularExpression": {
+                    "pattern": "Zürich",
+                    "options": "i"
+                  }
+                }
+              },
+              {
+                "location": {
+                  "$regularExpression": {
+                    "pattern": "a\\.b",
+                    "options": "i"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "$project": {
+            "_id": {
+              "$numberInt": "0"
+            },
+            "jobCategories": {
+              "$numberInt": "1"
+            },
+            "company": {
+              "$toLower": {
+                "$trim": {
+                  "input": {
+                    "$ifNull": [
+                      "$company",
+                      ""
+                    ]
+                  }
+                }
+              }
+            },
+            "bucket": {
+              "$multiply": [
+                {
+                  "$round": [
+                    {
+                      "$divide": [
+                        {
+                          "$add": [
+                            "$salaryMin",
+                            "$salaryMax"
+                          ]
+                        },
+                        {
+                          "$numberInt": "2000"
+                        }
+                      ]
+                    },
+                    {
+                      "$numberInt": "0"
+                    }
+                  ]
+                },
+                {
+                  "$numberInt": "1000"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "$facet": {
+            "total": [
+              {
+                "$group": {
+                  "_id": "$bucket",
+                  "n": {
+                    "$sum": {
+                      "$numberInt": "1"
+                    }
+                  }
+                }
+              }
+            ],
+            "companies": [
+              {
+                "$match": {
+                  "company": {
+                    "$ne": ""
+                  }
+                }
+              },
+              {
+                "$group": {
+                  "_id": "$company"
+                }
+              },
+              {
+                "$count": "n"
+              }
+            ],
+            "byCategory": [
+              {
+                "$unwind": "$jobCategories"
+              },
+              {
+                "$match": {
+                  "jobCategories": "SOFTWARE_DEVELOPER"
+                }
+              },
+              {
+                "$group": {
+                  "_id": {
+                    "category": "$jobCategories",
+                    "bucket": "$bucket"
+                  },
+                  "n": {
+                    "$sum": {
+                      "$numberInt": "1"
+                    }
+                  }
+                }
+              }
+            ],
+            "byCategoryCompanies": [
+              {
+                "$unwind": "$jobCategories"
+              },
+              {
+                "$match": {
+                  "jobCategories": "SOFTWARE_DEVELOPER"
+                }
+              },
+              {
+                "$match": {
+                  "company": {
+                    "$ne": ""
+                  }
+                }
+              },
+              {
+                "$group": {
+                  "_id": {
+                    "category": "$jobCategories",
+                    "company": "$company"
+                  }
+                }
+              },
+              {
+                "$group": {
+                  "_id": "$_id.category",
+                  "n": {
+                    "$sum": {
+                      "$numberInt": "1"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "result": {
+    "currency": "CHF",
+    "period": "year",
+    "minGroupSize": 5,
+    "minCompanies": 3,
+    "count": 7,
+    "companies": 5,
+    "p25": 100000,
+    "median": 110000,
+    "p75": 120000,
+    "byCategory": [
+      {
+        "category": "SOFTWARE_DEVELOPER",
+        "count": 6,
+        "companies": 4,
+        "p25": 102500,
+        "median": 115000,
+        "p75": 120000
+      }
+    ],
+    "hiddenCategories": 1
+  }
+}

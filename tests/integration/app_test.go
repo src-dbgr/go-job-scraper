@@ -903,6 +903,131 @@ func TestJobScraper(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("Structured Salary", func(t *testing.T) {
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		jobs := mc.Database("jobsdb_test").Collection("jobs")
+
+		// The scrape parsed the salary text of the LLM result ("120000-160000 CHF").
+		var scraped models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"company": "Tech Corp"}).Decode(&scraped))
+		assert.Equal(t, 120000, scraped.SalaryMin)
+		assert.Equal(t, 160000, scraped.SalaryMax)
+		assert.Equal(t, "CHF", scraped.SalaryCurrency)
+		assert.Equal(t, "year", scraped.SalaryPeriod)
+		assert.Equal(t, "parsed", scraped.SalarySource)
+
+		// normalize derives the structured salary of an old job from its text.
+		posted := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+		legacy, err := jobs.InsertOne(ctx, bson.M{
+			"title": "Legacy Go Dev", "company": "Alpha AG", "url": upstream.URL + "/salary-legacy", "location": "Lugano",
+			"jobCategories": []string{"SOFTWARE_DEVELOPER"}, "yearsOfExperience": 4,
+			"salary": "CHF 8'000 pro Monat x13", "postingDate": posted,
+		})
+		require.NoError(t, err)
+		var out strings.Builder
+		require.NoError(t, app.RunNormalize(ctx, maintenance.NormalizeOptions{}, &out))
+		t.Logf("normalize:\n%s", out.String())
+		assert.Contains(t, out.String(), "1 changed, 1 updated")
+		var got models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": legacy.InsertedID}).Decode(&got))
+		assert.Equal(t, 104000, got.SalaryMin, "8'000 x 13")
+		assert.Equal(t, 104000, got.SalaryMax)
+		assert.Equal(t, "month", got.SalaryPeriod)
+		assert.Equal(t, "parsed", got.SalarySource)
+
+		// More jobs in Lugano: developers of three companies (Alpha twice), an open
+		// range, an hourly rate, two DevOps jobs and an EUR salary.
+		ids := []interface{}{legacy.InsertedID}
+		insert := func(i int, category, company string, years, lo, hi int, currency, period string) {
+			doc := bson.M{
+				"title": fmt.Sprintf("Salary Job %d", i), "company": company, "url": fmt.Sprintf("%s/salary-%d", upstream.URL, i),
+				"location": "6900 Lugano", "jobCategories": []string{category}, "yearsOfExperience": years,
+				"salary": "stated", "salaryCurrency": currency, "salaryPeriod": period, "salarySource": "llm",
+				"postingDate": posted.AddDate(0, 1, 0),
+			}
+			if lo > 0 {
+				doc["salaryMin"] = lo
+			}
+			if hi > 0 {
+				doc["salaryMax"] = hi
+			}
+			res, err := jobs.InsertOne(ctx, doc)
+			require.NoError(t, err)
+			ids = append(ids, res.InsertedID)
+		}
+		insert(1, "SOFTWARE_DEVELOPER", "Beta GmbH", 5, 90000, 110000, "CHF", "year")  // midpoint 100'000
+		insert(2, "SOFTWARE_DEVELOPER", "Gamma SA", 6, 120000, 140000, "CHF", "year")  // 130'000
+		insert(3, "SOFTWARE_DEVELOPER", "alpha ag", 2, 100000, 100000, "CHF", "year")  // 100'000, same company as the legacy job
+		insert(4, "SOFTWARE_DEVELOPER", "Delta AG", 8, 95000, 0, "CHF", "year")        // open range: not in the bands
+		insert(5, "DEVOPS_ENGINEER", "Epsilon AG", 3, 100000, 120000, "CHF", "year")   // DevOps: fewer than 5 jobs
+		insert(6, "DEVOPS_ENGINEER", "Zeta AG", 3, 110000, 130000, "CHF", "year")      //
+		insert(7, "SOFTWARE_DEVELOPER", "Eta GmbH", 5, 300000, 300000, "EUR", "year")  // never mixed with CHF
+		insert(8, "SOFTWARE_DEVELOPER", "Beta GmbH", 7, 100000, 120000, "CHF", "year") // 110'000
+		insert(9, "SOFTWARE_DEVELOPER", "Theta AG", 5, 104000, 104000, "CHF", "hour")  // hourly rate: coverage only
+		t.Cleanup(func() { _, _ = jobs.DeleteMany(context.Background(), bson.M{"_id": bson.M{"$in": ids}}) })
+
+		type band struct {
+			Category  string `json:"category"`
+			Count     int    `json:"count"`
+			Companies int    `json:"companies"`
+			P25       *int   `json:"p25"`
+			Median    *int   `json:"median"`
+			P75       *int   `json:"p75"`
+		}
+		var bands struct {
+			band
+			MinGroupSize     int    `json:"minGroupSize"`
+			MinCompanies     int    `json:"minCompanies"`
+			HiddenCategories int    `json:"hiddenCategories"`
+			ByCategory       []band `json:"byCategory"`
+		}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/salary-bands?location=lugano", &bands))
+		t.Logf("salary bands: %+v", bands)
+		assert.Equal(t, 7, bands.Count, "5 developer and 2 DevOps salary ranges in CHF per year or month")
+		assert.Equal(t, 5, bands.Companies)
+		require.Len(t, bands.ByCategory, 1, "DevOps has fewer than 5 jobs")
+		dev := bands.ByCategory[0]
+		assert.Equal(t, "SOFTWARE_DEVELOPER", dev.Category)
+		assert.Equal(t, 5, dev.Count)
+		assert.Equal(t, 3, dev.Companies, "Alpha AG and alpha ag are one company")
+		// Midpoints 100'000, 100'000, 104'000, 110'000, 130'000.
+		require.NotNil(t, dev.Median)
+		assert.Equal(t, 104000, *dev.Median)
+		assert.Equal(t, 100000, *dev.P25)
+		assert.Equal(t, 110000, *dev.P75)
+		assert.Equal(t, 1, bands.HiddenCategories)
+
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/salary-bands?location=lugano&experienceMin=5&category=software_developer", &bands))
+		assert.Equal(t, 3, bands.Count)
+		assert.Nil(t, bands.Median, "fewer than 5 jobs: no percentiles")
+		assert.Empty(t, bands.ByCategory)
+
+		var coverage struct {
+			Total                 int     `json:"total"`
+			WithSalary            int     `json:"withSalary"`
+			WithHourlyOrDailyRate int     `json:"withHourlyOrDailyRate"`
+			Percentage            float64 `json:"percentage"`
+			ByMonth               []struct {
+				Month      string `json:"month"`
+				Total      int    `json:"total"`
+				WithSalary int    `json:"withSalary"`
+			} `json:"byMonth"`
+		}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/salary-coverage", &coverage))
+		t.Logf("salary coverage: %+v", coverage)
+		assert.GreaterOrEqual(t, coverage.WithSalary, 3+10, "the scraped jobs and the ten inserted ones")
+		assert.Equal(t, 1, coverage.WithHourlyOrDailyRate)
+		assert.Greater(t, coverage.Total, coverage.WithSalary, "the job without a salary counts in the total")
+		months := map[string][2]int{}
+		for _, m := range coverage.ByMonth {
+			months[m.Month] = [2]int{m.Total, m.WithSalary}
+		}
+		assert.Equal(t, [2]int{1, 1}, months["2026-11"])
+		assert.Equal(t, [2]int{9, 9}, months["2026-12"])
+	})
+
 	t.Run("Backfill Seen Command", func(t *testing.T) {
 		// A job stored before firstSeen/lastSeen/source existed gets them from its
 		// ObjectID time and its URL; the jobs of the scrape runs keep theirs.

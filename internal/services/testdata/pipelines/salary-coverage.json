@@ -1,0 +1,260 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$project": {
+            "_id": {
+              "$numberInt": "0"
+            },
+            "jobCategories": {
+              "$numberInt": "1"
+            },
+            "month": {
+              "$cond": [
+                {
+                  "$gt": [
+                    "$postingDate",
+                    {
+                      "$date": {
+                        "$numberLong": "946684800000"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "$dateToString": {
+                    "format": "%Y-%m",
+                    "date": "$postingDate"
+                  }
+                },
+                null
+              ]
+            },
+            "structured": {
+              "$cond": [
+                {
+                  "$or": [
+                    {
+                      "$gt": [
+                        "$salaryMin",
+                        {
+                          "$numberInt": "0"
+                        }
+                      ]
+                    },
+                    {
+                      "$gt": [
+                        "$salaryMax",
+                        {
+                          "$numberInt": "0"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "$numberInt": "1"
+                },
+                {
+                  "$numberInt": "0"
+                }
+              ]
+            },
+            "rate": {
+              "$cond": [
+                {
+                  "$and": [
+                    {
+                      "$or": [
+                        {
+                          "$gt": [
+                            "$salaryMin",
+                            {
+                              "$numberInt": "0"
+                            }
+                          ]
+                        },
+                        {
+                          "$gt": [
+                            "$salaryMax",
+                            {
+                              "$numberInt": "0"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "$in": [
+                        "$salaryPeriod",
+                        [
+                          "hour",
+                          "day"
+                        ]
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "$numberInt": "1"
+                },
+                {
+                  "$numberInt": "0"
+                }
+              ]
+            },
+            "text": {
+              "$cond": [
+                {
+                  "$and": [
+                    {
+                      "$eq": [
+                        {
+                          "$type": "$salary"
+                        },
+                        "string"
+                      ]
+                    },
+                    {
+                      "$ne": [
+                        "$salary",
+                        ""
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "$numberInt": "1"
+                },
+                {
+                  "$numberInt": "0"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "$facet": {
+            "total": [
+              {
+                "$group": {
+                  "_id": null,
+                  "total": {
+                    "$sum": {
+                      "$numberInt": "1"
+                    }
+                  },
+                  "withSalary": {
+                    "$sum": "$structured"
+                  },
+                  "withText": {
+                    "$sum": "$text"
+                  },
+                  "withRate": {
+                    "$sum": "$rate"
+                  }
+                }
+              }
+            ],
+            "byCategory": [
+              {
+                "$unwind": "$jobCategories"
+              },
+              {
+                "$group": {
+                  "_id": "$jobCategories",
+                  "total": {
+                    "$sum": {
+                      "$numberInt": "1"
+                    }
+                  },
+                  "withSalary": {
+                    "$sum": "$structured"
+                  },
+                  "withText": {
+                    "$sum": "$text"
+                  },
+                  "withRate": {
+                    "$sum": "$rate"
+                  }
+                }
+              }
+            ],
+            "byMonth": [
+              {
+                "$match": {
+                  "month": {
+                    "$ne": null
+                  }
+                }
+              },
+              {
+                "$group": {
+                  "_id": "$month",
+                  "total": {
+                    "$sum": {
+                      "$numberInt": "1"
+                    }
+                  },
+                  "withSalary": {
+                    "$sum": "$structured"
+                  },
+                  "withText": {
+                    "$sum": "$text"
+                  },
+                  "withRate": {
+                    "$sum": "$rate"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "result": {
+    "total": 40,
+    "withSalary": 9,
+    "percentage": 22.5,
+    "withSalaryText": 14,
+    "withHourlyOrDailyRate": 2,
+    "byCategory": [
+      {
+        "category": "SOFTWARE_DEVELOPER",
+        "total": 30,
+        "withSalary": 8,
+        "percentage": 26.7,
+        "withSalaryText": 12,
+        "withHourlyOrDailyRate": 2
+      },
+      {
+        "category": "DEVOPS_ENGINEER",
+        "total": 10,
+        "withSalary": 1,
+        "percentage": 10,
+        "withSalaryText": 2,
+        "withHourlyOrDailyRate": 0
+      }
+    ],
+    "byMonth": [
+      {
+        "month": "2026-11",
+        "total": 25,
+        "withSalary": 4,
+        "percentage": 16,
+        "withSalaryText": 8,
+        "withHourlyOrDailyRate": 1
+      },
+      {
+        "month": "2026-12",
+        "total": 15,
+        "withSalary": 5,
+        "percentage": 33.3,
+        "withSalaryText": 6,
+        "withHourlyOrDailyRate": 1
+      }
+    ]
+  }
+}

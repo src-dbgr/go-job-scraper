@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -24,7 +25,15 @@ func NewJobParser() *JobParser {
 	return &JobParser{}
 }
 
+// ParseJob parses an LLM result; see ParseJobFrom.
 func (jp *JobParser) ParseJob(data []byte) (*models.Job, error) {
+	return jp.ParseJobFrom(data, "")
+}
+
+// ParseJobFrom parses an LLM result for the posting text source (the LLM input; "" if
+// unknown). source is only used to check that salary amounts the LLM reports are
+// written in the posting.
+func (jp *JobParser) ParseJobFrom(data []byte, source string) (*models.Job, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return nil, apperrors.NewBaseError(apperrors.ErrCodeParser, "Failed to parse job data", err)
@@ -56,7 +65,102 @@ func (jp *JobParser) ParseJob(data []byte) (*models.Job, error) {
 		WorkModel:         asString(fields["workModel"]),
 		Languages:         asStringList("languages", fields["languages"]),
 	}
+	resolveSalary(job, fields, source)
 	return job, nil
+}
+
+// resolveSalary sets the structured salary of job from the LLM result and source, the
+// text the LLM read (the posting): the amounts, currency and period the LLM reported
+// (salaryAmountMin, salaryAmountMax as stated, per salaryPeriod, converted by
+// AnnualSalary), else what ParseSalary reads from the salary text. A net salary text
+// yields no structured salary at all. The LLM amounts count only if every stated bound
+// is written in source or in the salary text (a model that fills in numbers for
+// "competitive salary" is guessing), and if ParseSalary reads the salary text, only if
+// they agree with it within salaryAgreement; otherwise the parsed value wins.
+func resolveSalary(job *models.Job, fields map[string]json.RawMessage, source string) {
+	if IsNetSalary(job.Salary) {
+		return
+	}
+	parsed, parsedOK := ParseSalary(job.Salary, job.Benefits)
+	lo, hi := asAmount("salaryAmountMin", fields["salaryAmountMin"]), asAmount("salaryAmountMax", fields["salaryAmountMax"])
+	if lo > 0 || hi > 0 {
+		thirteenth := HasThirteenthSalary(append([]string{job.Salary}, job.Benefits...)...)
+		llm, ok := AnnualSalary(lo, hi, asString(fields["salaryCurrency"]), asString(fields["salaryPeriod"]), thirteenth)
+		stated := append(AmountsIn(source), AmountsIn(job.Salary)...)
+		switch {
+		case !ok:
+			logIgnored("salaryAmountMin", fields["salaryAmountMin"], "implausible salary; parsing the salary text instead")
+		case !writtenIn(lo, stated) || !writtenIn(hi, stated):
+			logIgnored("salaryAmountMin", fields["salaryAmountMin"], "salary amount not written in the posting; parsing the salary text instead")
+		case parsedOK && !agrees(llm, parsed):
+			logIgnored("salaryAmountMin", fields["salaryAmountMin"], "salary amounts differ from the salary text; using the text")
+		default:
+			SetSalary(job, llm, SalarySourceLLM)
+			return
+		}
+	}
+	if parsedOK {
+		SetSalary(job, parsed, SalarySourceParsed)
+	}
+}
+
+// salaryAgreement is how far (relative) an LLM bound may lie from the parsed one.
+const salaryAgreement = 0.10
+
+// writtenIn reports whether the bound v is 0 (not stated) or one of the amounts stated.
+func writtenIn(v float64, stated []float64) bool {
+	if v == 0 {
+		return true
+	}
+	for _, a := range stated {
+		if math.Abs(a-v) < 0.01 {
+			return true
+		}
+	}
+	return false
+}
+
+// agrees reports whether both bounds of a and b are known alike and differ by at most
+// salaryAgreement.
+func agrees(a, b SalaryRange) bool {
+	for _, p := range [][2]int{{a.Min, b.Min}, {a.Max, b.Max}} {
+		x, y := float64(p[0]), float64(p[1])
+		if (x == 0) != (y == 0) {
+			return false
+		}
+		if x != 0 && math.Abs(x-y)/math.Max(x, y) > salaryAgreement {
+			return false
+		}
+	}
+	return true
+}
+
+// asAmount accepts a number or a string such as "8'500" or "8500.50"; anything else is 0.
+func asAmount(field string, raw json.RawMessage) float64 {
+	if isNull(raw) {
+		return 0
+	}
+	var v interface{}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return 0
+	}
+	switch value := v.(type) {
+	case float64:
+		return value
+	case string:
+		cleaned := strings.NewReplacer("'", "", "’", "", ",", "", "_", "", " ", "").Replace(strings.TrimSpace(value))
+		if cleaned == "" || isPlaceholder(value) {
+			return 0
+		}
+		f, err := strconv.ParseFloat(cleaned, 64)
+		if err != nil {
+			logIgnored(field, raw, "not a number")
+			return 0
+		}
+		return f
+	}
+	logIgnored(field, raw, "not a number")
+	return 0
 }
 
 // ParseDate parses the date formats LLMs and the JobCloud API return. Empty values and
