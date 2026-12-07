@@ -21,7 +21,6 @@ type JobsChScraper struct {
 	pageSize    int
 	query       string
 	displayName string
-	parseFunc   func([]byte) (*models.Job, error)
 	jobFetcher  JobFetcher
 }
 
@@ -40,7 +39,6 @@ type Config struct {
 	PageSize    int
 	Query       string // search term; empty = all currently listed jobs (newest first)
 	DisplayName string
-	ParseFunc   func([]byte) (*models.Job, error)
 	JobFetcher  JobFetcher
 }
 
@@ -60,7 +58,6 @@ func NewJobsChScraper(config Config) *JobsChScraper {
 		pageSize:    pageSize,
 		query:       config.Query,
 		displayName: displayName,
-		parseFunc:   config.ParseFunc,
 		jobFetcher:  config.JobFetcher,
 	}
 }

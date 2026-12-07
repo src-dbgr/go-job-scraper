@@ -18,8 +18,6 @@ services:
       - JOBSCRAPER_IN_CONTAINER=true
       - JOBSCRAPER_PROMPT_PATH=/app/prompts
       - JOBSCRAPER_CONFIG_PATH=/app/configs
-      - SCRAPER_JOBSCH_API_KEY=${SCRAPER_JOBSCH_API_KEY:-unused}
-      - SCRAPER_JOBUP_API_KEY=${SCRAPER_JOBUP_API_KEY:-unused}
     depends_on:
       - mongodb
     networks:

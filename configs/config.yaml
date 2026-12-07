@@ -1,9 +1,16 @@
+# Single place for defaults. Every key can be overridden by an environment variable named
+# after its path in upper case with dots replaced by underscores, e.g.
+#   mongodb.uri -> MONGODB_URI, ollama.model -> OLLAMA_MODEL,
+#   scrapers.jobsch.query -> SCRAPERS_JOBSCH_QUERY.
+# Empty environment variables are ignored. Do not put ${VAR} placeholders here: they are
+# not expanded.
+
 api:
-  port: 8080  # Default port, overwritten by env var
+  port: 8080  # override with API_PORT
 
 mongodb:
-  uri: ${MONGODB_URI}
-  database: ${MONGODB_DATABASE}
+  uri: mongodb://localhost:27018  # override with MONGODB_URI
+  database: jobsdb                # override with MONGODB_DATABASE
 
 processor:
   # ollama = local LLM (generic for all portals); openai = cloud LLM
@@ -12,29 +19,33 @@ processor:
 scrapers:
   jobsch:
     base_url: https://www.jobs.ch/api/v1
-    api_key: ${SCRAPER_JOBSCH_API_KEY}
+    # api_key: optional, the JobCloud search API needs none today (SCRAPERS_JOBSCH_API_KEY)
     default_pages: 5         # Default # of pages for the scheduler
-    max_pages: 20            # Max pages per scrape run (page size is separate)
+    max_pages: 20            # Max pages per scrape run
+    page_size: 20            # Search hits per page
+    # IT/software-focused query fills Dev/Architect-relevant ads faster than an empty
+    # (all-jobs) search; empty = all listed jobs
+    query: software
     schedule: "0 */6 * * *"  # Cron expression for every 6 hours
   jobup:
     # Same JobCloud API family as jobs.ch; French-speaking Switzerland coverage
     base_url: https://www.jobup.ch/api/v1
-    api_key: ${SCRAPER_JOBUP_API_KEY}
     default_pages: 5
     max_pages: 20
+    page_size: 20
+    query: software
     schedule: "30 */6 * * *"  # Offset from jobs.ch to stagger LLM load
 
 logging:
   level: "info"
-  file: "logs/job_scraper.log"
 
 prometheus:
-  port: 2112
+  port: 2112  # override with PROMETHEUS_PORT; 0 = pick a free port
 
 # Used when processor.type is openai
 openai:
-  api_key: ${OPENAI_API_KEY}
-  api_url: ${OPENAI_API_URL}
+  api_key: ""  # set OPENAI_API_KEY
+  api_url: https://api.openai.com/v1/chat/completions
   model: gpt-4o-mini
   timeout: 300s
   temperature: 0
@@ -47,8 +58,8 @@ openai:
 # qwen3.8:27b — structured JSON for batch scraping (generic LLM path)
 # gemma4:26b — higher quality, slower (reasoning overhead)
 ollama:
-  api_key: ${OLLAMA_API_KEY}
-  api_url: ${OLLAMA_API_URL}
+  api_key: ollama
+  api_url: http://host.docker.internal:11434/v1/chat/completions
   model: qwen3.8:27b
   timeout: 120s
   temperature: 0

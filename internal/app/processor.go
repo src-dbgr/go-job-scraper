@@ -6,7 +6,6 @@ import (
 	"job-scraper/internal/processor"
 	"job-scraper/internal/processor/openai"
 	"strings"
-	"time"
 )
 
 func initProcessor(cfg *config.Config) (processor.JobProcessor, error) {
@@ -46,34 +45,20 @@ func initOpenAIProcessor(cfg *config.Config) (processor.JobProcessor, error) {
 }
 
 func initOllamaProcessor(cfg *config.Config) (processor.JobProcessor, error) {
-	apiURL := cfg.Ollama.APIURL
-	if apiURL == "" {
-		apiURL = "http://host.docker.internal:11434/v1/chat/completions"
+	if cfg.Ollama.APIURL == "" {
+		return nil, fmt.Errorf("ollama.api_url is required when processor.type is ollama")
 	}
-	model := cfg.Ollama.Model
-	if model == "" || strings.HasPrefix(model, "${") {
-		model = "qwen3.8:27b"
-	}
-	apiKey := cfg.Ollama.APIKey
-	if apiKey == "" || strings.HasPrefix(apiKey, "${") {
-		apiKey = "ollama"
-	}
-	timeout := cfg.Ollama.Timeout
-	if timeout <= 0 {
-		timeout = 300 * time.Second
-	}
-	maxTokens := cfg.Ollama.MaxTokens
-	if maxTokens <= 0 {
-		maxTokens = 4096
+	if cfg.Ollama.Model == "" {
+		return nil, fmt.Errorf("ollama.model is required when processor.type is ollama")
 	}
 
 	ollamaConfig := openai.Config{
-		APIURL:       apiURL,
-		APIKey:       apiKey,
-		Model:        model,
-		Timeout:      timeout,
+		APIURL:       cfg.Ollama.APIURL,
+		APIKey:       cfg.Ollama.APIKey,
+		Model:        cfg.Ollama.Model,
+		Timeout:      cfg.Ollama.Timeout,
 		Temperature:  cfg.Ollama.Temperature,
-		MaxTokens:    maxTokens,
+		MaxTokens:    cfg.Ollama.MaxTokens,
 		TopP:         cfg.Ollama.TopP,
 		ForceJSON:    true,
 		DisableThink: true,

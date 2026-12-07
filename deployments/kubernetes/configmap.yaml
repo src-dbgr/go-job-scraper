@@ -10,7 +10,7 @@ data:
   JOBSCRAPER_IN_CONTAINER: "true"
   JOBSCRAPER_PROMPT_PATH: "/app/prompts"
   JOBSCRAPER_CONFIG_PATH: "/app/configs"
-  SCRAPER_JOBSCH_BASE_URL: "https://www.jobs.ch/api/v1" 
+  SCRAPERS_JOBSCH_BASE_URL: "https://www.jobs.ch/api/v1" 
 ---
 apiVersion: v1
 kind: ConfigMap
