@@ -9,7 +9,7 @@ Fields to extract (write all text values in English, keep them short):
 - **location**: Job location
 - **employmentType**: Exactly one of full-time, part-time, contract, internship, temporary; a workload range up to 100% (e.g. 80-100%) is full-time; empty string if unknown
 - **workModel**: Exactly one of onsite, hybrid, remote: hybrid if some days of home office are possible, remote only if the job is fully remote; empty string if unknown
-- **remote**: true only if workModel is remote
+- **remote**: true if remote work is possible, i.e. workModel is hybrid or remote
 - **postingDate**: Date the job was posted (YYYY-MM-DD, empty string if unknown)
 - **expirationDate**: Date when the job expires (YYYY-MM-DD, empty string if unknown)
 - **isActive**: Status if the job is still active
@@ -18,7 +18,7 @@ Fields to extract (write all text values in English, keep them short):
 - **optionalSkills**: Preferred technologies and skills, at most 8, none repeated from mustSkills
 - **salary**: Expected salary range (empty string if not stated)
 - **yearsOfExperience**: Required years of experience as a number (0 if not stated)
-- **educationLevel**: Required education level (e.g., Bachelor's, Master's, PhD)
+- **educationLevel**: Required education level (e.g., Bachelor's, Master's, PhD; empty string if not stated)
 - **benefits**: List of benefits offered, each a few words (empty list if none)
 - **companySize**: Company size as a number of employees (0 if not stated)
 - **workCulture**: The company's work culture, at most 2 short sentences
@@ -28,4 +28,5 @@ Rules for mustSkills and optionalSkills: each entry is ONE technology, tool, met
 
 Every role that fits a category of the list above counts as IT, including product and project managers, business analysts, UX/UI designers, technical writers, ERP, SAP and CRM specialists, e-commerce, data privacy and digital transformation roles, IT auditors and telecom, robotics or bioinformatics engineers. Extract such jobs even if the posting does not call itself IT.
 Only if the job is clearly outside these roles (e.g. cook, nurse, sales clerk, driver, accountant without IT systems), or it is an apprenticeship or internship, skip it: return exactly {"relevant": false} and nothing else. When in doubt, extract the job.
+If the output format requires every field, a skipped job has relevant false and all other fields empty.
 Provide the extracted information as compact JSON on a single line. Do not add anything else to the response. If a job category does not perfectly match, select the closest relevant category.
