@@ -62,7 +62,7 @@ func TestNormalizeSkills_SplitsCompounds(t *testing.T) {
 		"Spring Boot und Hibernate":      {"Spring Boot", "Hibernate"},
 		"CI/CD pipelines with GitLab CI": {"CI/CD", "GitLab CI"},
 		"PL/SQL or T-SQL":                {"PL/SQL", "T-SQL"},
-		"Cloud (AWS, Azure)":             {"AWS", "Azure", "Cloud"},
+		"Cloud (AWS, Azure)":             {"Cloud", "AWS", "Azure"},
 		"Experience with AWS or Azure":   {"AWS", "Azure"},
 		"Deep knowledge of Kubernetes and microservices in production": {"Kubernetes", "Microservices"},
 		"Java, Spring, Clean Code":                                     {"Java", "Spring", "Clean Code"},
@@ -100,9 +100,10 @@ func TestNormalizeSkills_AmbiguousWordsNotFoundInSentences(t *testing.T) {
 func TestNormalizeLanguages(t *testing.T) {
 	got := NormalizeLanguages([]string{
 		"German C1", "Deutsch (fliessend)", "english", "Englischkenntnisse", "fr",
-		"Schweizerdeutsch", "Swiss German", "Esperanto", "Italien (B2)",
+		"Schweizerdeutsch", "Swiss German", "Esperanto", "Italien (B2)", "IT", "langue française",
+		"Hochdeutsch", "deutschsprachig",
 	})
-	assert.Equal(t, []string{"German", "English", "French", "Swiss German", "Esperanto", "Italian"}, got)
+	assert.Equal(t, []string{"German", "English", "French", "Swiss German", "Esperanto", "Italian", "IT"}, got)
 	assert.Equal(t, []string{}, NormalizeLanguages(nil))
 }
 
@@ -122,6 +123,10 @@ func TestNormalizeEmploymentType(t *testing.T) {
 		"befristet (12 Monate)":         EmploymentTemporary,
 		"Temporary":                     EmploymentTemporary,
 		"Praktikum":                     EmploymentInternship,
+		"Lehrstelle":                    EmploymentInternship,
+		"Apprentissage":                 EmploymentInternship,
+		"CDI":                           EmploymentFullTime,
+		"CDD 6 mois":                    EmploymentTemporary,
 		"Internship":                    EmploymentInternship,
 		"International team":            "International team",
 		"part-time":                     EmploymentPartTime,
@@ -169,7 +174,7 @@ func TestNormalizeJob(t *testing.T) {
 	assert.Empty(t, job.Benefits)
 	assert.Equal(t, EmploymentFullTime, job.EmploymentType)
 	assert.Equal(t, WorkModelHybrid, job.WorkModel)
-	assert.False(t, job.Remote, "remote only for a fully remote job")
+	assert.True(t, job.Remote, "remote keeps its meaning: remote work possible (hybrid or remote)")
 }
 
 func TestNormalizeJob_KeepsRemoteWithoutWorkModel(t *testing.T) {
@@ -228,4 +233,57 @@ func TestSkillTaxonomy_DevWhitelistStillMatches(t *testing.T) {
 		require.Len(t, got, 1, s)
 		assert.True(t, allowed[strings.ToLower(got[0])], "%q normalises to %q, which the whitelist drops", s, got[0])
 	}
+}
+
+// Examples from the review of the first version.
+func TestNormalizeSkills_ReviewExamples(t *testing.T) {
+	cases := []struct {
+		in        []string
+		skills    []string
+		languages []string
+	}{
+		{[]string{"Figma, Sketch, Adobe XD, InVision"}, []string{"Figma", "Sketch", "Adobe XD", "InVision"}, nil},
+		{[]string{"Camunda, Abacus, OutSystems"}, []string{"Camunda", "Abacus", "OutSystems"}, nil},
+		{[]string{"Erfahrung mit Camunda und BPMN"}, []string{"Camunda", "BPMN"}, nil},
+		{[]string{"Java, Camunda BPM Platform"}, []string{"Java", "Camunda BPM Platform"}, nil},
+		{[]string{"Kenntnisse in Abacus ERP"}, []string{"Abacus ERP"}, nil},
+		{[]string{"Azure DevOps", "AWS Lambda", "Kafka Streams", "Terraform Cloud", "Docker Compose"},
+			[]string{"Azure DevOps", "AWS Lambda", "Kafka Streams", "Terraform Cloud", "Docker Compose"}, nil},
+		{[]string{"Azure DevOps pipelines"}, []string{"Azure DevOps pipelines"}, nil},
+		{[]string{"NoSQL databases like MongoDB"}, []string{"NoSQL", "MongoDB"}, nil},
+		{[]string{"SWIFT/SEPA"}, []string{"SWIFT/SEPA"}, nil},
+		{[]string{"SWIFT"}, []string{"SWIFT"}, nil},
+		{[]string{"Swift", "swift"}, []string{"Swift"}, nil},
+		{[]string{"S/4 HANA", "SAP FI/CO", "UI/UX", "A/B Testing", "R&D"},
+			[]string{"SAP S/4HANA", "SAP FI/CO", "UX/UI", "A/B Testing", "R&D"}, nil},
+		{[]string{"Sales & Marketing"}, []string{"Sales & Marketing"}, nil},
+		{[]string{"Java, Deutsch und Englisch"}, []string{"Java"}, []string{"German", "English"}},
+		{[]string{"Deutsches Arbeitsrecht", "German labour law"}, []string{"Deutsches Arbeitsrecht", "German labour law"}, nil},
+		{[]string{"Sehr gute Deutsch- und Englischkenntnisse in Wort und Schrift"}, []string{}, []string{"German", "English"}},
+		{[]string{"IT"}, []string{"IT"}, nil},
+		{[]string{"Oracle"}, []string{"Oracle"}, nil},
+		{[]string{"mindestens 3 Jahre Erfahrung mit Kubernetes"}, []string{"Kubernetes"}, nil},
+		{[]string{"5+ years of experience with Java"}, []string{"Java"}, nil},
+		{[]string{"connaissance de Python"}, []string{"Python"}, nil},
+		{[]string{"Kubernetes Kenntnisse"}, []string{"Kubernetes"}, nil},
+		{[]string{"Wissenschaftliches Arbeiten"}, []string{"Wissenschaftliches Arbeiten"}, nil},
+	}
+	for _, tc := range cases {
+		skills, langs := NormalizeSkills(tc.in)
+		if tc.skills == nil {
+			tc.skills = []string{}
+		}
+		assert.Equal(t, tc.skills, skills, "%q", tc.in)
+		assert.Equal(t, tc.languages, langs, "%q", tc.in)
+	}
+}
+
+func TestCanonicalSkill(t *testing.T) {
+	canon, aliases := CanonicalSkill("golang")
+	assert.Equal(t, "Go", canon)
+	assert.Contains(t, aliases, "go")
+	assert.Contains(t, aliases, "golang")
+	canon, aliases = CanonicalSkill(" Camunda BPM ")
+	assert.Equal(t, "Camunda BPM", canon)
+	assert.Nil(t, aliases)
 }

@@ -31,5 +31,5 @@ func TestProcess_NormalizesLLMResult(t *testing.T) {
 	assert.Equal(t, "full-time", job.EmploymentType)
 	assert.Equal(t, []string{}, job.Benefits)
 	assert.Equal(t, "hybrid", job.WorkModel)
-	assert.False(t, job.Remote)
+	assert.True(t, job.Remote, "hybrid counts as remote work possible")
 }
