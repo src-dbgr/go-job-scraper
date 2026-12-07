@@ -45,9 +45,13 @@ type ScrapingResult struct {
 }
 
 // NewScraperService creates the service. ctx is the app-wide base context: when it is
-// cancelled (SIGINT/SIGTERM), all running scrapes are cancelled too.
+// cancelled (SIGINT/SIGTERM), all running scrapes are cancelled too, with cause
+// ErrShuttingDown just as after Shutdown.
 func NewScraperService(ctx context.Context, storage storage.Storage, processor processor.JobProcessor) *ScraperService {
-	base, cancel := context.WithCancelCause(ctx)
+	// Not derived from ctx directly: its own cause (context.Canceled) would win over
+	// ErrShuttingDown, because the signal context ends before Shutdown is called.
+	base, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
+	context.AfterFunc(ctx, func() { cancel(ErrShuttingDown) })
 	return &ScraperService{
 		storage:    storage,
 		processor:  processor,
@@ -228,6 +232,10 @@ func (s *ScraperService) ExecuteScraping(ctx context.Context, scr scraper.Scrape
 		wg.Wait()
 		result.TotalJobs = int(atomic.LoadInt64(&totalAtomic))
 		result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
+		// Workers drop queued jobs on cancel, and a failed last page only logs.
+		if ctx.Err() != nil {
+			return runCancelled(ctx, result)
+		}
 		result.Status = "Completed"
 		return result, nil
 	}
@@ -261,6 +269,9 @@ func (s *ScraperService) ExecuteScraping(ctx context.Context, scr scraper.Scrape
 		}
 	}
 	result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
+	if ctx.Err() != nil {
+		return runCancelled(ctx, result)
+	}
 	result.Status = "Completed"
 	return result, nil
 }
