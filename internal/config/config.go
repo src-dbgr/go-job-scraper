@@ -33,7 +33,8 @@ type Config struct {
 	}
 	Scrapers  map[string]*ScraperConfig
 	Processor struct {
-		Type string // "openai", "ollama", etc.
+		Type      string // "openai", "ollama", etc.
+		PromptDir string // directory holding job_extraction.txt; relative to the working dir
 	}
 	OpenAI struct {
 		APIKey      string
@@ -99,6 +100,11 @@ func LoadConfig() (*Config, error) {
 	}
 
 	config.Processor.Type = v.GetString("processor.type")
+	// JOBSCRAPER_PROMPT_PATH is the name Dockerfile, docker-compose and Kubernetes use.
+	if err := v.BindEnv("processor.prompt_dir", "PROCESSOR_PROMPT_DIR", "JOBSCRAPER_PROMPT_PATH"); err != nil {
+		return nil, fmt.Errorf("bind processor.prompt_dir: %w", err)
+	}
+	config.Processor.PromptDir = v.GetString("processor.prompt_dir")
 
 	config.OpenAI.APIKey = v.GetString("openai.api_key")
 	config.OpenAI.APIURL = v.GetString("openai.api_url")

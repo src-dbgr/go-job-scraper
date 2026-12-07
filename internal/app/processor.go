@@ -40,8 +40,7 @@ func initOpenAIProcessor(cfg *config.Config) (processor.JobProcessor, error) {
 		ForceJSON:   true,
 		Provider:    "openai",
 	}
-	promptRepo := openai.NewFilePromptRepository()
-	return openai.NewProcessor(openaiConfig, promptRepo), nil
+	return newLLMProcessor(cfg, openaiConfig)
 }
 
 func initOllamaProcessor(cfg *config.Config) (processor.JobProcessor, error) {
@@ -64,6 +63,17 @@ func initOllamaProcessor(cfg *config.Config) (processor.JobProcessor, error) {
 		DisableThink: true,
 		Provider:     "ollama",
 	}
-	promptRepo := openai.NewFilePromptRepository()
-	return openai.NewProcessor(ollamaConfig, promptRepo), nil
+	return newLLMProcessor(cfg, ollamaConfig)
+}
+
+// newLLMProcessor loads the prompt once at startup, so a missing prompt fails fast.
+func newLLMProcessor(cfg *config.Config, llmConfig openai.Config) (processor.JobProcessor, error) {
+	if cfg.Processor.PromptDir == "" {
+		return nil, fmt.Errorf("processor.prompt_dir is required")
+	}
+	p, err := openai.NewProcessor(llmConfig, openai.NewFilePromptRepository(cfg.Processor.PromptDir))
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
 }
