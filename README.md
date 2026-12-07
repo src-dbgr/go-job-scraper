@@ -216,13 +216,30 @@ openai:
   api_key: ""  # set OPENAI_API_KEY
   api_url: https://api.openai.com/v1/chat/completions
   model: gpt-4o-mini
-  timeout: 300s
+  timeout: 300s     # per request, unit required, >= 1s (OPENAI_TIMEOUT)
+  concurrency: 4    # 1..64 LLM requests in flight (OPENAI_CONCURRENCY)
   temperature: 1
   max_tokens: 500
   top_p: 1
   frequency_penalty: 0
   presence_penalty: 0
+
+ollama:
+  api_url: http://host.docker.internal:11434/v1/chat/completions
+  model: qwen3.8:27b
+  timeout: 300s     # per request, unit required, >= 1s (OLLAMA_TIMEOUT)
+  concurrency: 1    # 1..64 LLM requests in flight (OLLAMA_CONCURRENCY)
+  keep_alive: 30m   # keep the model loaded between jobs (OLLAMA_KEEP_ALIVE)
 ```
+
+**LLM throughput.** Scraping and parsing run in parallel, but at most `concurrency` LLM
+requests of a provider are in flight at once (shared by all scrapers); further jobs wait
+for a free slot. `timeout` starts only when a request is sent, so waiting for a slot never
+counts against it. A request that times out, fails to connect or gets a 5xx is retried
+once after a short pause; a cancelled run stops at once. Ollama serves one request per
+model unless the server runs with `OLLAMA_NUM_PARALLEL` > 1, so raise
+`ollama.concurrency` only together with that setting. A bare number for `timeout` or
+`keep_alive` is rejected, as is a `concurrency` outside 1..64.
 
 ### Deployment and Local Execution Options
 
@@ -654,17 +671,27 @@ ActiveRequests      // Number of currently active requests
 
 #### Scraper Metrics
 ```go
-ScrapingDuration    // Duration of scraping operations
-ScrapedJobsTotal    // Total number of scraped jobs
-ScraperErrors       // Total number of scraper errors
+ScrapingDuration    // jobscraper_scraper_operation_duration_seconds{scraper,status}: one fetch (search page with its detail requests)
+ScraperRunDuration  // jobscraper_scraper_run_duration_seconds{scraper,status}: whole run incl. LLM and saving; status completed|failed|cancelled
+ScrapedJobsTotal    // jobscraper_scraper_jobs_total{scraper,status}
+ScraperErrors       // jobscraper_scraper_errors_total{scraper,error_type}
 ```
 
-#### Processor Metrics
+#### Processor (LLM) Metrics
+Label `processor` is the provider (`ollama`, `openai`).
 ```go
-ProcessorDuration   // Duration of processing operations
-ProcessorErrors     // Total number of processor errors
-OpenAITokensUsed    // Total number of OpenAI tokens used
+ProcessorDuration     // jobscraper_processor_operation_duration_seconds{processor,status}: one LLM request, without the slot wait
+ProcessorErrors       // jobscraper_processor_errors_total{processor,error_type}: timeout, connection, http_5xx, http_4xx,
+                      //   decode, empty, parse, no_title (job skipped by the prompt, mostly non-IT postings)
+ProcessorRetries      // jobscraper_processor_retries_total{processor}
+ProcessorTokens       // jobscraper_processor_tokens_total{processor,model,type}: type prompt|completion, from the response usage
+ProcessorSlotWait     // jobscraper_processor_slot_wait_seconds{processor}: wait for a free request slot (processor concurrency)
+ProcessorSlotsWaiting // jobscraper_processor_slot_waiting{processor}: jobs waiting for a slot
+ProcessorInFlight     // jobscraper_processor_requests_in_flight{processor}
 ```
+Requests cancelled with their run are not counted. Per request the app logs `LLM request
+finished` at debug level (duration, slot wait, tokens); per run it logs `Scrape run LLM
+summary` at info level (requests, total and mean LLM time, slot wait, tokens).
 
 #### Storage Metrics
 ```go
