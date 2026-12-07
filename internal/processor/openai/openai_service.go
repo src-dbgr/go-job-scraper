@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -58,8 +59,13 @@ type Processor struct {
 	// sem limits the LLM requests in flight (Config.Concurrency). Jobs wait for a slot
 	// before the request starts, so the HTTP timeout covers only the request itself.
 	sem chan struct{}
-	// responseFormat is the marshalled response_format; nil = none sent.
-	responseFormat json.RawMessage
+	// schemaFormat is the marshalled json_schema response_format (nil = structured
+	// output off); fallbackFormat the json_object one (nil = none sent).
+	schemaFormat   json.RawMessage
+	fallbackFormat json.RawMessage
+	// schemaRejected is set once the endpoint has rejected schemaFormat; from then on
+	// fallbackFormat is sent for the rest of the process.
+	schemaRejected atomic.Bool
 	retryBackoff   time.Duration
 	maxRetryAfter  time.Duration
 }
@@ -122,11 +128,14 @@ func NewProcessor(config Config, promptRepo PromptRepository) (*Processor, error
 	if config.Concurrency < 1 {
 		config.Concurrency = 1
 	}
-	var format json.RawMessage
-	if rf := responseFormat(config, promptCategories(prompt)); rf != nil {
-		if format, err = json.Marshal(rf); err != nil {
+	var schemaFormat, fallbackFormat json.RawMessage
+	if config.StructuredOutput {
+		if schemaFormat, err = json.Marshal(schemaResponseFormat(promptCategories(prompt))); err != nil {
 			return nil, fmt.Errorf("marshal response_format: %w", err)
 		}
+	}
+	if config.StructuredOutput || config.ForceJSON {
+		fallbackFormat = json.RawMessage(`{"type":"json_object"}`)
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = config.Concurrency // keep one connection per slot
@@ -137,7 +146,8 @@ func NewProcessor(config Config, promptRepo PromptRepository) (*Processor, error
 		prompt:         prompt,
 		jobParser:      parser.NewJobParser(),
 		sem:            make(chan struct{}, config.Concurrency),
-		responseFormat: format,
+		schemaFormat:   schemaFormat,
+		fallbackFormat: fallbackFormat,
 		retryBackoff:   defaultRetryBackoff,
 		maxRetryAfter:  defaultMaxRetryAfter,
 	}, nil
@@ -233,9 +243,6 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 	if p.config.PresPenalty != 0 {
 		payload["presence_penalty"] = p.config.PresPenalty
 	}
-	if p.responseFormat != nil {
-		payload["response_format"] = p.responseFormat
-	}
 	if p.config.DisableThink {
 		payload["think"] = false
 		// Ollama's OpenAI-compatible endpoint ignores "think" (0.40: the model still
@@ -251,12 +258,24 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 		}
 	}
 
-	jsonPayload, err := json.Marshal(payload)
-	if err != nil {
-		return nil, apperrors.NewProcessingError("", "Failed marshalling payload", err)
+	format := p.fallbackFormat
+	useSchema := p.schemaFormat != nil && !p.schemaRejected.Load()
+	if useSchema {
+		format = p.schemaFormat
 	}
-
-	content, err := p.complete(ctx, jsonPayload)
+	content, err := p.completeWith(ctx, payload, format)
+	if err != nil && useSchema && schemaRejected(err) {
+		// An endpoint without json_schema support: retry once in JSON mode and keep that
+		// mode for the rest of the process.
+		if p.schemaRejected.CompareAndSwap(false, true) {
+			log.Warn().Err(err).
+				Str("provider", p.config.Provider).
+				Str("model", p.config.Model).
+				Msg("LLM endpoint rejected response_format json_schema; falling back to json_object " +
+					"for the rest of the process (set processor.structured_output: false to skip the attempt)")
+		}
+		content, err = p.completeWith(ctx, payload, p.fallbackFormat)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -291,12 +310,48 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 	return job, nil
 }
 
+// completeWith sends payload with response_format (none if nil) and returns the content.
+func (p *Processor) completeWith(ctx context.Context, payload map[string]interface{}, format json.RawMessage) (string, error) {
+	if format != nil {
+		payload["response_format"] = format
+	} else {
+		delete(payload, "response_format")
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", apperrors.NewProcessingError("", "Failed marshalling payload", err)
+	}
+	return p.complete(ctx, body)
+}
+
+// schemaRejected reports whether err is a 400 whose body blames the response format,
+// e.g. an OpenAI-compatible endpoint that does not know json_schema.
+func schemaRejected(err error) bool {
+	var re *requestError
+	if !errors.As(err, &re) || re.status != http.StatusBadRequest {
+		return false
+	}
+	body := strings.ToLower(re.body)
+	return containsAnyOf(body, "response_format", "json_schema", "json schema", "structured output", "invalid format")
+}
+
+func containsAnyOf(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
+}
+
 // requestError is a failed LLM request; kind is its error class (see the errKind
 // constants).
 type requestError struct {
 	kind       string
 	err        error
 	retryAfter time.Duration // from a 429's Retry-After; 0 = none
+	status     int           // HTTP status of an error response; 0 = none
+	body       string        // start of an error response body
 }
 
 func (e *requestError) Error() string { return e.err.Error() }
@@ -495,7 +550,8 @@ func (p *Processor) send(ctx context.Context, body []byte) (completion, error) {
 
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		body, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorBodyBytes))
-		re := &requestError{err: fmt.Errorf("body: %s", truncateForLog(string(body), maxLoggedResponseRunes))}
+		snippet := truncateForLog(string(body), maxLoggedResponseRunes)
+		re := &requestError{err: fmt.Errorf("body: %s", snippet), status: response.StatusCode, body: snippet}
 		switch {
 		case response.StatusCode == http.StatusTooManyRequests:
 			re.kind = errKindHTTP429

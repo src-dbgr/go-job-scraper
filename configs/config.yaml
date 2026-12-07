@@ -22,10 +22,11 @@ processor:
   # locally, /app in the container). Override with PROCESSOR_PROMPT_DIR or
   # JOBSCRAPER_PROMPT_PATH (set by Dockerfile, docker-compose and Kubernetes).
   prompt_dir: prompts
-  # Send the result's JSON schema as response_format {"type":"json_schema"} (strict):
-  # OpenAI enforces it, Ollama (>= 0.5, checked with 0.40) turns it into a grammar.
-  # false = plain JSON mode (json_object), e.g. for an endpoint without json_schema
-  # support. Override with PROCESSOR_STRUCTURED_OUTPUT.
+  # Send the result's JSON schema as response_format {"type":"json_schema"} (strict).
+  # OpenAI enforces it. Ollama supports it according to the strings of the Ollama 0.40.21
+  # binary (not yet verified in a real run). If the endpoint rejects it with a 400, the
+  # job is retried once with json_object and json_object is kept for the rest of the
+  # process. false = always json_object. Override with PROCESSOR_STRUCTURED_OUTPUT.
   structured_output: true
 
 # Deadline of every scrape run (scheduled or API-triggered); a hanging run is cancelled

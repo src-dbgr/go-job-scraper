@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -13,8 +14,12 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -232,4 +237,92 @@ func TestPromptCategories_ShippedPrompt(t *testing.T) {
 	assert.Nil(t, promptCategories("Extract %s"))
 	assert.Equal(t, []string{"DEVOPS_ENGINEER", "DATA_ENGINEER"},
 		promptCategories("jobCategories: one of [devops_engineer, DATA_ENGINEER, NO_SUCH] %s"), "valid ones, in model order")
+}
+
+// fallbackLLM rejects json_schema with a 400 like an endpoint without support for it and
+// answers json_object requests; it records the response_format type of every request.
+type fallbackLLM struct {
+	mu      sync.Mutex
+	formats []string
+	reject  string // 400 body for json_schema requests
+}
+
+func (f *fallbackLLM) server(t *testing.T) *httptest.Server {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ResponseFormat *struct {
+				Type string `json:"type"`
+			} `json:"response_format"`
+		}
+		raw, _ := io.ReadAll(r.Body)
+		require.NoError(t, json.Unmarshal(raw, &body))
+		format := ""
+		if body.ResponseFormat != nil {
+			format = body.ResponseFormat.Type
+		}
+		f.mu.Lock()
+		f.formats = append(f.formats, format)
+		f.mu.Unlock()
+		if format == "json_schema" {
+			http.Error(w, f.reject, http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"choices": []map[string]interface{}{{"message": map[string]string{"content": `{"title":"Go Developer"}`}}},
+		})
+	}))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func TestProcess_FallsBackToJSONObjectWhenSchemaIsRejected(t *testing.T) {
+	var buf bytes.Buffer
+	oldLogger := log.Logger
+	log.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { log.Logger = oldLogger })
+
+	llm := &fallbackLLM{reject: `{"error":{"message":"invalid response_format type: json_schema"}}`}
+	p, err := NewProcessor(Config{APIURL: llm.server(t).URL, Timeout: 5 * time.Second, StructuredOutput: true},
+		&countingPromptRepo{prompt: "%s"})
+	require.NoError(t, err)
+
+	for i := 0; i < 3; i++ {
+		job, err := p.Process(context.Background(), models.Job{Description: jobCloudJSON})
+		require.NoError(t, err)
+		assert.Equal(t, "Go Developer", job.Title)
+	}
+	assert.Equal(t, []string{"json_schema", "json_object", "json_object", "json_object"}, llm.formats,
+		"one rejected attempt, then json_object for the rest of the process")
+	assert.Equal(t, 1, strings.Count(buf.String(), "falling back to json_object"), "warned once")
+	assert.Contains(t, buf.String(), `"level":"warn"`)
+}
+
+func TestProcess_OtherBadRequestIsNoSchemaFallback(t *testing.T) {
+	llm := &fallbackLLM{reject: `{"error":{"message":"model 'x' not found"}}`}
+	p, err := NewProcessor(Config{APIURL: llm.server(t).URL, Timeout: 5 * time.Second, StructuredOutput: true},
+		&countingPromptRepo{prompt: "%s"})
+	require.NoError(t, err)
+	_, err = p.Process(context.Background(), models.Job{Description: jobCloudJSON})
+	require.Error(t, err)
+	assert.Equal(t, []string{"json_schema"}, llm.formats, "a 400 for another reason is not retried")
+	assert.False(t, p.schemaRejected.Load())
+}
+
+// Concurrent jobs that all hit the rejection switch over once and all succeed.
+func TestProcess_SchemaFallbackIsRaceFree(t *testing.T) {
+	llm := &fallbackLLM{reject: `json_schema is not supported`}
+	p, err := NewProcessor(Config{APIURL: llm.server(t).URL, Timeout: 5 * time.Second, StructuredOutput: true, Concurrency: 4},
+		&countingPromptRepo{prompt: "%s"})
+	require.NoError(t, err)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := p.Process(context.Background(), models.Job{Description: jobCloudJSON})
+			assert.NoError(t, err)
+		}()
+	}
+	wg.Wait()
+	assert.True(t, p.schemaRejected.Load())
 }

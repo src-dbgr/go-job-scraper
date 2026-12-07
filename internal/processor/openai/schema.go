@@ -6,6 +6,8 @@ import (
 	"job-scraper/internal/models"
 	"job-scraper/internal/parser"
 	"strings"
+
+	"github.com/rs/zerolog/log"
 )
 
 // schemaName names the output schema in response_format.json_schema.
@@ -112,16 +114,26 @@ func JobSchema(categories []string) map[string]interface{} {
 func promptCategories(prompt string) []string {
 	i := strings.Index(prompt, "jobCategories")
 	if i < 0 {
+		log.Warn().Msg("Prompt has no jobCategories list; the output schema allows every valid category")
 		return nil
 	}
 	rest := prompt[i:]
 	open, end := strings.Index(rest, "["), strings.Index(rest, "]")
 	if open < 0 || end < open {
+		log.Warn().Msg("Prompt has no [..] list after jobCategories; the output schema allows every valid category")
 		return nil
 	}
 	named := map[string]bool{}
 	for _, c := range strings.Split(rest[open+1:end], ",") {
-		named[strings.ToUpper(strings.TrimSpace(c))] = true
+		c = strings.ToUpper(strings.TrimSpace(c))
+		if c == "" {
+			continue
+		}
+		if !models.IsValidJobCategory(c) {
+			log.Warn().Str("category", c).Msg("Prompt names an unknown job category; it is left out of the output schema")
+			continue
+		}
+		named[c] = true
 	}
 	var out []string
 	for _, c := range models.ValidJobCategories {
@@ -129,24 +141,20 @@ func promptCategories(prompt string) []string {
 			out = append(out, c)
 		}
 	}
+	if len(out) == 0 {
+		log.Warn().Msg("Prompt's jobCategories list names no valid category; the output schema allows every valid category")
+	}
 	return out
 }
 
-// responseFormat is the response_format of a request: a strict JSON schema, plain JSON
-// mode, or nil (none sent).
-func responseFormat(cfg Config, categories []string) interface{} {
-	switch {
-	case cfg.StructuredOutput:
-		return map[string]interface{}{
-			"type": "json_schema",
-			"json_schema": map[string]interface{}{
-				"name":   schemaName,
-				"strict": true,
-				"schema": JobSchema(categories),
-			},
-		}
-	case cfg.ForceJSON:
-		return map[string]string{"type": "json_object"}
+// schemaResponseFormat is the response_format asking for JobSchema in strict mode.
+func schemaResponseFormat(categories []string) map[string]interface{} {
+	return map[string]interface{}{
+		"type": "json_schema",
+		"json_schema": map[string]interface{}{
+			"name":   schemaName,
+			"strict": true,
+			"schema": JobSchema(categories),
+		},
 	}
-	return nil
 }
