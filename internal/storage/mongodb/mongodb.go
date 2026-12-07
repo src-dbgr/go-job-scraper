@@ -107,11 +107,20 @@ func (c *Client) SaveJob(ctx context.Context, job models.Job) error {
 	return nil
 }
 
-func (c *Client) GetJobCountByCategory(ctx context.Context) (map[string]int, error) {
-	pipeline := []bson.M{
-		{"$group": bson.M{"_id": "$jobCategories", "count": bson.M{"$sum": 1}}},
+// jobCountByCategoryPipeline counts jobs per category. jobCategories is an array,
+// so it is unwound first; jobs without categories are not counted.
+func jobCountByCategoryPipeline() mongo.Pipeline {
+	return mongo.Pipeline{
+		{{Key: "$unwind", Value: "$jobCategories"}},
+		{{Key: "$group", Value: bson.D{
+			{Key: "_id", Value: "$jobCategories"},
+			{Key: "count", Value: bson.D{{Key: "$sum", Value: 1}}},
+		}}},
 	}
-	cursor, err := c.db.Collection("jobs").Aggregate(ctx, pipeline)
+}
+
+func (c *Client) GetJobCountByCategory(ctx context.Context) (map[string]int, error) {
+	cursor, err := c.db.Collection("jobs").Aggregate(ctx, jobCountByCategoryPipeline())
 	if err != nil {
 		return nil, err
 	}
