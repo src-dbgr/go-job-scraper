@@ -77,7 +77,7 @@ func (c *runCounters) count(n *atomic.Int64, result string) {
 func (c *runCounters) KnownSkipped(url string) {
 	c.total.Add(1)
 	c.count(&c.skippedKnown, resultSkippedKnown)
-	c.seen.add(url)
+	c.seen.addCurrent(url)
 }
 
 // FetchFailed counts a hit whose details the scraper could not fetch.

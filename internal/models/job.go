@@ -43,6 +43,10 @@ type Job struct {
 	// key listing_stale_after, not stored.
 	FirstSeen *time.Time `bson:"firstSeen,omitempty" json:"firstSeen,omitempty"`
 	LastSeen  *time.Time `bson:"lastSeen,omitempty" json:"lastSeen,omitempty"`
+	// LastSeenPage is the search page (1 = first) on which the run that set LastSeen
+	// found the job; 0 = unknown. A job last seen near the end of the scraped pages may
+	// just have slid beyond them, so it does not count as safely delisted.
+	LastSeenPage int `bson:"lastSeenPage,omitempty" json:"lastSeenPage,omitempty"`
 
 	// SourceData is the scraped source data as fetched (for JobCloud the full detail
 	// JSON). It is never stored with the job or sent by the API; the scrape run keeps it

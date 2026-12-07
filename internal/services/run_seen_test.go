@@ -16,6 +16,7 @@ import (
 type seenCall struct {
 	urls []string
 	at   time.Time
+	page int
 }
 
 // recordingSeen is a storage.SeenStore in memory.
@@ -25,10 +26,10 @@ type recordingSeen struct {
 	err   error
 }
 
-func (r *recordingSeen) MarkJobsSeen(_ context.Context, urls []string, at time.Time) (int64, error) {
+func (r *recordingSeen) MarkJobsSeen(_ context.Context, urls []string, at time.Time, page int) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.calls = append(r.calls, seenCall{urls: slices.Clone(urls), at: at})
+	r.calls = append(r.calls, seenCall{urls: slices.Clone(urls), at: at, page: page})
 	return int64(len(urls)), r.err
 }
 
@@ -126,6 +127,9 @@ func TestKnownHitsUpdateLastSeenPerPageWithoutProcessing(t *testing.T) {
 	if !seen.calls[1].at.Equal(start.Add(time.Minute)) {
 		t.Errorf("second page seen at %v, want %v", seen.calls[1].at, start.Add(time.Minute))
 	}
+	if seen.calls[0].page != 1 || seen.calls[1].page != 2 {
+		t.Errorf("pages = %d, %d, want 1, 2", seen.calls[0].page, seen.calls[1].page)
+	}
 
 	// Known hits were neither fetched nor processed.
 	slices.Sort(proc.urls)
@@ -141,6 +145,13 @@ func TestKnownHitsUpdateLastSeenPerPageWithoutProcessing(t *testing.T) {
 		want := start.UTC()
 		if job.URL == "https://example.test/new2" {
 			want = start.Add(time.Minute).UTC()
+		}
+		wantPage := 1
+		if job.URL == "https://example.test/new2" {
+			wantPage = 2
+		}
+		if job.LastSeenPage != wantPage {
+			t.Errorf("%s: lastSeenPage = %d, want %d", job.URL, job.LastSeenPage, wantPage)
 		}
 		if job.Source != "jobsch" || job.FirstSeen == nil || job.LastSeen == nil ||
 			!job.FirstSeen.Equal(want) || !job.LastSeen.Equal(want) || job.FirstSeen.Location() != time.UTC {
@@ -163,6 +174,42 @@ func TestJobStoredMeanwhileIsMarkedSeen(t *testing.T) {
 	}
 	if want := []string{accountingURL(outcomeOK, 0)}; !slices.Equal(urls, want) {
 		t.Errorf("seen URLs = %v, want the job stored meanwhile %v", urls, want)
+	}
+	if seen.calls[0].page != 1 {
+		t.Errorf("page = %d, want 1, the page the job was found on", seen.calls[0].page)
+	}
+}
+
+// legacyScraper only has ScrapePages: the run takes the fallback path, which gets known
+// jobs returned and must mark them as seen too (page unknown).
+type legacyScraper struct{ urls []string }
+
+func (l *legacyScraper) Name() string { return "legacy" }
+func (l *legacyScraper) Scrape(ctx context.Context) ([]models.Job, error) {
+	return l.ScrapePages(ctx, 1)
+}
+func (l *legacyScraper) ScrapePages(context.Context, int) ([]models.Job, error) {
+	jobs := make([]models.Job, len(l.urls))
+	for i, u := range l.urls {
+		jobs[i] = models.Job{URL: u}
+	}
+	return jobs, nil
+}
+
+func TestFallbackPathMarksKnownJobsSeen(t *testing.T) {
+	known := "https://example.test/known"
+	seen := &recordingSeen{}
+	store := &savingStorage{knownStorage: knownStorage{urls: []string{known}}}
+	svc := NewScraperService(context.Background(), store, &countingProcessor{}, 0, WithSeenStore(seen))
+	res, err := svc.ExecuteScraping(context.Background(), "jobsch", &legacyScraper{urls: []string{known, "https://example.test/new"}}, 1)
+	if err != nil || res.SkippedKnown != 1 || res.ProcessedJobs != 1 {
+		t.Fatalf("run: %+v, %v", res, err)
+	}
+	if len(seen.calls) != 1 || !slices.Equal(seen.calls[0].urls, []string{known}) || seen.calls[0].page != 0 {
+		t.Errorf("MarkJobsSeen calls = %+v, want the known job with page 0 (unknown)", seen.calls)
+	}
+	if len(store.jobs) != 1 || store.jobs[0].LastSeenPage != 0 || store.jobs[0].LastSeen == nil {
+		t.Errorf("saved = %+v, want the new job with lastSeen and no page", store.jobs)
 	}
 }
 
