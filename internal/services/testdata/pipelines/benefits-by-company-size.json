@@ -1,0 +1,80 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "companySize": {
+              "$gt": {
+                "$numberInt": "0"
+              }
+            }
+          }
+        },
+        {
+          "$unwind": "$benefits"
+        },
+        {
+          "$project": {
+            "companySize": {
+              "$switch": {
+                "branches": [
+                  {
+                    "case": {
+                      "$lte": [
+                        "$companySize",
+                        {
+                          "$numberInt": "50"
+                        }
+                      ]
+                    },
+                    "then": "Small"
+                  },
+                  {
+                    "case": {
+                      "$lte": [
+                        "$companySize",
+                        {
+                          "$numberInt": "250"
+                        }
+                      ]
+                    },
+                    "then": "Medium"
+                  }
+                ],
+                "default": "Large"
+              }
+            },
+            "benefit": "$benefits"
+          }
+        },
+        {
+          "$group": {
+            "_id": {
+              "companySize": "$companySize",
+              "benefit": "$benefit"
+            },
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "count": {
+              "$numberInt": "-1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

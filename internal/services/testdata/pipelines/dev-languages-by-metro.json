@@ -1,0 +1,205 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "jobCategories": {
+              "$in": [
+                "SOFTWARE_DEVELOPER",
+                "SOFTWARE_ARCHITECT",
+                "FULLSTACK_DEVELOPER",
+                "BACKEND_DEVELOPER",
+                "FRONTEND_DEVELOPER",
+                "DEVOPS_ENGINEER",
+                "DATA_ENGINEER",
+                "DATA_SCIENTIST",
+                "MACHINE_LEARNING_ENGINEER",
+                "EMBEDDED_SYSTEMS_DEVELOPER",
+                "MOBILE_DEVELOPER",
+                "CLOUD_ENGINEER",
+                "CLOUD_SOLUTIONS_ARCHITECT",
+                "SITE_RELIABILITY_ENGINEER",
+                "QA_ENGINEER",
+                "SOFTWARE_TEST_ENGINEER",
+                "AUTOMATION_TESTER",
+                "DEVSECOPS_ENGINEER",
+                "BLOCKCHAIN_DEVELOPER",
+                "GAME_DEVELOPER"
+              ]
+            }
+          }
+        },
+        {
+          "$addFields": {
+            "metro": {
+              "$switch": {
+                "branches": [
+                  {
+                    "case": {
+                      "$regexMatch": {
+                        "input": {
+                          "$ifNull": [
+                            "$location",
+                            ""
+                          ]
+                        },
+                        "regex": "z[uü]rich",
+                        "options": "i"
+                      }
+                    },
+                    "then": "Zürich"
+                  },
+                  {
+                    "case": {
+                      "$regexMatch": {
+                        "input": {
+                          "$ifNull": [
+                            "$location",
+                            ""
+                          ]
+                        },
+                        "regex": "\\bbasel\\b",
+                        "options": "i"
+                      }
+                    },
+                    "then": "Basel"
+                  },
+                  {
+                    "case": {
+                      "$regexMatch": {
+                        "input": {
+                          "$ifNull": [
+                            "$location",
+                            ""
+                          ]
+                        },
+                        "regex": "\\bbern\\b",
+                        "options": "i"
+                      }
+                    },
+                    "then": "Bern"
+                  },
+                  {
+                    "case": {
+                      "$regexMatch": {
+                        "input": {
+                          "$ifNull": [
+                            "$location",
+                            ""
+                          ]
+                        },
+                        "regex": "gen(ève|eve|f)\\b",
+                        "options": "i"
+                      }
+                    },
+                    "then": "Genève"
+                  },
+                  {
+                    "case": {
+                      "$regexMatch": {
+                        "input": {
+                          "$ifNull": [
+                            "$location",
+                            ""
+                          ]
+                        },
+                        "regex": "\\bzug\\b",
+                        "options": "i"
+                      }
+                    },
+                    "then": "Zug"
+                  },
+                  {
+                    "case": {
+                      "$regexMatch": {
+                        "input": {
+                          "$ifNull": [
+                            "$location",
+                            ""
+                          ]
+                        },
+                        "regex": "lausanne",
+                        "options": "i"
+                      }
+                    },
+                    "then": "Lausanne"
+                  },
+                  {
+                    "case": {
+                      "$regexMatch": {
+                        "input": {
+                          "$ifNull": [
+                            "$location",
+                            ""
+                          ]
+                        },
+                        "regex": "winterthur",
+                        "options": "i"
+                      }
+                    },
+                    "then": "Winterthur"
+                  }
+                ],
+                "default": "Other"
+              }
+            }
+          }
+        },
+        {
+          "$match": {
+            "metro": {
+              "$ne": "Other"
+            }
+          }
+        },
+        {
+          "$unwind": "$languages"
+        },
+        {
+          "$group": {
+            "_id": {
+              "metro": "$metro",
+              "language": "$languages"
+            },
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$project": {
+            "metro": "$_id.metro",
+            "language": "$_id.language",
+            "count": {
+              "$numberInt": "1"
+            },
+            "_id": {
+              "$numberInt": "0"
+            }
+          }
+        },
+        {
+          "$sort": {
+            "count": {
+              "$numberInt": "-1"
+            }
+          }
+        },
+        {
+          "$limit": {
+            "$numberInt": "100"
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

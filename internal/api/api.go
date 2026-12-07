@@ -15,15 +15,17 @@ import (
 )
 
 type API struct {
-	router          *mux.Router
-	scrapers        map[string]scraper.Scraper
-	scraperConfigs  map[string]*config.ScraperConfig
-	token           string
-	storage         storage.Storage
-	processor       processor.JobProcessor
-	scraperService  *services.ScraperService
-	jobStatsService *services.JobStatisticsService
-	now             func() time.Time // clock for date windows; replaced in tests
+	router         *mux.Router
+	scrapers       map[string]scraper.Scraper
+	scraperConfigs map[string]*config.ScraperConfig
+	token          string
+	storage        storage.Storage
+	processor      processor.JobProcessor
+	scraperService *services.ScraperService
+	jobStats       *services.JobStatsService
+	devStats       *services.DevStatsService
+	devTrends      *services.DevTrendsService
+	now            func() time.Time // clock for date windows; replaced in tests
 }
 
 // Options configures the API beyond its dependencies.
@@ -41,19 +43,21 @@ func NewAPI(
 	storage storage.Storage,
 	processor processor.JobProcessor,
 	scraperService *services.ScraperService,
-	jobStatsService *services.JobStatisticsService,
+	stats *services.StatsServices,
 	opts Options,
 ) *API {
 	api := &API{
-		router:          mux.NewRouter(),
-		scrapers:        scrapers,
-		scraperConfigs:  opts.ScraperConfigs,
-		token:           opts.Token,
-		storage:         storage,
-		processor:       processor,
-		scraperService:  scraperService,
-		jobStatsService: jobStatsService,
-		now:             time.Now,
+		router:         mux.NewRouter(),
+		scrapers:       scrapers,
+		scraperConfigs: opts.ScraperConfigs,
+		token:          opts.Token,
+		storage:        storage,
+		processor:      processor,
+		scraperService: scraperService,
+		now:            time.Now,
+	}
+	if stats != nil {
+		api.jobStats, api.devStats, api.devTrends = stats.Jobs, stats.Dev, stats.Trends
 	}
 	api.setupRoutes()
 	return api

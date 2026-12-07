@@ -138,7 +138,7 @@ func TestSkillMoversSortsUnknownLast(t *testing.T) {
 func TestGetDevSkillMoversQueriesBothWindows(t *testing.T) {
 	st := &aggStorage{result: windowResult(0, nil)}
 	w := SkillMoverWindows{EarlyFrom: day(2026, 1, 1), EarlyTo: day(2026, 2, 1), LateFrom: day(2026, 2, 1), LateTo: day(2026, 3, 1)}
-	rows, err := NewJobStatisticsService(st).GetDevSkillMovers(context.Background(), w)
+	rows, err := NewDevTrendsService(st).GetDevSkillMovers(context.Background(), w)
 	if err != nil {
 		t.Fatal(err)
 	}

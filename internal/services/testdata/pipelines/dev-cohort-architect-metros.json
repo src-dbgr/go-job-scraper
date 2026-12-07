@@ -1,0 +1,168 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "jobCategories": {
+              "$in": [
+                "SOFTWARE_ARCHITECT",
+                "CLOUD_SOLUTIONS_ARCHITECT"
+              ]
+            }
+          }
+        },
+        {
+          "$addFields": {
+            "metro": {
+              "$switch": {
+                "branches": [
+                  {
+                    "case": {
+                      "$regexMatch": {
+                        "input": {
+                          "$ifNull": [
+                            "$location",
+                            ""
+                          ]
+                        },
+                        "regex": "z[uü]rich",
+                        "options": "i"
+                      }
+                    },
+                    "then": "Zürich"
+                  },
+                  {
+                    "case": {
+                      "$regexMatch": {
+                        "input": {
+                          "$ifNull": [
+                            "$location",
+                            ""
+                          ]
+                        },
+                        "regex": "\\bbasel\\b",
+                        "options": "i"
+                      }
+                    },
+                    "then": "Basel"
+                  },
+                  {
+                    "case": {
+                      "$regexMatch": {
+                        "input": {
+                          "$ifNull": [
+                            "$location",
+                            ""
+                          ]
+                        },
+                        "regex": "\\bbern\\b",
+                        "options": "i"
+                      }
+                    },
+                    "then": "Bern"
+                  },
+                  {
+                    "case": {
+                      "$regexMatch": {
+                        "input": {
+                          "$ifNull": [
+                            "$location",
+                            ""
+                          ]
+                        },
+                        "regex": "gen(ève|eve|f)\\b",
+                        "options": "i"
+                      }
+                    },
+                    "then": "Genève"
+                  },
+                  {
+                    "case": {
+                      "$regexMatch": {
+                        "input": {
+                          "$ifNull": [
+                            "$location",
+                            ""
+                          ]
+                        },
+                        "regex": "\\bzug\\b",
+                        "options": "i"
+                      }
+                    },
+                    "then": "Zug"
+                  },
+                  {
+                    "case": {
+                      "$regexMatch": {
+                        "input": {
+                          "$ifNull": [
+                            "$location",
+                            ""
+                          ]
+                        },
+                        "regex": "lausanne",
+                        "options": "i"
+                      }
+                    },
+                    "then": "Lausanne"
+                  },
+                  {
+                    "case": {
+                      "$regexMatch": {
+                        "input": {
+                          "$ifNull": [
+                            "$location",
+                            ""
+                          ]
+                        },
+                        "regex": "winterthur",
+                        "options": "i"
+                      }
+                    },
+                    "then": "Winterthur"
+                  }
+                ],
+                "default": "Other"
+              }
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": "$metro",
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$project": {
+            "metro": "$_id",
+            "count": {
+              "$numberInt": "1"
+            },
+            "_id": {
+              "$numberInt": "0"
+            }
+          }
+        },
+        {
+          "$sort": {
+            "count": {
+              "$numberInt": "-1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

@@ -19,6 +19,9 @@ const (
 )
 
 type JobCollector struct {
+	// ctx bounds the lifetime of the collector's queries: Prometheus' Collect has no
+	// context, so the app's context is handed in once.
+	ctx            context.Context
 	storage        storage.Storage
 	jobsByCategory *prometheus.GaugeVec
 	totalJobs      prometheus.Gauge
@@ -30,8 +33,11 @@ type JobCollector struct {
 	lastRefresh time.Time
 }
 
-func NewJobCollector(storage storage.Storage) *JobCollector {
+// NewJobCollector returns a collector that reads from storage. Its queries are cancelled
+// together with ctx.
+func NewJobCollector(ctx context.Context, storage storage.Storage) *JobCollector {
 	return &JobCollector{
+		ctx:     ctx,
 		storage: storage,
 		jobsByCategory: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
@@ -70,8 +76,7 @@ func (c *JobCollector) Collect(ch chan<- prometheus.Metric) {
 
 // refresh reloads the gauges from storage. On error the previous values are kept.
 func (c *JobCollector) refresh() {
-	// Prometheus' Collect has no context, so a bounded one is created here.
-	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
+	ctx, cancel := context.WithTimeout(c.ctx, c.timeout)
 	defer cancel()
 
 	categoryCount, err := c.storage.GetJobCountByCategory(ctx)

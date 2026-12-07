@@ -1,0 +1,34 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "$or": [
+              {
+                "location": {
+                  "$regularExpression": {
+                    "pattern": "Zürich",
+                    "options": "i"
+                  }
+                }
+              },
+              {
+                "location": {
+                  "$regularExpression": {
+                    "pattern": "a\\.b",
+                    "options": "i"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "$count": "count"
+        }
+      ]
+    }
+  ],
+  "result": 7
+}

@@ -29,10 +29,10 @@ func (s countStorage) GetTotalJobCount(context.Context) (int, error) { return s.
 func TestRegisterJobCollectorTwice(t *testing.T) {
 	reg := prometheus.NewRegistry()
 
-	if err := registerJobCollector(reg, metrics.NewJobCollector(countStorage{total: 1})); err != nil {
+	if err := registerJobCollector(reg, metrics.NewJobCollector(context.Background(), countStorage{total: 1})); err != nil {
 		t.Fatalf("first registration: %v", err)
 	}
-	if err := registerJobCollector(reg, metrics.NewJobCollector(countStorage{total: 2})); err != nil {
+	if err := registerJobCollector(reg, metrics.NewJobCollector(context.Background(), countStorage{total: 2})); err != nil {
 		t.Fatalf("second registration: %v", err)
 	}
 

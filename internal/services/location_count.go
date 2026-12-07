@@ -23,11 +23,11 @@ func locationCountPipeline(terms []string) mongo.Pipeline {
 
 // CountJobsByLocation returns the number of jobs whose location contains any of terms.
 // It replaces loading every job into Grafana just to count per city.
-func (s *JobStatisticsService) CountJobsByLocation(ctx context.Context, terms []string) (int64, error) {
+func (s *JobStatsService) CountJobsByLocation(ctx context.Context, terms []string) (int64, error) {
 	if len(terms) == 0 {
 		return 0, nil
 	}
-	results, err := s.storage.AggregateJobs(ctx, locationCountPipeline(terms))
+	results, err := s.aggregate(ctx, queryTimeout, locationCountPipeline(terms))
 	if err != nil {
 		return 0, err
 	}
