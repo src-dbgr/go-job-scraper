@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"job-scraper/internal/maintenance"
 )
@@ -15,6 +16,7 @@ import (
 type fakeRunners struct {
 	ran       []string
 	normalize maintenance.NormalizeOptions
+	reprocess maintenance.ReprocessOptions
 	err       error
 }
 
@@ -25,6 +27,11 @@ func (f *fakeRunners) runners() runners {
 			f.ran = append(f.ran, "normalize")
 			f.normalize = opts
 			_, _ = io.WriteString(out, "report\n")
+			return f.err
+		},
+		reprocess: func(_ context.Context, opts maintenance.ReprocessOptions, _ io.Writer) error {
+			f.ran = append(f.ran, "reprocess")
+			f.reprocess = opts
 			return f.err
 		},
 	}
@@ -92,6 +99,9 @@ func TestDispatchBadFlags(t *testing.T) {
 		{"normalize", "--limit", "-1"},
 		{"normalize", "--nope"},
 		{"normalize", "extra"},
+		{"reprocess", "--since", "yesterday"},
+		{"reprocess", "--limit", "-5"},
+		{"reprocess", "--scraper"},
 	} {
 		f := &fakeRunners{}
 		code, _, stderr := runDispatch(t, context.Background(), f, args...)
@@ -118,5 +128,23 @@ func TestDispatchCommandErrors(t *testing.T) {
 	code, _, stderr = runDispatch(t, ctx, f, "normalize")
 	if code != exitInterrupted || !strings.Contains(stderr, "interrupted") {
 		t.Errorf("cancelled: code %d, stderr %q", code, stderr)
+	}
+}
+
+func TestDispatchReprocess(t *testing.T) {
+	f := &fakeRunners{}
+	code, _, _ := runDispatch(t, context.Background(), f,
+		"reprocess", "--dry-run", "--limit", "50", "--since", "2026-11-01", "--scraper", "jobsch")
+	want := maintenance.ReprocessOptions{
+		DryRun: true, Limit: 50, Since: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), Scraper: "jobsch",
+	}
+	if code != exitOK || f.reprocess != want {
+		t.Fatalf("code %d, options %+v, want %+v", code, f.reprocess, want)
+	}
+
+	f = &fakeRunners{}
+	code, _, _ = runDispatch(t, context.Background(), f, "reprocess", "--since", "2026-11-01T08:00:00+01:00")
+	if code != exitOK || !f.reprocess.Since.Equal(time.Date(2026, 11, 1, 7, 0, 0, 0, time.UTC)) || f.reprocess.DryRun {
+		t.Errorf("RFC 3339: code %d, options %+v", code, f.reprocess)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"job-scraper/internal/config"
 	"job-scraper/internal/logging"
 	"job-scraper/internal/maintenance"
+	"job-scraper/internal/processor"
 	"job-scraper/internal/storage/mongodb"
 
 	"github.com/rs/zerolog/log"
@@ -55,5 +56,25 @@ func RunNormalize(ctx context.Context, opts maintenance.NormalizeOptions, out io
 	}
 	defer env.close(ctx)
 	_, err = maintenance.Normalize(ctx, env.store, opts, out)
+	return err
+}
+
+// RunReprocess runs the stored source data of the selected jobs through the configured
+// LLM processor again (see maintenance.Reprocess). A dry run does not set up the
+// processor.
+func RunReprocess(ctx context.Context, opts maintenance.ReprocessOptions, out io.Writer) error {
+	env, err := openCommandEnv(ctx)
+	if err != nil {
+		return err
+	}
+	defer env.close(ctx)
+
+	var proc processor.JobProcessor
+	if !opts.DryRun {
+		if proc, err = initProcessor(env.cfg); err != nil {
+			return fmt.Errorf("initialize processor: %w", err)
+		}
+	}
+	_, err = maintenance.Reprocess(ctx, env.store, proc, opts, out)
 	return err
 }

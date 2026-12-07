@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"job-scraper/internal/models"
+	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -35,4 +36,11 @@ type Storage interface {
 type SourceStore interface {
 	// SaveJobSource stores src under its URL, replacing an older record of that URL.
 	SaveJobSource(ctx context.Context, src models.JobSource) error
+}
+
+// SourceFilter selects stored job sources (see models.JobSource).
+type SourceFilter struct {
+	Source string    // scraper key; empty = all
+	Since  time.Time // fetched at or after; zero = any time
+	Limit  int64     // at most this many, newest first; 0 = all
 }
