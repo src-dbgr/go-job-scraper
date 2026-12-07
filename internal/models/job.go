@@ -11,7 +11,7 @@ type Job struct {
 	URL               string             `bson:"url" json:"url"`
 	Title             string             `bson:"title" json:"title"`
 	SourceTitle       string             `bson:"sourceTitle,omitempty" json:"sourceTitle,omitempty"` // title as published on the portal
-	Description       string             `bson:"description" json:"description"`
+	Description       string             `bson:"description" json:"description,omitempty"`           // omitted by GET /jobs (projection)
 	Company           string             `bson:"company" json:"company"`
 	Location          string             `bson:"location" json:"location"`
 	EmploymentType    string             `bson:"employmentType" json:"employmentType"`

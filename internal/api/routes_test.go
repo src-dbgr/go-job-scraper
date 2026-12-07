@@ -9,6 +9,7 @@ import (
 
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
+	"job-scraper/internal/storage"
 
 	"github.com/gorilla/mux"
 	"go.mongodb.org/mongo-driver/bson"
@@ -21,9 +22,18 @@ type fakeStorage struct {
 	jobs      map[string]models.Job
 	lookedUp  []string
 	urlsCalls int
+
+	// ListJobs: list is the page returned, total the reported count, listOpts the calls.
+	list     []models.Job
+	total    int64
+	listErr  error
+	listOpts []storage.JobListOptions
 }
 
-func (f *fakeStorage) GetJobs(ctx context.Context) ([]models.Job, error) { return nil, nil }
+func (f *fakeStorage) ListJobs(ctx context.Context, opts storage.JobListOptions) ([]models.Job, int64, error) {
+	f.listOpts = append(f.listOpts, opts)
+	return f.list, f.total, f.listErr
+}
 
 func (f *fakeStorage) GetJobByID(ctx context.Context, id string) (*models.Job, error) {
 	f.lookedUp = append(f.lookedUp, id)

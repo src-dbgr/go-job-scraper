@@ -11,6 +11,7 @@ import (
 
 	"job-scraper/internal/models"
 	"job-scraper/internal/scraper"
+	"job-scraper/internal/storage"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -19,7 +20,9 @@ import (
 // fakeStorage is an in-memory storage.Storage; only the methods used by ScraperService do work.
 type fakeStorage struct{ saved atomic.Int64 }
 
-func (f *fakeStorage) GetJobs(context.Context) ([]models.Job, error)           { return nil, nil }
+func (f *fakeStorage) ListJobs(context.Context, storage.JobListOptions) ([]models.Job, int64, error) {
+	return nil, 0, nil
+}
 func (f *fakeStorage) GetJobByID(context.Context, string) (*models.Job, error) { return nil, nil }
 func (f *fakeStorage) GetJobCountByCategory(context.Context) (map[string]int, error) {
 	return nil, nil

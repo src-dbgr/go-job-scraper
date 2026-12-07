@@ -3,6 +3,7 @@ package mongodb
 import (
 	"context"
 	"job-scraper/internal/models"
+	"job-scraper/internal/storage"
 	"testing"
 	"time"
 
@@ -27,9 +28,9 @@ func (m *MockJobRepository) GetJobByID(ctx context.Context, id string) (*models.
 	return args.Get(0).(*models.Job), args.Error(1)
 }
 
-func (m *MockJobRepository) GetJobs(ctx context.Context) ([]models.Job, error) {
-	args := m.Called(ctx)
-	return args.Get(0).([]models.Job), args.Error(1)
+func (m *MockJobRepository) ListJobs(ctx context.Context, opts storage.JobListOptions) ([]models.Job, int64, error) {
+	args := m.Called(ctx, opts)
+	return args.Get(0).([]models.Job), args.Get(1).(int64), args.Error(2)
 }
 
 func (m *MockJobRepository) GetJobCountByCategory(ctx context.Context) (map[string]int, error) {
