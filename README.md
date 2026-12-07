@@ -293,23 +293,59 @@ This includes:
    docker build -t job-scraper:latest .
    ```
 
-6. **Load the Docker image into Minikube**:
+6. **Load the Docker image into the cluster** (the Deployment uses
+   `imagePullPolicy: IfNotPresent`, so the locally loaded `job-scraper:latest` is used and
+   nothing is pulled from a registry):
 
    ```bash
-   minikube image load job-scraper:latest
+   minikube image load job-scraper:latest          # Minikube
+   kind load docker-image job-scraper:latest       # kind
+   # OrbStack Kubernetes shares the Docker image store: the image from step 5 is already there
    ```
 
-7. **Create a new Kubernetes namespace**:
+   After a rebuild with the same tag, restart the pod (`kubectl rollout restart
+   deployment/job-scraper -n job-scraper`) or use a new tag.
+
+7. **Create the namespace and the Secrets**:
+
+   The Secrets are not part of the manifests and are never committed. Create them once
+   (replace every `CHANGE_ME`):
 
    ```bash
    kubectl create namespace job-scraper
+
+   kubectl create secret generic app-secrets -n job-scraper \
+     --from-literal=OPENAI_API_KEY=CHANGE_ME \
+     --from-literal=API_TOKEN="$(openssl rand -hex 32)"
+
+   kubectl create secret generic mongodb-secrets -n job-scraper \
+     --from-literal=root-username=CHANGE_ME \
+     --from-literal=root-password=CHANGE_ME \
+     --from-literal=CONNECTION_STRING='mongodb://CHANGE_ME:CHANGE_ME@mongodb:27017'
    ```
+
+   Alternatively copy `deployments/kubernetes/secrets.example.yaml` to `secrets.yaml` in the
+   same folder (ignored by Git), fill it in and run
+   `kubectl apply -n job-scraper -f deployments/kubernetes/secrets.yaml`.
+   The pod does not start without `API_TOKEN`.
 
 8. **Apply the Kubernetes configurations**:
 
    ```bash
-   kubectl apply -k deployments/kubernetes/
+   make -s k8s-manifests | kubectl apply -f -
    ```
+
+   `make k8s-manifests` runs
+   `kubectl kustomize --load-restrictor LoadRestrictionsNone deployments/kubernetes`.
+   The ConfigMaps `app-config-files` and `app-prompts` are generated directly from
+   `configs/config.yaml` and `prompts/job_extraction.txt`, so there is no second copy to keep
+   in sync; their names get a content hash, so a changed config or prompt rolls the pod.
+   Plain `kubectl apply -k deployments/kubernetes/` fails on purpose, because Kustomize only
+   reads files outside the kustomization folder with that flag.
+   Kubernetes-specific values (MongoDB URI from the Secret, prompt and config paths,
+   `PROCESSOR_TYPE=openai`) are set as environment variables in
+   `deployments/kubernetes/configmap.yaml` and `deployment.yaml`; they override the keys of
+   `configs/config.yaml`.
 
 9. **Check Pod status** (repeat until all pods are in the "Running" state):
 
@@ -490,9 +526,7 @@ This includes:
 **Note**: Before deploying, make sure to:
 - Replace the registry with your actual container registry
 - Update the host in the Ingress configuration
-- Set your actual secrets in `secrets.yaml`
-  - Base64 encoding: `echo -n "your-string-here" | base64`
-  - Base64 decoding: `echo "your-string-here" | base64 --decode`
+- Create the Secrets `app-secrets` and `mongodb-secrets` (step 7); never commit them
 - Adjust resource limits based on your needs
 
 #### Service Access
