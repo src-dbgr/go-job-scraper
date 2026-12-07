@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"job-scraper/internal/services"
 	"job-scraper/internal/storage"
 
+	"github.com/rs/zerolog"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 )
@@ -107,13 +109,34 @@ func TestScheduledRunStopsOnAppShutdown(t *testing.T) {
 	}
 }
 
-// pageScraper returns no hits (end of results) or, if err is set, that error.
-type pageScraper struct{ err error }
+// pageScraper returns no hits (end of results) or, if err is set, that error; with jobs
+// set, it returns that many jobs on page 1.
+type pageScraper struct {
+	err  error
+	jobs int
+}
 
 func (p pageScraper) Name() string                                 { return "page" }
 func (p pageScraper) Scrape(context.Context) ([]models.Job, error) { return nil, nil }
-func (p pageScraper) ScrapePage(context.Context, int, map[string]bool) ([]models.Job, int, error) {
+func (p pageScraper) ScrapePage(_ context.Context, page int, _ map[string]bool) ([]models.Job, int, error) {
+	if page == 1 && p.jobs > 0 {
+		jobs := make([]models.Job, p.jobs)
+		for i := range jobs {
+			jobs[i] = models.Job{URL: fmt.Sprintf("https://example.test/%d", i)}
+		}
+		return jobs, len(jobs), nil
+	}
 	return nil, 0, p.err
+}
+
+// failOddProcessor fails every job whose URL ends in an odd digit.
+type failOddProcessor struct{}
+
+func (failOddProcessor) Process(_ context.Context, job models.Job) (models.Job, error) {
+	if strings.IndexAny(job.URL[len(job.URL)-1:], "13579") == 0 {
+		return job, errors.New("LLM timeout")
+	}
+	return job, nil
 }
 
 // Scheduled runs show up in the service's status like API-triggered ones.
@@ -126,9 +149,11 @@ func TestScheduledRunStatus(t *testing.T) {
 	}{
 		{"completed", pageScraper{}, services.StatusCompleted, ""},
 		{"failed", pageScraper{err: fmt.Errorf("portal down: %w", scraper.ErrAbortRun)}, services.StatusFailed, "scrape failed"},
+		{"completed with errors", pageScraper{jobs: 4}, services.StatusCompletedWithErrors, "partial failure"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := services.NewScraperService(context.Background(), fakeStorage{}, nil, 0)
+			svc := services.NewScraperService(context.Background(), fakeStorage{}, failOddProcessor{}, 0,
+				services.WithFailureThreshold(0.2, 1))
 			s := NewScheduler(svc, map[string]scraper.Scraper{"page": tc.scr},
 				[]ScraperConfig{{Type: "page", Schedule: &onceSchedule{}, Pages: 2}})
 			s.runScraper(context.Background(), tc.scr, "page")
@@ -139,6 +164,23 @@ func TestScheduledRunStatus(t *testing.T) {
 				t.Fatalf("statuses = %+v, want %s/%q", st, tc.wantStatus, tc.wantError)
 			}
 		})
+	}
+}
+
+// Only a failed run is logged as an error.
+func TestFailedRunLogLevel(t *testing.T) {
+	for status, want := range map[string]zerolog.Level{
+		services.StatusFailed:              zerolog.ErrorLevel,
+		services.StatusCompletedWithErrors: zerolog.WarnLevel,
+		services.StatusCancelled:           zerolog.WarnLevel,
+	} {
+		level, msg := failedRunLog(status)
+		if level != want {
+			t.Errorf("%s: level %v, want %v", status, level, want)
+		}
+		if status == services.StatusCompletedWithErrors && msg != "Scheduled scraping completed with errors" {
+			t.Errorf("%s: message %q", status, msg)
+		}
 	}
 }
 

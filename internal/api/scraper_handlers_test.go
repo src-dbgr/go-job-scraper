@@ -16,6 +16,8 @@ import (
 	"job-scraper/internal/models"
 	"job-scraper/internal/scraper"
 	"job-scraper/internal/services"
+
+	"github.com/rs/zerolog"
 )
 
 // runStorage is a fakeStorage that is safe for concurrent runs.
@@ -380,5 +382,28 @@ func TestScrapeCancelledByShutdownIsRecorded(t *testing.T) {
 	}
 	if st := env.waitStatus(t, "a", "Cancelled"); st.Error != "cancelled: shutdown" {
 		t.Fatalf("want error category cancelled: shutdown, got %+v", st)
+	}
+}
+
+// Only a failed run is logged as an error.
+func TestRunResultLogLevel(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		err    error
+		want   zerolog.Level
+	}{
+		{services.StatusCompleted, nil, zerolog.InfoLevel},
+		{services.StatusCompletedWithErrors, services.ErrTooManyJobsFailed, zerolog.WarnLevel},
+		{services.StatusFailed, errors.New("portal down"), zerolog.ErrorLevel},
+		{services.StatusFailed, services.ErrTooManyJobsFailed, zerolog.ErrorLevel},
+		{services.StatusCancelled, context.DeadlineExceeded, zerolog.WarnLevel},
+		{services.StatusCancelled, fmt.Errorf("%w: %w", context.Canceled, services.ErrShuttingDown), zerolog.InfoLevel},
+	} {
+		if level, _ := runResultLog(tc.status, tc.err); level != tc.want {
+			t.Errorf("%s/%v: level %v, want %v", tc.status, tc.err, level, tc.want)
+		}
+	}
+	if _, msg := runResultLog(services.StatusCompletedWithErrors, services.ErrTooManyJobsFailed); msg != "API-triggered scraping completed with errors" {
+		t.Errorf("message = %q", msg)
 	}
 }

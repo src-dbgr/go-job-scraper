@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/robfig/cron/v3"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
@@ -96,12 +97,14 @@ func (s *Scheduler) runScraper(ctx context.Context, scraper scraper.Scraper, scr
 		return
 	}
 	if err != nil {
-		// Also a run that went through but lost too many jobs (CompletedWithErrors).
-		log.Error().
-			Err(err).
+		level, msg := failedRunLog(result.Status)
+		log.WithLevel(level).Err(err).
 			Str("scraper", scraper.Name()).
 			Str("status", result.Status).
-			Msg("Scheduled scraping failed")
+			Int("total_jobs", result.TotalJobs).
+			Int("processed_jobs", result.ProcessedJobs).
+			Int("failed_jobs", result.FailedJobs).
+			Msg(msg)
 		return
 	}
 
@@ -111,4 +114,17 @@ func (s *Scheduler) runScraper(ctx context.Context, scraper scraper.Scraper, scr
 		Int("processed_jobs", result.ProcessedJobs).
 		Str("status", result.Status).
 		Msg("Scheduled scraping completed")
+}
+
+// failedRunLog returns level and message of the line that ends a scheduled run with an
+// error and the given status: error only for a failed run; a run that went through but
+// lost too many jobs, or one that hit its timeout, is a warning.
+func failedRunLog(status string) (zerolog.Level, string) {
+	switch status {
+	case services.StatusCompletedWithErrors:
+		return zerolog.WarnLevel, "Scheduled scraping completed with errors"
+	case services.StatusCancelled:
+		return zerolog.WarnLevel, "Scheduled scraping cancelled"
+	}
+	return zerolog.ErrorLevel, "Scheduled scraping failed"
 }
