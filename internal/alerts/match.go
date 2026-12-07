@@ -8,10 +8,14 @@ package alerts
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"job-scraper/internal/config"
 	"job-scraper/internal/models"
 	"job-scraper/internal/parser"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Matcher decides whether a job matches one profile. Build it with NewMatcher; it is
@@ -59,7 +63,7 @@ func (m *Matcher) Match(job *models.Job) bool {
 	return m.matchScraper(job) &&
 		m.matchCategories(job) &&
 		m.matchSkills(job) &&
-		containsAnyFolded(job.Location, m.locations) &&
+		m.matchLocation(job) &&
 		m.matchWorkModel(job) &&
 		m.matchSalary(job) &&
 		m.matchExperience(job) &&
@@ -150,6 +154,43 @@ func CHFSalary(job *models.Job) (int, bool) {
 	return amount, amount > 0
 }
 
+// matchLocation finds a location as whole words: "Bern" matches "Bern" and
+// "Bern-Bümpliz", but not "Bernex".
+func (m *Matcher) matchLocation(job *models.Job) bool {
+	if len(m.locations) == 0 {
+		return true
+	}
+	folded := fold(job.Location)
+	for _, n := range m.locations {
+		if containsWord(folded, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// containsWord reports whether needle occurs in text with no letter or digit right
+// before or after it. Plain search, no regular expression.
+func containsWord(text, needle string) bool {
+	for from := 0; from <= len(text)-len(needle); {
+		i := strings.Index(text[from:], needle)
+		if i < 0 {
+			return false
+		}
+		start, end := from+i, from+i+len(needle)
+		before, _ := utf8.DecodeLastRuneInString(text[:start])
+		after, _ := utf8.DecodeRuneInString(text[end:])
+		if (start == 0 || !isWordRune(before)) && (end == len(text) || !isWordRune(after)) {
+			return true
+		}
+		_, size := utf8.DecodeRuneInString(text[start:])
+		from = start + size
+	}
+	return false
+}
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
 func (m *Matcher) matchExperience(job *models.Job) bool {
 	return m.expMax == nil || job.YearsOfExperience <= *m.expMax
 }
@@ -189,9 +230,10 @@ var folder = strings.NewReplacer(
 	"ç", "c",
 )
 
-// fold lower-cases s, removes accents (see folder) and collapses whitespace.
+// fold brings s into NFC (a decomposed "u" + combining diaeresis becomes "ü"),
+// lower-cases it, removes accents (see folder) and collapses whitespace.
 func fold(s string) string {
-	return strings.Join(strings.Fields(folder.Replace(strings.ToLower(s))), " ")
+	return strings.Join(strings.Fields(folder.Replace(strings.ToLower(norm.NFC.String(s)))), " ")
 }
 
 func foldAll(list []string) []string {
