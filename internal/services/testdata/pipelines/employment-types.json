@@ -4,7 +4,9 @@
       "pipeline": [
         {
           "$group": {
-            "_id": "$employmentType",
+            "_id": {
+              "$toLower": "$employmentType"
+            },
             "count": {
               "$sum": {
                 "$numberInt": "1"

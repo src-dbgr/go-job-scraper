@@ -49,7 +49,7 @@
                     ""
                   ]
                 },
-                "regex": "contract|freelance|contractor|befristet",
+                "regex": "contract|freelance|contractor|befristet|temporary",
                 "options": "i"
               }
             }

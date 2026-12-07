@@ -94,11 +94,11 @@ func (s *DevStatsService) GetDevPostingsPerDay(ctx context.Context) ([]bson.M, e
 }
 
 // GetDevMustSkillFrequencyPerDay counts per day the Dev jobs whose mustSkills hold
-// skill (exact, case-insensitive).
+// skill or a synonym (exact, case-insensitive; see skillMatch).
 func (s *DevStatsService) GetDevMustSkillFrequencyPerDay(ctx context.Context, skill string) ([]bson.M, error) {
 	match := bson.D{
 		{Key: "jobCategories", Value: bson.D{{Key: "$in", Value: models.DevFocusCategories}}},
-		{Key: "mustSkills", Value: bson.D{{Key: "$regex", Value: exactMatchRegex(skill)}}},
+		{Key: "mustSkills", Value: skillMatch(skill)},
 		{Key: "postingDate", Value: bson.D{{Key: "$ne", Value: nil}}},
 	}
 	return s.devPostingsPer(ctx, match, dayFormat, "day")
