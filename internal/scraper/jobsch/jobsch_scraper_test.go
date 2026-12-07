@@ -8,6 +8,7 @@ import (
 	"io"
 	"job-scraper/internal/httpx"
 	"job-scraper/internal/models"
+	"job-scraper/internal/scraper"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -229,5 +230,11 @@ func TestSearchAndDetailShareRequestDelay(t *testing.T) {
 		if gap := stamps[i].Sub(stamps[i-1]); gap < delay-15*time.Millisecond {
 			t.Errorf("gap %d = %v, want >= %v", i, gap, delay)
 		}
+	}
+}
+
+func TestErrTooManyFailuresAbortsRun(t *testing.T) {
+	if !errors.Is(fmt.Errorf("Jobs.ch: %w", ErrTooManyFailures), scraper.ErrAbortRun) {
+		t.Fatal("ErrTooManyFailures must wrap scraper.ErrAbortRun")
 	}
 }

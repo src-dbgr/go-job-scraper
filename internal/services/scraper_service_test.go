@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"job-scraper/internal/models"
+	"job-scraper/internal/scraper"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -515,5 +516,161 @@ func TestStatusShowsErrorCategoryOnly(t *testing.T) {
 	st := svc.Statuses()[0]
 	if st.Status != StatusFailed || st.Error != "storage error" {
 		t.Fatalf("status = %+v, want Failed with category only", st)
+	}
+}
+
+// abortingPageScraper returns 2 jobs per page; on page abortPage it returns them together
+// with an error that aborts the run.
+type abortingPageScraper struct{ abortPage int }
+
+func (a *abortingPageScraper) Name() string                                 { return "aborting" }
+func (a *abortingPageScraper) Scrape(context.Context) ([]models.Job, error) { return nil, nil }
+func (a *abortingPageScraper) ScrapePage(_ context.Context, page int, _ map[string]bool) ([]models.Job, int, error) {
+	jobs := []models.Job{
+		{URL: fmt.Sprintf("https://example.test/abort/%d/a", page)},
+		{URL: fmt.Sprintf("https://example.test/abort/%d/b", page)},
+	}
+	if page == a.abortPage {
+		return jobs, 20, fmt.Errorf("portal: %w", scraper.ErrAbortRun)
+	}
+	return jobs, 20, nil
+}
+
+func TestAbortedPageKeepsJobsAndFailsRun(t *testing.T) {
+	st := &fakeStorage{}
+	svc := NewScraperService(context.Background(), st, quickProcessor{}, 0)
+
+	res, err := svc.ExecuteScraping(context.Background(), "a", &abortingPageScraper{abortPage: 2}, 5)
+	if !errors.Is(err, scraper.ErrAbortRun) || res.Status != StatusFailed {
+		t.Fatalf("want Failed with ErrAbortRun, got %+v, %v", res, err)
+	}
+	// Pages 1 and 2 were processed, including the jobs returned with the abort; page 3
+	// was never requested.
+	if res.TotalJobs != 4 || res.ProcessedJobs != 4 || st.saved.Load() != 4 {
+		t.Fatalf("total/processed/saved = %d/%d/%d, want 4/4/4", res.TotalJobs, res.ProcessedJobs, st.saved.Load())
+	}
+	if s := svc.Statuses()[0]; s.Status != StatusFailed || s.Error != "scrape failed" || s.Jobs != 4 {
+		t.Fatalf("status = %+v", s)
+	}
+}
+
+// timeoutStorage fails like a Mongo call that hit its own timeout inside a live run.
+type timeoutStorage struct{ fakeStorage }
+
+func (*timeoutStorage) GetExistingURLs(context.Context) (map[string]bool, error) {
+	return nil, fmt.Errorf("server selection error: %w", context.DeadlineExceeded)
+}
+
+// timeoutScraper fails like an HTTP request that hit the client timeout.
+type timeoutScraper struct{}
+
+func (timeoutScraper) Name() string { return "timeout" }
+func (timeoutScraper) Scrape(context.Context) ([]models.Job, error) {
+	return nil, fmt.Errorf("Get \"https://example.test\": %w", context.DeadlineExceeded)
+}
+
+// A timeout of a single call is not a run timeout: the category comes from the run's
+// context, not from the error chain.
+func TestInnerTimeoutIsNotRunTimeout(t *testing.T) {
+	svc := NewScraperService(context.Background(), &timeoutStorage{}, quickProcessor{}, time.Hour)
+	if _, err := svc.ExecuteScraping(context.Background(), "a", &fakePageScraper{perPage: 1}, 1); err == nil {
+		t.Fatal("want storage error")
+	}
+	if s := svc.Statuses()[0]; s.Status != StatusFailed || s.Error != "storage error" {
+		t.Fatalf("Mongo timeout: status = %+v, want Failed/storage error", s)
+	}
+
+	svc = NewScraperService(context.Background(), &fakeStorage{}, quickProcessor{}, time.Hour)
+	if _, err := svc.ExecuteScraping(context.Background(), "a", timeoutScraper{}, 0); err == nil {
+		t.Fatal("want scrape error")
+	}
+	if s := svc.Statuses()[0]; s.Status != StatusFailed || s.Error != "scrape failed" {
+		t.Fatalf("HTTP timeout: status = %+v, want Failed/scrape failed", s)
+	}
+}
+
+// Shutdown wins over a pending run timeout.
+func TestShutdownBeforeRunTimeout(t *testing.T) {
+	proc := &blockingProcessor{started: make(chan struct{}, 1)}
+	svc := NewScraperService(context.Background(), &fakeStorage{}, proc, 500*time.Millisecond)
+	wait, err := svc.StartScraping(context.Background(), "a", &fakePageScraper{perPage: 5}, 1)
+	if err != nil {
+		t.Fatalf("StartScraping: %v", err)
+	}
+	<-proc.started
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := svc.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	wait()
+	if s := svc.Statuses()[0]; s.Status != StatusCancelled || s.Error != "cancelled: shutdown" {
+		t.Fatalf("status = %+v, want Cancelled/cancelled: shutdown", s)
+	}
+}
+
+// Between SIGINT/SIGTERM (base context ends) and Shutdown, no run is accepted.
+func TestNoRunAfterBaseContextEnded(t *testing.T) {
+	base, cancel := context.WithCancel(context.Background())
+	svc := NewScraperService(base, &fakeStorage{}, quickProcessor{}, 0)
+	cancel()
+	deadline := time.Now().Add(time.Second)
+	for svc.base.Err() == nil { // the base is cancelled by an AfterFunc goroutine
+		if time.Now().After(deadline) {
+			t.Fatal("base context not cancelled")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if _, err := svc.StartScraping(context.Background(), "a", &fakePageScraper{perPage: 1}, 1); !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("StartScraping: want ErrShuttingDown, got %v", err)
+	}
+	if _, err := svc.ExecuteScraping(context.Background(), "a", &fakePageScraper{perPage: 1}, 1); !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("ExecuteScraping: want ErrShuttingDown, got %v", err)
+	}
+	if len(svc.Statuses()) != 0 {
+		t.Fatal("refused runs must not leave a status")
+	}
+}
+
+type panickingScraper struct{}
+
+func (panickingScraper) Name() string                                 { return "panic" }
+func (panickingScraper) Scrape(context.Context) ([]models.Job, error) { panic("boom") }
+
+type panickingProcessor struct{}
+
+func (panickingProcessor) Process(context.Context, models.Job) (models.Job, error) { panic("boom") }
+
+func TestPanicFailsRunAndFreesKey(t *testing.T) {
+	svc := NewScraperService(context.Background(), &fakeStorage{}, quickProcessor{}, 0)
+
+	res, err := svc.ExecuteScraping(context.Background(), "a", panickingScraper{}, 0)
+	if !errors.Is(err, errRunPanicked) || res.Status != StatusFailed {
+		t.Fatalf("ExecuteScraping: want Failed with errRunPanicked, got %+v, %v", res, err)
+	}
+	wait, err := svc.StartScraping(context.Background(), "a", panickingScraper{}, 0)
+	if err != nil {
+		t.Fatalf("key not freed after panic: %v", err)
+	}
+	if res, err := wait(); !errors.Is(err, errRunPanicked) || res.Status != StatusFailed {
+		t.Fatalf("StartScraping: want Failed with errRunPanicked, got %+v, %v", res, err)
+	}
+	if s := svc.Statuses()[0]; s.Status != StatusFailed || s.Error != "scrape failed" {
+		t.Fatalf("status = %+v", s)
+	}
+	wait, err = svc.StartScraping(context.Background(), "a", panickingScraper{}, 0)
+	if err != nil {
+		t.Fatalf("key not freed after panic in StartScraping: %v", err)
+	}
+	wait()
+}
+
+// A panic while processing one job is logged; the workers and the run carry on.
+func TestPanicInJobProcessingDoesNotStopRun(t *testing.T) {
+	svc := NewScraperService(context.Background(), &fakeStorage{}, panickingProcessor{}, 0)
+	res, err := svc.ExecuteScraping(context.Background(), "a", &abortingPageScraper{}, 2)
+	if err != nil || res.Status != StatusCompleted || res.TotalJobs != 4 || res.ProcessedJobs != 0 {
+		t.Fatalf("want Completed with 4 found, 0 processed, got %+v, %v", res, err)
 	}
 }
