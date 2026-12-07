@@ -390,3 +390,21 @@ func ollamaPayload(t *testing.T, keepAlive string) map[string]any {
 	}
 	return got
 }
+
+// URL and the public Link come from the scraper; the LLM result never replaces them.
+func TestProcessKeepsURLAndLink(t *testing.T) {
+	_, url := newSlotLLM(t, func(_ int64, w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"title\":\"Dev\",\"link\":\"https://llm.example/x\"}"}}]}`)
+	})
+	p := newSlotProcessor(t, url, time.Second, 1)
+	in := testJob()
+	in.Link = "https://www.jobup.ch/fr/emplois/detail/1/"
+
+	out, err := p.Process(context.Background(), in)
+	if err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if out.URL != in.URL || out.Link != in.Link {
+		t.Errorf("URL/Link = %q/%q, want %q/%q", out.URL, out.Link, in.URL, in.Link)
+	}
+}

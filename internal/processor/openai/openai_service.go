@@ -147,6 +147,7 @@ func (p *Processor) Process(ctx context.Context, job models.Job) (models.Job, er
 
 	// Preserve the original URL and any other fields that should not be overwritten
 	updatedJob.URL = job.URL
+	updatedJob.Link = job.Link // public posting page, set by the scraper
 	// Dates from the source data are authoritative; the LLM only copies (or guesses) them.
 	if !posting.PostingDate.IsZero() {
 		updatedJob.PostingDate = posting.PostingDate

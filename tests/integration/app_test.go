@@ -444,6 +444,8 @@ func TestJobScraper(t *testing.T) {
 			t.Logf("job %q at %q: categories=%v must=%v", job.Title, job.Company, job.JobCategories, job.MustSkills)
 			validateJobProperties(t, job)
 			assert.True(t, strings.HasPrefix(job.URL, upstream.URL), "job URL %q should point to the fake portal", job.URL)
+			id := path.Base(job.URL)
+			assert.Equal(t, upstream.URL+"/de/stellenangebote/detail/"+id+"/", job.Link, "public posting link")
 		}
 		assert.Empty(t, upstream.unexpectedRequests(), "fake upstream got unexpected requests")
 	})

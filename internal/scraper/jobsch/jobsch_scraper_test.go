@@ -240,3 +240,37 @@ func TestErrTooManyFailuresAbortsRun(t *testing.T) {
 		t.Fatal("ErrTooManyFailures must wrap scraper.ErrAbortRun")
 	}
 }
+
+func TestJobLink(t *testing.T) {
+	// IDs in the format of real JobCloud job IDs (see README log sample).
+	const id = "3b711e5a-f0e6-40b8-a8c8-df1c5bea1458"
+	tests := []struct {
+		name, baseURL, want string
+	}{
+		{"jobs.ch", "https://www.jobs.ch/api/v1", "https://www.jobs.ch/de/stellenangebote/detail/" + id + "/"},
+		{"jobup.ch", "https://www.jobup.ch/api/v1", "https://www.jobup.ch/fr/emplois/detail/" + id + "/"},
+		{"jobup.ch without www", "https://jobup.ch/api/v1", "https://jobup.ch/fr/emplois/detail/" + id + "/"},
+		{"other host keeps scheme and port", "http://127.0.0.1:8080/api/v1", "http://127.0.0.1:8080/de/stellenangebote/detail/" + id + "/"},
+		{"no host", "not a url", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, JobLink(tt.baseURL, id))
+		})
+	}
+	assert.Empty(t, JobLink("https://www.jobs.ch/api/v1", ""), "empty job ID")
+}
+
+func TestFetchJobSetsLinkAndKeepsAPIURL(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"title":"Go Dev","job_id":"abc-1"}`))
+	}))
+	defer ts.Close()
+
+	job, err := NewJobsChFetcher(httpx.New(httpx.Options{}), ts.URL+"/api/v1").FetchJob(context.Background(), "abc-1")
+	if !assert.NoError(t, err) {
+		return
+	}
+	assert.Equal(t, ts.URL+"/api/v1/public/search/job/abc-1", job.URL, "URL stays the API URL (dedup key)")
+	assert.Equal(t, ts.URL+"/de/stellenangebote/detail/abc-1/", job.Link)
+}
