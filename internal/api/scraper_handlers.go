@@ -3,76 +3,93 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"job-scraper/internal/scraper"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
+
+	"job-scraper/internal/config"
+	"job-scraper/internal/services"
 
 	"github.com/gorilla/mux"
 	"github.com/rs/zerolog/log"
 )
 
-func (a *API) handleScrape(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	scraperName := vars["scraper"]
+// shutdownRetryAfter is the Retry-After (seconds) sent when a run is refused because the
+// service is shutting down; a restarted instance should be up by then.
+const shutdownRetryAfter = "30"
 
-	s, ok := a.scrapers[scraperName]
-	if !ok {
-		http.Error(w, "Scraper not found", http.StatusNotFound)
+// handleScrape starts a run of one scraper in the background and answers 202 once the
+// run is accepted. At most one run per scraper (scheduled or API-triggered) runs at a time.
+func (a *API) handleScrape(w http.ResponseWriter, r *http.Request) {
+	name := mux.Vars(r)["scraper"]
+
+	s, ok := a.scrapers[name]
+	cfg := a.scraperConfigs[name]
+	if !ok || cfg == nil {
+		http.Error(w, fmt.Sprintf("scraper %q not found", name), http.StatusNotFound)
 		return
 	}
 
-	pages := 1 // Default value
-	if pagesStr := r.URL.Query().Get("pages"); pagesStr != "" {
-		if p, err := strconv.Atoi(pagesStr); err == nil && p > 0 {
-			pages = p
-		}
+	pages, err := parsePages(r.URL.Query().Get("pages"), cfg)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 
 	// The run may outlive the request, but not the process: drop the request's
-	// cancellation; the ScraperService cancels the run on shutdown.
-	go a.runScraper(context.WithoutCancel(r.Context()), scraperName, s, pages)
+	// cancellation; the ScraperService cancels the run on shutdown or timeout.
+	wait, err := a.scraperService.StartScraping(context.WithoutCancel(r.Context()), name, s, pages)
+	switch {
+	case errors.Is(err, services.ErrAlreadyRunning):
+		http.Error(w, fmt.Sprintf("scraper %q is already running", name), http.StatusConflict)
+		return
+	case errors.Is(err, services.ErrShuttingDown):
+		w.Header().Set("Retry-After", shutdownRetryAfter)
+		http.Error(w, "service is shutting down", http.StatusServiceUnavailable)
+		return
+	case err != nil:
+		log.Error().Err(err).Str("scraper", name).Msg("Failed to start scraper")
+		http.Error(w, "failed to start scraper", http.StatusInternalServerError)
+		return
+	}
+	log.Info().Str("scraper", name).Int("pages", pages).Msg("Started scraper via API")
+	go logResult(name, wait)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	json.NewEncoder(w).Encode(map[string]string{"message": "Scraping job started", "scraper": scraperName, "pages": strconv.Itoa(pages)})
+	json.NewEncoder(w).Encode(map[string]string{"message": "Scraping job started", "scraper": name, "pages": strconv.Itoa(pages)})
 }
 
-func (a *API) handleScrapersStatus(w http.ResponseWriter, r *http.Request) {
-	statuses := []ScraperStatus{}
-	a.runningScrapers.Range(func(key, value interface{}) bool {
-		if status, ok := value.(*ScraperStatus); ok {
-			statuses = append(statuses, *status)
-		}
-		return true
-	})
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(statuses)
-}
-
-func (a *API) runScraper(ctx context.Context, scraperName string, s scraper.Scraper, pages int) {
-	a.runningScrapers.Store(scraperName, &ScraperStatus{Name: scraperName, Status: "Running", Jobs: 0})
-	defer a.runningScrapers.Delete(scraperName)
-
-	log.Info().
-		Str("scraper", scraperName).
-		Int("pages", pages).
-		Msg("Starting scraper")
-
-	result, err := a.scraperService.ExecuteScraping(ctx, s, pages)
-	if err != nil {
-		log.Error().Err(err).Str("scraper", scraperName).Msg("Scraping failed")
-		a.runningScrapers.Store(scraperName, &ScraperStatus{
-			Name:   scraperName,
-			Status: "Failed",
-			Jobs:   0,
-		})
-		return
+// parsePages returns the page count from the query value: default_pages if empty,
+// otherwise a number between 1 and max_pages.
+func parsePages(raw string, cfg *config.ScraperConfig) (int, error) {
+	if raw == "" {
+		return cfg.DefaultPages, nil
 	}
-	log.Info().Msg("Job processing completed successfully")
-	a.runningScrapers.Store(scraperName, &ScraperStatus{
-		Name:   scraperName,
-		Status: result.Status,
-		Jobs:   result.ProcessedJobs,
-	})
+	p, err := strconv.Atoi(raw)
+	if err != nil || p < 1 || p > cfg.MaxPages {
+		return 0, fmt.Errorf("pages must be an integer between 1 and %d", cfg.MaxPages)
+	}
+	return p, nil
+}
+
+// logResult waits for an API-triggered run and logs its outcome; the ScraperService
+// keeps it as the scraper's last status.
+func logResult(name string, wait func() (*services.ScrapingResult, error)) {
+	result, err := wait()
+	event := log.Info()
+	if err != nil {
+		event = log.Error().Err(err)
+	}
+	event.Str("scraper", name).
+		Str("status", result.Status).
+		Int("total_jobs", result.TotalJobs).
+		Int("processed_jobs", result.ProcessedJobs).
+		Msg("API-triggered scraping finished")
+}
+
+// handleScrapersStatus lists the last run of every scraper, scheduled or API-triggered.
+func (a *API) handleScrapersStatus(w http.ResponseWriter, r *http.Request) {
+	respondJSON(w, a.scraperService.Statuses())
 }

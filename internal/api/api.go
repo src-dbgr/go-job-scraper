@@ -3,9 +3,9 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"sync"
 
 	"job-scraper/internal/api/middleware"
+	"job-scraper/internal/config"
 	"job-scraper/internal/processor"
 	"job-scraper/internal/scraper"
 	"job-scraper/internal/services"
@@ -17,11 +17,22 @@ import (
 type API struct {
 	router          *mux.Router
 	scrapers        map[string]scraper.Scraper
+	scraperConfigs  map[string]*config.ScraperConfig
+	token           string
 	storage         storage.Storage
 	processor       processor.JobProcessor
 	scraperService  *services.ScraperService
-	runningScrapers *sync.Map
 	jobStatsService *services.JobStatisticsService
+}
+
+// Options configures the API beyond its dependencies.
+type Options struct {
+	// Token, if not empty, must be sent as "Authorization: Bearer <token>" on every
+	// state-changing request (POST, PUT, PATCH, DELETE). Empty = no auth.
+	Token string
+	// ScraperConfigs holds default_pages/max_pages per scraper name; a scraper without
+	// an entry cannot be triggered over the API.
+	ScraperConfigs map[string]*config.ScraperConfig
 }
 
 func NewAPI(
@@ -30,14 +41,16 @@ func NewAPI(
 	processor processor.JobProcessor,
 	scraperService *services.ScraperService,
 	jobStatsService *services.JobStatisticsService,
+	opts Options,
 ) *API {
 	api := &API{
 		router:          mux.NewRouter(),
 		scrapers:        scrapers,
+		scraperConfigs:  opts.ScraperConfigs,
+		token:           opts.Token,
 		storage:         storage,
 		processor:       processor,
 		scraperService:  scraperService,
-		runningScrapers: &sync.Map{},
 		jobStatsService: jobStatsService,
 	}
 	api.setupRoutes()
@@ -47,6 +60,9 @@ func NewAPI(
 func (a *API) setupRoutes() {
 
 	a.router.Use(middleware.ErrorHandler)
+
+	// State-changing routes belong on v1Router: only there does requireToken apply.
+	// The root router carries read-only routes such as /health.
 
 	// Create a subrouter for v1
 	v1Router := a.router.PathPrefix("/api/v1").Subrouter()
@@ -58,6 +74,7 @@ func (a *API) setupRoutes() {
 		})
 	})
 	v1Router.Use(middleware.MetricsMiddleware)
+	v1Router.Use(requireToken(a.token))
 
 	// Scraper routes
 	v1Router.HandleFunc("/scrape/{scraper}", a.handleScrape).Methods("POST")

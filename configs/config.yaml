@@ -7,6 +7,9 @@
 
 api:
   port: 8080  # override with API_PORT
+  # Bearer token for state-changing endpoints (e.g. POST /api/v1/scrape/{scraper}).
+  # Empty = no auth (local use only). Set it via API_TOKEN, never in this file.
+  token: ""
 
 mongodb:
   uri: mongodb://localhost:27018  # override with MONGODB_URI
@@ -19,6 +22,10 @@ processor:
   # locally, /app in the container). Override with PROCESSOR_PROMPT_DIR or
   # JOBSCRAPER_PROMPT_PATH (set by Dockerfile, docker-compose and Kubernetes).
   prompt_dir: prompts
+
+# Deadline of every scrape run (scheduled or API-triggered); a hanging run is cancelled
+# after it and no longer blocks its scraper. Needs a unit (s, m, h).
+scrape_run_timeout: 2h  # override with SCRAPE_RUN_TIMEOUT
 
 scrapers:
   jobsch:

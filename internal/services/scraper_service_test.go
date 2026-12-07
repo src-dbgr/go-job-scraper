@@ -83,7 +83,7 @@ func waitForGoroutines(t *testing.T, limit int) {
 
 func newTestService(ctx context.Context) (*ScraperService, *blockingProcessor) {
 	proc := &blockingProcessor{started: make(chan struct{}, 1)}
-	return NewScraperService(ctx, &fakeStorage{}, proc), proc
+	return NewScraperService(ctx, &fakeStorage{}, proc, 0), proc
 }
 
 func TestExecuteScrapingReturnsPromptlyOnCancel(t *testing.T) {
@@ -95,7 +95,7 @@ func TestExecuteScrapingReturnsPromptlyOnCancel(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := svc.ExecuteScraping(ctx, &fakePageScraper{perPage: 500}, 3)
+		_, err := svc.ExecuteScraping(ctx, "k", &fakePageScraper{perPage: 500}, 3)
 		done <- err
 	}()
 
@@ -132,7 +132,7 @@ func TestShutdownCancelsRunsAndRejectsNewOnes(t *testing.T) {
 	done := make(chan runResult, 1)
 	go func() {
 		// A run whose own ctx never ends (like an API-triggered run that outlives its request).
-		res, err := svc.ExecuteScraping(context.WithoutCancel(context.Background()), &fakePageScraper{perPage: 500}, 3)
+		res, err := svc.ExecuteScraping(context.WithoutCancel(context.Background()), "k", &fakePageScraper{perPage: 500}, 3)
 		done <- runResult{res, err}
 	}()
 	<-proc.started
@@ -155,7 +155,7 @@ func TestShutdownCancelsRunsAndRejectsNewOnes(t *testing.T) {
 		t.Fatal("running scrape did not return after Shutdown")
 	}
 
-	if _, err := svc.ExecuteScraping(context.Background(), &fakePageScraper{perPage: 1}, 1); !errors.Is(err, ErrShuttingDown) {
+	if _, err := svc.ExecuteScraping(context.Background(), "k", &fakePageScraper{perPage: 1}, 1); !errors.Is(err, ErrShuttingDown) {
 		t.Fatalf("want ErrShuttingDown after Shutdown, got %v", err)
 	}
 	waitForGoroutines(t, before)
@@ -167,7 +167,7 @@ func TestBaseContextCancelStopsRuns(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := svc.ExecuteScraping(context.WithoutCancel(context.Background()), &fakePageScraper{perPage: 500}, 3)
+		_, err := svc.ExecuteScraping(context.WithoutCancel(context.Background()), "k", &fakePageScraper{perPage: 500}, 3)
 		done <- err
 	}()
 	<-proc.started
@@ -204,11 +204,11 @@ func TestShutdownTimesOutOnRunIgnoringContext(t *testing.T) {
 	before := runtime.NumGoroutine()
 
 	proc := &stubbornProcessor{started: make(chan struct{}, 1), release: make(chan struct{})}
-	svc := NewScraperService(context.Background(), &fakeStorage{}, proc)
+	svc := NewScraperService(context.Background(), &fakeStorage{}, proc, 0)
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := svc.ExecuteScraping(context.Background(), &fakePageScraper{perPage: 500}, 3)
+		_, err := svc.ExecuteScraping(context.Background(), "k", &fakePageScraper{perPage: 500}, 3)
 		done <- err
 	}()
 	<-proc.started
@@ -266,7 +266,7 @@ func (quickProcessor) Process(ctx context.Context, job models.Job) (models.Job, 
 func TestConcurrentRunsAndShutdown(t *testing.T) {
 	before := runtime.NumGoroutine()
 
-	svc := NewScraperService(context.Background(), &fakeStorage{}, quickProcessor{})
+	svc := NewScraperService(context.Background(), &fakeStorage{}, quickProcessor{}, 0)
 
 	const runs = 50
 	errs := make(chan error, runs)
@@ -274,7 +274,7 @@ func TestConcurrentRunsAndShutdown(t *testing.T) {
 	for i := 0; i < runs; i++ {
 		go func() {
 			<-startGate
-			res, err := svc.ExecuteScraping(context.Background(), &fakePageScraper{perPage: 20}, 5)
+			res, err := svc.ExecuteScraping(context.Background(), fmt.Sprint(i), &fakePageScraper{perPage: 20}, 5)
 			if err == nil && res.Status != "Completed" {
 				err = fmt.Errorf("nil error with status %q", res.Status)
 			}
@@ -328,7 +328,7 @@ func TestFallbackPathReportsCancelled(t *testing.T) {
 	}
 	done := make(chan runResult, 1)
 	go func() {
-		res, err := svc.ExecuteScraping(ctx, &fakeLegacyScraper{n: 10}, 0)
+		res, err := svc.ExecuteScraping(ctx, "k", &fakeLegacyScraper{n: 10}, 0)
 		done <- runResult{res, err}
 	}()
 	<-proc.started
@@ -370,7 +370,7 @@ func TestCancelDuringLastPageReportsCancelled(t *testing.T) {
 	}
 	done := make(chan runResult, 1)
 	go func() {
-		res, err := svc.ExecuteScraping(ctx, scr, 1)
+		res, err := svc.ExecuteScraping(ctx, "k", scr, 1)
 		done <- runResult{res, err}
 	}()
 	<-scr.started
@@ -383,5 +383,137 @@ func TestCancelDuringLastPageReportsCancelled(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("run did not return within 1s after cancel")
+	}
+}
+
+func TestStartScrapingRunsInBackground(t *testing.T) {
+	before := runtime.NumGoroutine()
+
+	svc := NewScraperService(context.Background(), &fakeStorage{}, quickProcessor{}, 0)
+	wait, err := svc.StartScraping(context.Background(), "k", &fakePageScraper{perPage: 3}, 2)
+	if err != nil {
+		t.Fatalf("StartScraping: %v", err)
+	}
+	res, err := wait()
+	if err != nil || res.Status != "Completed" || res.ProcessedJobs != 6 {
+		t.Fatalf("want Completed with 6 jobs, got %+v, %v", res, err)
+	}
+	// wait may be called again and returns the same result.
+	if again, _ := wait(); again != res {
+		t.Fatalf("second wait returned %+v, want %+v", again, res)
+	}
+	waitForGoroutines(t, before)
+}
+
+func TestStartScrapingShutdown(t *testing.T) {
+	before := runtime.NumGoroutine()
+
+	svc, proc := newTestService(context.Background())
+	wait, err := svc.StartScraping(context.WithoutCancel(context.Background()), "k", &fakePageScraper{perPage: 500}, 3)
+	if err != nil {
+		t.Fatalf("StartScraping: %v", err)
+	}
+	<-proc.started
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	// Shutdown waits for the background run too.
+	if err := svc.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	res, err := wait()
+	if !errors.Is(err, ErrShuttingDown) || res.Status != "Cancelled" {
+		t.Fatalf("want Cancelled with ErrShuttingDown, got %+v, %v", res, err)
+	}
+
+	wait, err = svc.StartScraping(context.Background(), "k", &fakePageScraper{perPage: 1}, 1)
+	if !errors.Is(err, ErrShuttingDown) || wait != nil {
+		t.Fatalf("want ErrShuttingDown and no wait func after Shutdown, got %v", err)
+	}
+	waitForGoroutines(t, before)
+}
+
+// failingStorage fails GetExistingURLs with a detailed error.
+type failingStorage struct{ fakeStorage }
+
+func (*failingStorage) GetExistingURLs(context.Context) (map[string]bool, error) {
+	return nil, errors.New("dial tcp 10.0.0.7:27017: connection refused")
+}
+
+func TestOneRunPerKey(t *testing.T) {
+	before := runtime.NumGoroutine()
+
+	svc, proc := newTestService(context.Background())
+	wait, err := svc.StartScraping(context.Background(), "a", &fakePageScraper{perPage: 500}, 3)
+	if err != nil {
+		t.Fatalf("StartScraping: %v", err)
+	}
+	<-proc.started
+
+	if _, err := svc.StartScraping(context.Background(), "a", &fakePageScraper{perPage: 1}, 1); !errors.Is(err, ErrAlreadyRunning) {
+		t.Fatalf("StartScraping same key: want ErrAlreadyRunning, got %v", err)
+	}
+	if _, err := svc.ExecuteScraping(context.Background(), "a", &fakePageScraper{perPage: 1}, 1); !errors.Is(err, ErrAlreadyRunning) {
+		t.Fatalf("ExecuteScraping same key: want ErrAlreadyRunning, got %v", err)
+	}
+	// Another key runs in parallel.
+	ctx, cancel := context.WithCancel(context.Background())
+	otherDone := make(chan error, 1)
+	go func() {
+		_, err := svc.ExecuteScraping(ctx, "b", &fakePageScraper{perPage: 1}, 1)
+		otherDone <- err
+	}()
+	cancel() // the blocking processor only returns on cancel
+	if err := <-otherDone; errors.Is(err, ErrAlreadyRunning) {
+		t.Fatalf("key b was blocked by key a: %v", err)
+	}
+
+	if st := svc.Statuses(); len(st) != 2 || st[0].Name != "a" || st[0].Status != StatusRunning || st[1].Name != "b" {
+		t.Fatalf("statuses = %+v", st)
+	}
+
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), time.Second)
+	defer cancelShutdown()
+	if err := svc.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	wait()
+	st := svc.Statuses()[0]
+	if st.Status != StatusCancelled || st.Error != "cancelled: shutdown" || st.FinishedAt == nil {
+		t.Fatalf("status after shutdown = %+v", st)
+	}
+	waitForGoroutines(t, before)
+}
+
+func TestRunTimeoutFreesKey(t *testing.T) {
+	proc := &blockingProcessor{started: make(chan struct{}, 1)}
+	svc := NewScraperService(context.Background(), &fakeStorage{}, proc, 50*time.Millisecond)
+
+	start := time.Now()
+	res, err := svc.ExecuteScraping(context.Background(), "a", &fakePageScraper{perPage: 5}, 1)
+	if !errors.Is(err, context.DeadlineExceeded) || res.Status != StatusCancelled {
+		t.Fatalf("want Cancelled with DeadlineExceeded, got %+v, %v", res, err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("run took %v with a 50ms timeout", d)
+	}
+	if st := svc.Statuses()[0]; st.Error != "timeout" {
+		t.Fatalf("want error category timeout, got %+v", st)
+	}
+	// The key is free again.
+	if _, err := svc.ExecuteScraping(context.Background(), "a", &fakePageScraper{perPage: 1}, 1); errors.Is(err, ErrAlreadyRunning) {
+		t.Fatal("key still locked after the timeout")
+	}
+}
+
+func TestStatusShowsErrorCategoryOnly(t *testing.T) {
+	svc := NewScraperService(context.Background(), &failingStorage{}, quickProcessor{}, 0)
+	_, err := svc.ExecuteScraping(context.Background(), "a", &fakePageScraper{perPage: 1}, 1)
+	if !errors.Is(err, ErrStorage) {
+		t.Fatalf("want ErrStorage, got %v", err)
+	}
+	st := svc.Statuses()[0]
+	if st.Status != StatusFailed || st.Error != "storage error" {
+		t.Fatalf("status = %+v, want Failed with category only", st)
 	}
 }
