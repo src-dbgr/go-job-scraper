@@ -29,6 +29,7 @@ func TestCompactDetail(t *testing.T) {
 		{name: "no template", in: `{"title":"Go Dev","template_text":"<p>x</p>"}`},
 		{name: "template_text missing", in: `{"title":"Go Dev","template":"<p>all</p>"}`},
 		{name: "template_text only tags", in: `{"template_text":"<p> </p>","template":"<p>all</p>"}`},
+		{name: "template_text only a script", in: `{"template_text":"<script>track()</script>","template":"<p>all</p>"}`},
 		{name: "template_text not a string", in: `{"template_text":5,"template":"<p>all</p>"}`},
 		{name: "not JSON", in: `<p>plain posting</p>`},
 		{name: "JSON array", in: `[1,2]`},
