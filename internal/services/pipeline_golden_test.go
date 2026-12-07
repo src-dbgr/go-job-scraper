@@ -18,6 +18,18 @@ import (
 
 var updateGolden = flag.Bool("update", false, "rewrite testdata/pipelines/*.json")
 
+// testStaleAfter is listing_stale_after in the tests (the shipped default).
+const testStaleAfter = 7 * 24 * time.Hour
+
+// listingNow is the clock of the listing statistics in the golden tests.
+var listingNow = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+
+// atListingNow fixes the clock of the listing statistics.
+func atListingNow(s *StatsServices) *ListingStatsService {
+	s.Listing.now = func() time.Time { return listingNow }
+	return s.Listing
+}
+
 // goldenStorage records every pipeline and answers the n-th AggregateJobs call with
 // results[n] (the last entry once they run out, nil if there are none).
 type goldenStorage struct {
@@ -125,6 +137,22 @@ func goldenCases() []goldenCase {
 		}},
 		{"location-count", [][]bson.M{{{"count": int32(7)}}}, func(ctx context.Context, s *StatsServices) (interface{}, error) {
 			return s.Jobs.CountJobsByLocation(ctx, []string{"Zürich", "a.b"})
+		}},
+
+		{"new-postings-per-day", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+			return s.Listing.GetNewPostingsPerDay(ctx)
+		}},
+		{"listing-duration", [][]bson.M{{
+			{"days": 10.0, "jobCategories": bson.A{"SOFTWARE_DEVELOPER", "DEVOPS_ENGINEER"}},
+			{"days": 20.0, "jobCategories": bson.A{"SOFTWARE_DEVELOPER"}},
+			{"days": int32(30), "jobCategories": bson.A{}},
+			{"days": 0.0, "jobCategories": bson.A{"DATA_SCIENTIST"}}, // seen by one run only
+			{"days": 2.5},
+		}}, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+			return atListingNow(s).GetListingDuration(ctx)
+		}},
+		{"listing-duration-empty", nil, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+			return atListingNow(s).GetListingDuration(ctx)
 		}},
 
 		{"dev-role-mix", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
@@ -276,7 +304,7 @@ func TestStatsPipelinesGolden(t *testing.T) {
 		seen[tc.name] = true
 		t.Run(tc.name, func(t *testing.T) {
 			st := &goldenStorage{results: tc.results}
-			out, err := tc.call(ctx, NewStatsServices(st))
+			out, err := tc.call(ctx, NewStatsServices(st, testStaleAfter))
 
 			rec := goldenRecord{Pipelines: []json.RawMessage{}}
 			for _, p := range st.pipelines {
@@ -333,7 +361,7 @@ func TestStatsQueriesUseCallerContext(t *testing.T) {
 	for _, tc := range goldenCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &goldenStorage{results: tc.results}
-			_, _ = tc.call(ctx, NewStatsServices(st))
+			_, _ = tc.call(ctx, NewStatsServices(st, testStaleAfter))
 			for i, qctx := range st.ctxs {
 				if !errors.Is(qctx.Err(), context.Canceled) {
 					t.Fatalf("query %d does not run on the caller's ctx (Err = %v)", i, qctx.Err())

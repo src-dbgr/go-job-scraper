@@ -62,6 +62,9 @@ type Config struct {
 	// ScrapeFailureMinJobs is the number of relevant jobs from which on the share is
 	// judged; below it any failed job means CompletedWithErrors; >= 1.
 	ScrapeFailureMinJobs int
+	// ListingStaleAfter is how long a job may go unseen by the scrape runs (lastSeen)
+	// before it counts as no longer listed (GET /jobs?active=, /stats/listing-duration).
+	ListingStaleAfter time.Duration
 
 	Processor struct {
 		Type      string // "openai", "ollama", etc.
@@ -153,6 +156,9 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	if config.ScrapeFailureMinJobs, err = loadFailureMinJobs(v); err != nil {
+		return nil, err
+	}
+	if config.ListingStaleAfter, err = loadListingStaleAfter(v); err != nil {
 		return nil, err
 	}
 
@@ -267,7 +273,41 @@ func loadScraper(v *viper.Viper, name string) (*ScraperConfig, error) {
 const (
 	DefaultScrapeFailureThreshold = 0.2
 	DefaultScrapeFailureMinJobs   = 5
+	DefaultListingStaleAfter      = 7 * 24 * time.Hour
 )
+
+// minListingStaleAfter is the smallest listing_stale_after: below it a single late or
+// failed run would mark every job as no longer listed.
+const minListingStaleAfter = time.Hour
+
+// loadListingStaleAfter reads listing_stale_after: a whole number of days ("7d") or a
+// duration with unit ("36h"), at least minListingStaleAfter. A bare number is an error.
+// An unset or empty key yields DefaultListingStaleAfter.
+func loadListingStaleAfter(v *viper.Viper) (time.Duration, error) {
+	raw := strings.TrimSpace(v.GetString("listing_stale_after"))
+	if raw == "" {
+		return DefaultListingStaleAfter, nil
+	}
+	d, err := parseDaysOrDuration(raw)
+	if err != nil || d < minListingStaleAfter {
+		return 0, fmt.Errorf("listing_stale_after must be whole days (e.g. 7d) or a duration with unit (e.g. 36h), at least %v, got %q",
+			minListingStaleAfter, raw)
+	}
+	return d, nil
+}
+
+// parseDaysOrDuration parses "<n>d" (n whole days, n >= 1) or a time.ParseDuration
+// value.
+func parseDaysOrDuration(raw string) (time.Duration, error) {
+	if days, ok := strings.CutSuffix(raw, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil || n < 1 || n > 3650 {
+			return 0, fmt.Errorf("invalid number of days %q", raw)
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	return time.ParseDuration(raw)
+}
 
 // loadFailureThreshold reads scrape_failure_threshold, a share between 0 and 1. An
 // unset or empty key yields DefaultScrapeFailureThreshold.

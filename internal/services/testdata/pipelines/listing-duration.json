@@ -1,0 +1,70 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "lastSeen": {
+              "$lt": {
+                "$date": {
+                  "$numberLong": "1796040000000"
+                }
+              }
+            },
+            "firstSeen": {
+              "$type": "date"
+            }
+          }
+        },
+        {
+          "$project": {
+            "_id": {
+              "$numberInt": "0"
+            },
+            "days": {
+              "$divide": [
+                {
+                  "$subtract": [
+                    "$lastSeen",
+                    "$firstSeen"
+                  ]
+                },
+                {
+                  "$numberInt": "86400000"
+                }
+              ]
+            },
+            "jobCategories": {
+              "$numberInt": "1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": {
+    "staleAfterDays": 7,
+    "cutoff": "2026-11-30T12:00:00Z",
+    "seenOnce": 1,
+    "count": 4,
+    "medianDays": 15,
+    "p75Days": 22.5,
+    "p90Days": 27,
+    "byCategory": [
+      {
+        "category": "SOFTWARE_DEVELOPER",
+        "count": 2,
+        "medianDays": 15,
+        "p75Days": 17.5,
+        "p90Days": 19
+      },
+      {
+        "category": "DEVOPS_ENGINEER",
+        "count": 1,
+        "medianDays": 10,
+        "p75Days": 10,
+        "p90Days": 10
+      }
+    ]
+  }
+}

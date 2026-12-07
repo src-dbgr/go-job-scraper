@@ -27,21 +27,43 @@ func TestJobListFindOptions(t *testing.T) {
 	})
 }
 
-// The sort of ListJobs must be served by an index, or Mongo sorts the whole collection
-// in memory for every page.
+func TestJobListSortFields(t *testing.T) {
+	for _, field := range []string{storage.SortLastSeen, storage.SortFirstSeen} {
+		o := jobListFindOptions(storage.JobListOptions{Limit: 1, SortBy: field})
+		assert.Equal(t, bson.D{{Key: field, Value: -1}, {Key: "_id", Value: -1}}, o.Sort)
+		o = jobListFindOptions(storage.JobListOptions{Limit: 1, SortBy: field, Ascending: true})
+		assert.Equal(t, bson.D{{Key: field, Value: 1}, {Key: "_id", Value: 1}}, o.Sort)
+	}
+}
+
+func TestJobListFilter(t *testing.T) {
+	cutoff := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	assert.Equal(t, bson.D{}, jobListFilter(storage.JobListOptions{ListedCutoff: cutoff}))
+	assert.Equal(t, bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$gte", Value: cutoff}}}},
+		jobListFilter(storage.JobListOptions{Listed: storage.ListedActive, ListedCutoff: cutoff}))
+	assert.Equal(t, bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$lt", Value: cutoff}}}},
+		jobListFilter(storage.JobListOptions{Listed: storage.ListedInactive, ListedCutoff: cutoff}))
+}
+
+// Every sort of ListJobs must be served by an index, or Mongo sorts the whole
+// collection in memory for every page.
 func TestJobIndexesCoverListSort(t *testing.T) {
-	sort := jobListFindOptions(storage.JobListOptions{Limit: 1}).Sort
 	var names []string
-	var covered bool
 	for _, m := range jobIndexes() {
 		require.NotNil(t, m.Options.Name)
 		names = append(names, *m.Options.Name)
-		if assert.ObjectsAreEqual(sort, m.Keys) {
-			covered = true
-		}
 	}
-	assert.ElementsMatch(t, []string{"uniq_url", "posting_date_id"}, names)
-	assert.True(t, covered, "no index with keys %v", sort)
+	assert.ElementsMatch(t, []string{"uniq_url", "posting_date_id", "last_seen_id", "first_seen_id"}, names)
+	for _, field := range []string{"", storage.SortPostingDate, storage.SortLastSeen, storage.SortFirstSeen} {
+		sort := jobListFindOptions(storage.JobListOptions{Limit: 1, SortBy: field}).Sort
+		covered := false
+		for _, m := range jobIndexes() {
+			if assert.ObjectsAreEqual(sort, m.Keys) {
+				covered = true
+			}
+		}
+		assert.True(t, covered, "no index with keys %v", sort)
+	}
 }
 
 // MarkJobsSeen is one bulk update over the URLs of a page; $max never moves lastSeen

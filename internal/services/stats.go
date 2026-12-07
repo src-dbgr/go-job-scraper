@@ -15,14 +15,19 @@ type StatsServices struct {
 	Jobs   *JobStatsService  // GET /stats/* over all jobs
 	Dev    *DevStatsService  // GET /stats/dev/* snapshots over Dev jobs
 	Trends *DevTrendsService // GET /stats/dev/* trends, skill movers and cohorts
+	// Listing serves the statistics from firstSeen/lastSeen and the cutoff of
+	// GET /jobs?active=.
+	Listing *ListingStatsService
 }
 
-// NewStatsServices creates all statistics services over one storage.
-func NewStatsServices(st storage.Storage) *StatsServices {
+// NewStatsServices creates all statistics services over one storage; staleAfter is
+// listing_stale_after (see ListingStatsService).
+func NewStatsServices(st storage.Storage, staleAfter time.Duration) *StatsServices {
 	return &StatsServices{
-		Jobs:   NewJobStatsService(st),
-		Dev:    NewDevStatsService(st),
-		Trends: NewDevTrendsService(st),
+		Jobs:    NewJobStatsService(st),
+		Dev:     NewDevStatsService(st),
+		Trends:  NewDevTrendsService(st),
+		Listing: NewListingStatsService(st, staleAfter),
 	}
 }
 

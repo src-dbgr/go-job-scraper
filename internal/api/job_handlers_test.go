@@ -32,6 +32,15 @@ func TestGetJobsPagination(t *testing.T) {
 		{"offset alias", "?offset=7", storage.JobListOptions{Limit: 50, Skip: 7}},
 		{"newest first", "?sort=-postingDate", storage.JobListOptions{Limit: 50}},
 		{"oldest first", "?sort=postingDate", storage.JobListOptions{Limit: 50, Ascending: true}},
+		{"last seen first", "?sort=-lastSeen", storage.JobListOptions{Limit: 50, SortBy: storage.SortLastSeen}},
+		{"last seen oldest first", "?sort=lastSeen", storage.JobListOptions{Limit: 50, SortBy: storage.SortLastSeen, Ascending: true}},
+		{"first seen", "?sort=-firstSeen", storage.JobListOptions{Limit: 50, SortBy: storage.SortFirstSeen}},
+		{"first seen oldest first", "?sort=firstSeen", storage.JobListOptions{Limit: 50, SortBy: storage.SortFirstSeen, Ascending: true}},
+		// Still listed: lastSeen within listing_stale_after (7 days) before testNow.
+		{"active", "?active=true", storage.JobListOptions{Limit: 50,
+			Listed: storage.ListedActive, ListedCutoff: testNow.Add(-testStaleAfter)}},
+		{"not active", "?active=false&sort=-lastSeen", storage.JobListOptions{Limit: 50, SortBy: storage.SortLastSeen,
+			Listed: storage.ListedInactive, ListedCutoff: testNow.Add(-testStaleAfter)}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -59,7 +68,14 @@ func TestGetJobsInvalidParams(t *testing.T) {
 		"?offset=-3",
 		"?skip=1&offset=2",
 		"?sort=title",
+		"?sort=--lastSeen",
+		"?sort=LastSeen",
+		"?sort=-postingDate&sort=lastSeen",
 		"?limit=1&limit=2",
+		"?active=yes",
+		"?active=",
+		"?active=1",
+		"?active=true&active=false",
 	} {
 		t.Run(query, func(t *testing.T) {
 			st := &fakeStorage{}
