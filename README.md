@@ -154,6 +154,7 @@ startup with a message naming the key.
 | `scrape_run_timeout` | `SCRAPE_RUN_TIMEOUT` | `2h` | **Required.** Deadline of every run; a hanging run is cancelled and frees its scraper |
 | `scrape_failure_threshold` | `SCRAPE_FAILURE_THRESHOLD` | `0.2` | Share (0..1) of failed relevant jobs above which a run ends as `CompletedWithErrors` (or `Failed` if nothing was saved) |
 | `scrape_failure_min_jobs` | `SCRAPE_FAILURE_MIN_JOBS` | `5` | Relevant jobs (>= 1) from which on the share is judged; below, any failure means `CompletedWithErrors` |
+| `listing_stale_after` | `LISTING_STALE_AFTER` | `7d` | A job no scrape run has found for this long counts as no longer listed (`/jobs?active=`, `/stats/listing-duration`); whole days (`7d`) or a duration with unit (`36h`), at least `1h`. See [Listing lifecycle](#listing-lifecycle-firstseen-lastseen) |
 | `scrapers.<name>.base_url` | `SCRAPERS_JOBSCH_BASE_URL`, `SCRAPERS_JOBUP_BASE_URL` | `https://www.jobs.ch/api/v1`, `https://www.jobup.ch/api/v1` | JobCloud API base URL; a scraper without config section is disabled |
 | `scrapers.<name>.api_key` | `SCRAPERS_<NAME>_API_KEY` | unset | Optional; the API needs none today |
 | `scrapers.<name>.default_pages` | `SCRAPERS_<NAME>_DEFAULT_PAGES` | `5` | Pages per scheduled run and per API run without `pages` (<= `max_pages`) |
@@ -250,7 +251,7 @@ Base path `/api/v1` (except `/health`). All responses are JSON; errors are
 | GET | `/health` | | `{"status":"healthy"}` |
 | POST | `/api/v1/scrape/{scraper}` | `{scraper}` = `jobsch` \| `jobup`; `pages` 1..`max_pages` (default `default_pages`); bearer token if configured | 202, or 400/401/404/409/503 |
 | GET | `/api/v1/scrapers/status` | | Current or last run per scraper with counts |
-| GET | `/api/v1/jobs` | `limit` 1..500 (50), `skip`/`offset`, `sort` `-postingDate` \| `postingDate` | Page of jobs without `description`; header `X-Total-Count` |
+| GET | `/api/v1/jobs` | `limit` 1..500 (50), `skip`/`offset`, `sort` `-postingDate` \| `postingDate` \| `-lastSeen` \| `lastSeen` \| `-firstSeen` \| `firstSeen`, `active` `true` \| `false` | Page of jobs without `description`; header `X-Total-Count` (jobs matching `active`) |
 | GET | `/api/v1/jobs/urls` | | URLs of all stored jobs |
 | GET | `/api/v1/jobs/{id}` | `{id}` = 24-char hex ObjectID | Full job |
 | GET | `/api/v1/stats/top-job-categories` | | Most frequent categories |
@@ -279,6 +280,8 @@ Base path `/api/v1` (except `/health`). All responses are JSON; errors are
 | GET | `/api/v1/stats/optionalskills/{skill}` | `{skill}` | Daily frequency as optional skill |
 | GET | `/api/v1/stats/job-categories-counts` | | Jobs per category |
 | GET | `/api/v1/stats/location-count` | `q` 1..10 times, 1..100 chars | `{"count": n}` of jobs whose location contains any `q` |
+| GET | `/api/v1/stats/new-postings-per-day` | | Jobs per UTC day of `firstSeen` (first found by a scrape run) |
+| GET | `/api/v1/stats/listing-duration` | | Median, p75, p90 of the days delisted jobs were listed (`lastSeen - firstSeen`), overall and per category |
 | GET | `/api/v1/stats/dev/role-mix` | | Dev/Architect role mix |
 | GET | `/api/v1/stats/dev/top-skills` | | Top whitelist must-have skills of Dev jobs |
 | GET | `/api/v1/stats/dev/top-optional-skills` | | Top whitelist optional skills of Dev jobs |
@@ -397,15 +400,47 @@ Full steps, the Ingress and the upgrade from the earlier 3-replica MongoDB:
 - **Upgrading** from an earlier version: read the breaking changes in
   [CHANGELOG.md](CHANGELOG.md).
 
-### Reworking stored jobs: normalize and reprocess
+### Listing lifecycle (firstSeen, lastSeen)
+
+Every job records when a scrape run first and last found it among its search hits:
+`firstSeen` and `lastSeen` (UTC), plus `source`, the scraper key. A run sets both for a
+new job, and for every hit already stored it only moves `lastSeen` on, with one bulk
+update per search page: no detail request and no LLM call. Trends by `firstSeen`
+(`/stats/new-postings-per-day`) do not depend on the posting date the LLM reads from the
+ad.
+
+A job counts as **no longer listed** once its `lastSeen` is older than
+`listing_stale_after` (default `7d`). Nothing is written for that: `/jobs?active=true|false`
+and `/stats/listing-duration` derive it at query time, so a job that shows up again is
+listed again, and a changed setting applies at once. `isActive` stays what the LLM read
+from the ad. Jobs without `lastSeen` (old jobs, see `backfill-seen` below) are in neither
+`active` set.
+
+Two limits to keep in mind:
+
+- A run only sees the search pages it scrapes (`default_pages` × `page_size` hits of
+  `query`, newest first). A job that is still online but has slid beyond those pages is
+  not seen and counts as not listed after `listing_stale_after`. The durations therefore
+  describe how long a job stays within the scraped pages; scrape more pages (up to
+  `max_pages`) for a closer match with the time online.
+- `listing_stale_after` trades accuracy for robustness: shorter marks jobs as gone sooner,
+  but a few failed or paused runs (every 6 h by default) then delist jobs that are still
+  online. `7d` survives a lost weekend of runs.
+
+`/stats/listing-duration` only counts jobs that are no longer listed, so its numbers lag
+by `listing_stale_after`. A delisted job with `lastSeen = firstSeen` (found by a single
+run, or backfilled and never found again) has no known duration and is only counted as
+`seenOnce`.
+
+### Reworking stored jobs: normalize, reprocess and backfill-seen
 
 Every job a scrape inserts keeps its source data, the JobCloud detail JSON exactly as
 fetched, in the collection `job_sources`: one document per URL with `source` (scraper key),
 `fetchedAt` and a SHA-256 `hash` of the data. MongoDB compresses it on disk; `/jobs`
-responses do not change. Two commands of the same binary rework the stored jobs after a
-model, prompt or normalization change, without contacting the portals. They read the same
-configuration as the server (`configs/config.yaml` and environment), print a report to
-stdout and log to stderr. Nothing runs automatically at startup; without a command the
+responses do not change. Commands of the same binary rework the stored jobs after a
+model, prompt or normalization change, or fill fields added later, without contacting
+the portals. They read the same configuration as the server (`configs/config.yaml` and
+environment), print a report to stdout and log to stderr. Nothing runs automatically at startup; without a command the
 binary starts the server as before.
 
 **Back up the database first** (`mongodump`), e.g. with docker compose (`jobsdb` is the
@@ -419,7 +454,8 @@ docker compose exec -T mongodb mongodump --db jobsdb --archive > backups/jobsdb-
 | Command | What it does |
 |---------|--------------|
 | `job-scraper normalize [--dry-run] [--limit N]` | applies the current normalization rules to every stored job and writes back only what changes in `mustSkills`, `optionalSkills`, `languages`, `benefits`, `jobCategories`, `employmentType` (`workModel`/`remote` are not guessed). Needs no source data, so it also cleans up old jobs; idempotent. A job changed by someone else meanwhile is skipped ("changed concurrently"). `--dry-run` counts the changes and shows examples. Needs no LLM and no lock. |
-| `job-scraper reprocess [--dry-run \| --preview] [--allow-empty] [--limit N] [--since DATE] [--scraper NAME]` | runs the stored source data through the configured LLM again and writes the fields the processor derives (title, description, company, location, dates, skills, categories, languages, benefits, salary, experience, education, company size, work culture, work model, remote, employment type, `isActive`, `sourceTitle`) where they changed. `_id`, `url`, `link` and any other field stay. An empty result (empty text, 0, empty list, no date) does not replace a stored value, `isActive` is only written if the source data states `is_active` and `remote` only with a work model, unless `--allow-empty`. `--limit` takes the newest source data first, `--since` (`YYYY-MM-DD` UTC or RFC 3339) filters on `fetchedAt`, `--scraper` on the scraper key (`jobsch`, `jobup`). Jobs the LLM now marks as not relevant and failed jobs stay unchanged. `--dry-run` only counts the selected jobs (no LLM); `--preview` calls the LLM for 5 jobs (or `--limit`) and prints the changes per job without writing. |
+| `job-scraper reprocess [--dry-run \| --preview] [--allow-empty] [--limit N] [--since DATE] [--scraper NAME]` | runs the stored source data through the configured LLM again and writes the fields the processor derives (title, description, company, location, dates, skills, categories, languages, benefits, salary, experience, education, company size, work culture, work model, remote, employment type, `isActive`, `sourceTitle`) where they changed. `_id`, `url`, `link`, `source`, `firstSeen`, `lastSeen` and any other field stay. An empty result (empty text, 0, empty list, no date) does not replace a stored value, `isActive` is only written if the source data states `is_active` and `remote` only with a work model, unless `--allow-empty`. `--limit` takes the newest source data first, `--since` (`YYYY-MM-DD` UTC or RFC 3339) filters on `fetchedAt`, `--scraper` on the scraper key (`jobsch`, `jobup`). Jobs the LLM now marks as not relevant and failed jobs stay unchanged. `--dry-run` only counts the selected jobs (no LLM); `--preview` calls the LLM for 5 jobs (or `--limit`) and prints the changes per job without writing. |
+| `job-scraper backfill-seen [--dry-run] [--limit N]` | fills `firstSeen`, `lastSeen` and `source` of jobs stored before they existed, from what the job already holds: `firstSeen` = creation time of its ObjectID (the scrape that stored it; `postingDate` if the ID holds no time), `lastSeen` = `firstSeen`, `source` = the scraper whose `base_url` the job URL starts with. Only empty fields are filled; a value written meanwhile, e.g. `lastSeen` by a scrape run, is kept ("changed concurrently"). Idempotent; no LLM, no portal request, no lock. Run it once after the update. |
 
 ```bash
 go run ./cmd/scraper normalize --dry-run                  # local
@@ -427,6 +463,7 @@ go run ./cmd/scraper reprocess --dry-run --since 2026-11-01
 go run ./cmd/scraper reprocess --preview --limit 3       # check the new model first
 docker compose exec app /app/job-scraper normalize        # in the running container
 docker compose exec app /app/job-scraper reprocess --scraper jobsch --limit 100
+docker compose exec app /app/job-scraper backfill-seen --dry-run
 ```
 
 **Load and locks.** `reprocess` loads the local LLM as hard as a large scrape: with
