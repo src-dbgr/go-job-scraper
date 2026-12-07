@@ -22,3 +22,36 @@ type PaginatedScraper interface {
 	Scraper
 	ScrapePages(ctx context.Context, pages int) ([]models.Job, error)
 }
+
+// RunObserver learns about the search hits a scraper does not return as jobs, so that a
+// run can account for every hit it found. Implementations must be safe for concurrent
+// use.
+type RunObserver interface {
+	// KnownSkipped is called for a hit whose details were not fetched because its URL
+	// is already stored.
+	KnownSkipped()
+	// FetchFailed is called for a hit whose details could not be fetched; a fetch ended
+	// by the cancellation of the run is not reported.
+	FetchFailed()
+}
+
+type runObserverKey struct{}
+
+// WithRunObserver returns a context whose scrape calls report to o.
+func WithRunObserver(ctx context.Context, o RunObserver) context.Context {
+	return context.WithValue(ctx, runObserverKey{}, o)
+}
+
+// RunObserverFrom returns the RunObserver of ctx; without one, an observer that ignores
+// all reports.
+func RunObserverFrom(ctx context.Context) RunObserver {
+	if o, ok := ctx.Value(runObserverKey{}).(RunObserver); ok {
+		return o
+	}
+	return nopObserver{}
+}
+
+type nopObserver struct{}
+
+func (nopObserver) KnownSkipped() {}
+func (nopObserver) FetchFailed()  {}

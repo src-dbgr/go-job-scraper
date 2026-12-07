@@ -141,6 +141,38 @@ var fakeJobs = []fakeJob{
 	},
 }
 
+// nonITJobs are listed by the fake portal as well, but the LLM skips them as the prompt
+// asks: one with the explicit {"relevant": false} of the current prompt, one with the
+// empty title of older prompts and models. They count as skipped_non_it, not as failed,
+// and are not stored.
+var nonITJobs = []fakeJob{
+	{
+		id:      "cook-1",
+		company: "Restaurant Sonne",
+		detail: map[string]interface{}{
+			"title":       "Koch/Köchin EFZ",
+			"company":     "Restaurant Sonne",
+			"description": "Wir suchen eine Köchin für unsere Brasserie...",
+			"location":    "Luzern",
+		},
+		llmReply: `{"relevant": false}`,
+	},
+	{
+		id:      "care-1",
+		company: "Pflegeheim Abendrot",
+		detail: map[string]interface{}{
+			"title":       "Pflegefachperson HF",
+			"company":     "Pflegeheim Abendrot",
+			"description": "Pflege und Betreuung unserer Bewohnerinnen...",
+			"location":    "Aarau",
+		},
+		llmReply: `{"title": ""}`,
+	},
+}
+
+// portalJobs are all postings the fake portal lists.
+func portalJobs() []fakeJob { return append(append([]fakeJob(nil), fakeJobs...), nonITJobs...) }
+
 // fakeUpstream is an httptest server standing in for the JobCloud API and the LLM.
 type fakeUpstream struct {
 	*httptest.Server
@@ -170,7 +202,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 	mux.HandleFunc("/api/v1/public/search", func(w http.ResponseWriter, r *http.Request) {
 		docs := []map[string]interface{}{}
 		if r.URL.Query().Get("page") == "1" {
-			for _, j := range fakeJobs {
+			for _, j := range portalJobs() {
 				docs = append(docs, map[string]interface{}{"job_id": j.id, "title": j.detail["title"]})
 			}
 		}
@@ -180,7 +212,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 	// Job detail by ID.
 	mux.HandleFunc("/api/v1/public/search/job/", func(w http.ResponseWriter, r *http.Request) {
 		id := path.Base(r.URL.Path)
-		for _, j := range fakeJobs {
+		for _, j := range portalJobs() {
 			if j.id == id {
 				writeJSON(w, j.detail)
 				return
@@ -204,7 +236,10 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 		}
 
 		prompt := body.Messages[0].Content
-		for _, j := range fakeJobs {
+		if !strings.Contains(prompt, `{"relevant": false}`) {
+			f.recordUnexpected(r) // the shipped prompt asks for the explicit skip reply
+		}
+		for _, j := range portalJobs() {
 			if strings.Contains(prompt, j.company) {
 				writeJSON(w, map[string]interface{}{
 					"choices": []map[string]interface{}{
@@ -302,6 +337,7 @@ mongodb:
 processor:
   type: openai
 scrape_run_timeout: 1m
+scrape_failure_threshold: 0
 scrapers:
   jobsch:
     base_url: %[3]q
@@ -329,6 +365,7 @@ openai:
 	t.Setenv("API_PORT", fmt.Sprint(apiPort))
 	t.Setenv("API_TOKEN", "") // the API stays open in this test
 	t.Setenv("SCRAPE_RUN_TIMEOUT", "")
+	t.Setenv("SCRAPE_FAILURE_THRESHOLD", "")
 	t.Setenv("MONGODB_URI", mongoURI)
 	t.Setenv("MONGODB_DATABASE", "jobsdb_test")
 	t.Setenv("PROCESSOR_TYPE", "openai")
@@ -416,10 +453,21 @@ func TestJobScraper(t *testing.T) {
 		require.Equal(t, http.StatusAccepted, resp.StatusCode, "scraping request should be accepted")
 
 		// The run ends in the background; its final status stays on the status endpoint.
+		// With scrape_failure_threshold 0 any failed job would end it as
+		// CompletedWithErrors; the skipped non-IT postings must not.
+		type runCounts struct {
+			Jobs         int `json:"jobs"`
+			TotalJobs    int `json:"total_jobs"`
+			Saved        int `json:"saved"`
+			SkippedKnown int `json:"skipped_known"`
+			SkippedNonIT int `json:"skipped_non_it"`
+			Failed       int `json:"failed"`
+		}
+		var final runCounts
 		eventually(t, 30*time.Second, 200*time.Millisecond, func() error {
 			var statuses []struct {
 				Name, Status, Error string
-				Jobs                int
+				runCounts
 			}
 			if err := getJSON(client, baseURL+"/api/v1/scrapers/status", &statuses); err != nil {
 				return err
@@ -428,13 +476,23 @@ func TestJobScraper(t *testing.T) {
 				if st.Name != "jobsch" {
 					continue
 				}
-				if st.Status == "Completed" && st.Jobs == len(fakeJobs) {
+				if st.Status != "Running" {
+					if st.Status != "Completed" {
+						return fmt.Errorf("jobsch status %q (error %q) %+v", st.Status, st.Error, st.runCounts)
+					}
+					final = st.runCounts
 					return nil
 				}
-				return fmt.Errorf("jobsch status %q with %d jobs (error %q)", st.Status, st.Jobs, st.Error)
+				return fmt.Errorf("jobsch still running: %+v", st.runCounts)
 			}
 			return fmt.Errorf("no status for jobsch in %+v", statuses)
 		})
+		assert.Equal(t, runCounts{
+			Jobs:         len(fakeJobs),
+			TotalJobs:    len(fakeJobs) + len(nonITJobs),
+			Saved:        len(fakeJobs),
+			SkippedNonIT: len(nonITJobs),
+		}, final)
 
 		var jobs []models.Job
 		require.NoError(t, getJSON(client, baseURL+"/api/v1/jobs", &jobs))

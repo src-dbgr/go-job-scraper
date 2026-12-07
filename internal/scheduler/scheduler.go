@@ -96,9 +96,11 @@ func (s *Scheduler) runScraper(ctx context.Context, scraper scraper.Scraper, scr
 		return
 	}
 	if err != nil {
+		// Also a run that went through but lost too many jobs (CompletedWithErrors).
 		log.Error().
 			Err(err).
 			Str("scraper", scraper.Name()).
+			Str("status", result.Status).
 			Msg("Scheduled scraping failed")
 		return
 	}

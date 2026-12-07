@@ -27,6 +27,12 @@ processor:
 # after it and no longer blocks its scraper. Needs a unit (s, m, h).
 scrape_run_timeout: 2h  # override with SCRAPE_RUN_TIMEOUT
 
+# Share of failed jobs (LLM or storage errors, failed detail fetches) above which a run
+# ends as CompletedWithErrors instead of Completed, or as Failed if it saved no job.
+# Counted against the jobs found minus those already in the database and those skipped
+# as not relevant (non-IT). 0..1; 0 = any failure counts; unset = no check.
+scrape_failure_threshold: 0.2  # override with SCRAPE_FAILURE_THRESHOLD
+
 scrapers:
   jobsch:
     base_url: https://www.jobs.ch/api/v1
