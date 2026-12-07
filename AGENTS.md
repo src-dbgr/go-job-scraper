@@ -26,7 +26,9 @@ Grafana dashboards. Entry point `cmd/scraper`, wiring in `internal/app`.
 - **One place for defaults** (`configs/config.yaml`): no hardcoded fallbacks in code for model
   name, query or page size.
 - **Outgoing HTTP clients** need a timeout and a User-Agent; no bare `&http.Client{}`.
-- Config or prompt changes must also reach `deployments/kubernetes`.
+- Kubernetes ConfigMaps are generated from `configs/` and `prompts/`: render with
+  `make k8s-manifests`, never `kubectl apply -k`; K8s-only overrides live as env in
+  `deployments/kubernetes/configmap.yaml`.
 
 <!-- agent-rules:core:begin (v3, do not edit by hand; bash v3/install.sh updates it) -->
 # Agent rules — core (v3)
