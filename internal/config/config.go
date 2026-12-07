@@ -26,6 +26,9 @@ type ScraperConfig struct {
 type Config struct {
 	API struct {
 		Port int
+		// Token, if set, is required as "Authorization: Bearer <token>" on every
+		// state-changing request (POST, ...). Empty = API open (local use only).
+		Token string
 	}
 	MongoDB struct {
 		URI      string
@@ -97,6 +100,7 @@ func LoadConfig() (*Config, error) {
 	if config.API.Port < 1 || config.API.Port > 65535 {
 		return nil, fmt.Errorf("api.port must be between 1 and 65535, got %d", config.API.Port)
 	}
+	config.API.Token = v.GetString("api.token")
 
 	config.Processor.Type = v.GetString("processor.type")
 

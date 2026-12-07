@@ -7,6 +7,9 @@
 
 api:
   port: 8080  # override with API_PORT
+  # Bearer token for state-changing endpoints (e.g. POST /api/v1/scrape/{scraper}).
+  # Empty = no auth (local use only). Set it via API_TOKEN, never in this file.
+  token: ""
 
 mongodb:
   uri: mongodb://localhost:27018  # override with MONGODB_URI
