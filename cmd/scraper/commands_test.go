@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -126,9 +127,21 @@ func TestDispatchCommandErrors(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	f = &fakeRunners{err: context.Canceled}
-	code, _, stderr = runDispatch(t, ctx, f, "normalize")
+	code, _, stderr = runDispatch(t, ctx, f, "reprocess")
 	if code != exitInterrupted || !strings.Contains(stderr, "interrupted") {
 		t.Errorf("cancelled: code %d, stderr %q", code, stderr)
+	}
+
+	// Finished before the signal arrived: success.
+	f = &fakeRunners{}
+	if code, _, stderr = runDispatch(t, ctx, f, "normalize"); code != exitOK || stderr != "" {
+		t.Errorf("finished, signal afterwards: code %d, stderr %q", code, stderr)
+	}
+
+	// A failed normalize (e.g. failed updates) exits with 1.
+	f = &fakeRunners{err: fmt.Errorf("%w: 1 of 3 changed jobs", maintenance.ErrJobsFailed)}
+	if code, _, _ = runDispatch(t, context.Background(), f, "normalize"); code != exitFailed {
+		t.Errorf("failed jobs: code %d, want %d", code, exitFailed)
 	}
 }
 

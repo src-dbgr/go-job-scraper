@@ -399,14 +399,14 @@ Full steps, the Ingress and the upgrade from the earlier 3-replica MongoDB:
 
 ### Reworking stored jobs: normalize and reprocess
 
-Every job saved by a scrape keeps its source data (the JobCloud detail JSON without the
-redundant page HTML) in the collection `job_sources`, one document per URL with `source`
-(scraper key), `fetchedAt` and a SHA-256 `hash`. `/jobs` responses do not change. Two
-commands of the same binary rework the stored jobs after a model, prompt or normalization
-change, without contacting the portals. They read the same configuration as the server
-(`configs/config.yaml` and environment), print a report to stdout and log to stderr.
-Nothing runs automatically at startup; without a command the binary starts the server as
-before.
+Every job a scrape inserts keeps its source data, the JobCloud detail JSON exactly as
+fetched, in the collection `job_sources`: one document per URL with `source` (scraper key),
+`fetchedAt` and a SHA-256 `hash` of the data. MongoDB compresses it on disk; `/jobs`
+responses do not change. Two commands of the same binary rework the stored jobs after a
+model, prompt or normalization change, without contacting the portals. They read the same
+configuration as the server (`configs/config.yaml` and environment), print a report to
+stdout and log to stderr. Nothing runs automatically at startup; without a command the
+binary starts the server as before.
 
 **Back up the database first** (`mongodump`), e.g. with docker compose (`jobsdb` is the
 default `mongodb.database`; restore with `mongorestore --archive`):
@@ -418,23 +418,34 @@ docker compose exec -T mongodb mongodump --db jobsdb --archive > backups/jobsdb-
 
 | Command | What it does |
 |---------|--------------|
-| `job-scraper normalize [--dry-run] [--limit N]` | applies the current normalization rules to every stored job and writes back only what changes in `mustSkills`, `optionalSkills`, `languages`, `benefits`, `jobCategories`, `employmentType` (`workModel`/`remote` are not guessed). Needs no source data, so it also cleans up old jobs; idempotent. `--dry-run` counts the changes and shows examples. |
-| `job-scraper reprocess [--dry-run] [--limit N] [--since DATE] [--scraper NAME]` | runs the stored source data through the configured LLM again and overwrites all fields of the job except `_id`, `url` and `link`. `--limit` takes the newest source data first, `--since` (`YYYY-MM-DD` UTC or RFC 3339) filters on `fetchedAt`, `--scraper` on the scraper key (`jobsch`, `jobup`). Jobs the LLM now marks as not relevant and failed jobs stay unchanged. `--dry-run` only counts the selected jobs. |
+| `job-scraper normalize [--dry-run] [--limit N]` | applies the current normalization rules to every stored job and writes back only what changes in `mustSkills`, `optionalSkills`, `languages`, `benefits`, `jobCategories`, `employmentType` (`workModel`/`remote` are not guessed). Needs no source data, so it also cleans up old jobs; idempotent. A job changed by someone else meanwhile is skipped ("changed concurrently"). `--dry-run` counts the changes and shows examples. Needs no LLM and no lock. |
+| `job-scraper reprocess [--dry-run \| --preview] [--allow-empty] [--limit N] [--since DATE] [--scraper NAME]` | runs the stored source data through the configured LLM again and writes the fields the processor derives (title, description, company, location, dates, skills, categories, languages, benefits, salary, experience, education, company size, work culture, work model, remote, employment type, `isActive`, `sourceTitle`) where they changed. `_id`, `url`, `link` and any other field stay. An empty result (empty text, 0, empty list, no date) does not replace a stored value unless `--allow-empty`. `--limit` takes the newest source data first, `--since` (`YYYY-MM-DD` UTC or RFC 3339) filters on `fetchedAt`, `--scraper` on the scraper key (`jobsch`, `jobup`). Jobs the LLM now marks as not relevant and failed jobs stay unchanged. `--dry-run` only counts the selected jobs (no LLM); `--preview` calls the LLM for 5 jobs (or `--limit`) and prints the changes per job without writing. |
 
 ```bash
-go run ./cmd/scraper normalize --dry-run            # local
+go run ./cmd/scraper normalize --dry-run                  # local
 go run ./cmd/scraper reprocess --dry-run --since 2026-11-01
-docker compose exec app /app/job-scraper normalize  # in the running container
+go run ./cmd/scraper reprocess --preview --limit 3       # check the new model first
+docker compose exec app /app/job-scraper normalize        # in the running container
 docker compose exec app /app/job-scraper reprocess --scraper jobsch --limit 100
 ```
 
-`reprocess` loads the local LLM as hard as a large scrape: with Ollama it takes about
-jobs × 30 s (1000 jobs ≈ 8 h at `ollama.concurrency: 1`), and it competes with scheduled
-scrapes for the same model. Run it at a quiet time, try `--limit` first, and use `--since`
-or `--scraper` to split the work. Ctrl-C stops it cleanly: no new job starts, jobs updated so
-far stay updated (exit code 130). Exit codes: 0 done, 1 error or failed jobs, 2 bad usage.
-Only jobs scraped since source data is kept can be reprocessed; older jobs can still be
-normalized.
+**Load and the maintenance lock.** `reprocess` loads the local LLM as hard as a large
+scrape: with Ollama it takes about jobs × 30 s (1000 jobs ≈ 8 h at
+`ollama.concurrency: 1`). While it runs (also `--preview`, not `--dry-run`) it holds a lock
+in the collection `locks` (`_id: "maintenance"`, owner, `expiresAt`); the server then starts
+no scrape run: scheduled runs are skipped with the info log "Scheduled scraping skipped,
+maintenance running", `POST /api/v1/scrape/{scraper}` answers 409. A second `reprocess`
+fails at once and names the holder. The lock is renewed every 30 s and expires 2 minutes
+after the last renewal, so after a crash it frees itself (the next `reprocess` takes over
+an expired lock; MongoDB's TTL monitor deletes it within about a minute more). To clear it
+by hand, only if no reprocess runs: `db.locks.deleteOne({_id: "maintenance"})`. Run
+reprocess at a quiet time, try `--preview` and `--limit` first, and use `--since` or
+`--scraper` to split the work.
+
+Ctrl-C stops a command cleanly: no new job starts, jobs updated so far stay updated, the
+lock is released (exit code 130); a second Ctrl-C terminates at once. Exit codes: 0 done,
+1 error or failed jobs, 2 bad usage, 130 interrupted. Only jobs scraped since source data
+is kept can be reprocessed; older jobs can still be normalized.
 
 ## Troubleshooting
 
@@ -447,6 +458,7 @@ normalized.
 | Every job of a run counts as `skipped_known` | The jobs are already stored; nothing to do. |
 | A run ends `Failed` with `scrape failed` | The portal failed `max_consecutive_failures` times in a row (blocked, down, network); see the log and retry later. |
 | `POST /scrape/...` returns 409 | That scraper is already running (also scheduled runs); check `/api/v1/scrapers/status`. |
+| `POST /scrape/...` returns 409 "maintenance" | A `reprocess` holds the maintenance lock; wait for it, or see "Reworking stored jobs". |
 | `POST /scrape/...` returns 401 | `API_TOKEN` is set; send `Authorization: Bearer <token>`. |
 | Status shows `timeout` | The run exceeded `scrape_run_timeout`; scrape fewer pages, raise the timeout or `ollama.concurrency` (with `OLLAMA_NUM_PARALLEL`). |
 | Grafana panels are empty | The app must run and MongoDB must hold jobs; see [docs/grafana.md](docs/grafana.md#troubleshooting). |

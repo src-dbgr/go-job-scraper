@@ -30,6 +30,9 @@ func run(args []string) int {
 	// and command.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// After the first signal the default handling is back: a second Ctrl-C terminates
+	// at once, while the command or the server winds down after the first.
+	context.AfterFunc(ctx, stop)
 
 	return dispatch(ctx, args, defaultRunners(stop), os.Stdout, os.Stderr)
 }

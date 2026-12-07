@@ -164,15 +164,16 @@ func flagExit(err error) int {
 	return exitUsage
 }
 
-// commandExit maps the result of a command to the exit code.
+// commandExit maps the result of a command to the exit code. A command that finished
+// without error exits with 0, even if a signal arrived after it was done.
 func commandExit(ctx context.Context, err error, stderr io.Writer) int {
 	switch {
+	case err == nil:
+		return exitOK
 	case ctx.Err() != nil:
 		_, _ = fmt.Fprintln(stderr, "interrupted; the work done so far is kept")
 		return exitInterrupted
-	case err != nil:
-		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
-		return exitFailed
 	}
-	return exitOK
+	_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+	return exitFailed
 }
