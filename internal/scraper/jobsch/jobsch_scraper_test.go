@@ -220,17 +220,25 @@ func TestSearchAndDetailShareRequestDelay(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	const delay = 40 * time.Millisecond
+	const delay = 100 * time.Millisecond
 	client := httpx.New(httpx.Options{RequestDelay: delay})
+	start := time.Now()
 	if _, _, err := newTestScraper(ts, client, 1, 0).ScrapePage(context.Background(), 1, nil); err != nil {
 		t.Fatal(err)
 	}
+	elapsed := time.Since(start)
 	if len(stamps) != 4 {
 		t.Fatalf("requests = %d, want 4", len(stamps))
 	}
+	// Measured by the client, the 3 gaps between 4 requests take at least 3 delays; this
+	// bound does not depend on scheduling.
+	if elapsed < 3*delay {
+		t.Errorf("4 requests took %v, want >= %v", elapsed, 3*delay)
+	}
+	// Seen by the server, each gap may shrink by delivery jitter, but not to half.
 	for i := 1; i < len(stamps); i++ {
-		if gap := stamps[i].Sub(stamps[i-1]); gap < delay-15*time.Millisecond {
-			t.Errorf("gap %d = %v, want >= %v", i, gap, delay)
+		if gap := stamps[i].Sub(stamps[i-1]); gap < delay/2 {
+			t.Errorf("gap %d = %v, want about %v (>= %v)", i, gap, delay, delay/2)
 		}
 	}
 }
