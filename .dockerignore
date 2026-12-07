@@ -10,9 +10,10 @@
 *.swp
 .DS_Store
 
-# Secrets
+# Secrets and local config overrides (mounted at runtime, never baked in)
 .env
 .env.*
+configs/*.local.yaml
 
 # Build output, local data and test artifacts
 dist

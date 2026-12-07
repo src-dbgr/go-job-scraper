@@ -11,7 +11,7 @@ in seconds and needs no Docker. `make test-integration` runs the testcontainers 
 |------|---------|
 | `cmd/scraper` | entry point; loads `.env` outside containers, handles signals, dispatches the commands (`normalize`, `reprocess`, `backfill-seen`, `alerts test`; none = server) |
 | `internal/app` | wiring: config → storage, scrapers, processor, scheduler, API, metrics; shutdown |
-| `internal/config` | loads `configs/config.yaml` plus env overrides and validates every key |
+| `internal/config` | loads `configs/config.yaml`, merges the optional `config.local.yaml`, applies env overrides and validates every key |
 | `internal/httpx` | outbound HTTP client of the scrapers (User-Agent, retries, request delay) |
 | `internal/scraper/jobsch` | JobCloud scraper used for jobs.ch and jobup.ch |
 | `internal/processor` | LLM processor (OpenAI-compatible, used for Ollama and OpenAI) |

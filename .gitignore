@@ -62,3 +62,7 @@ proof-artifacts/
 
 # Local Kubernetes Secrets (template: deployments/kubernetes/secrets.example.yaml)
 deployments/kubernetes/secrets.yaml
+
+# Local config overrides (template: configs/config.local.example.yaml)
+configs/config.local.yaml
+configs/*.local.yaml

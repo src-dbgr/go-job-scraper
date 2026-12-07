@@ -426,6 +426,7 @@ openai:
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfg), 0o600))
 
 	t.Setenv("JOBSCRAPER_CONFIG_PATH", dir)
+	t.Setenv("JOBSCRAPER_CONFIG_LOCAL", "") // no local override file in dir
 	t.Setenv("API_PORT", fmt.Sprint(apiPort))
 	t.Setenv("API_TOKEN", "") // the API stays open in this test
 	t.Setenv("SCRAPE_RUN_TIMEOUT", "")

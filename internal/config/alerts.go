@@ -127,7 +127,7 @@ func loadAlerts(v *viper.Viper, scrapers map[string]*ScraperConfig) (AlertsConfi
 	}
 	for _, key := range []string{"alerts.ntfy.token", "alerts.webhook.secret"} {
 		if v.InConfig(key) {
-			return a, fmt.Errorf("%s must not be in the config file; set %s or %s instead", key, NtfyTokenEnv, WebhookSecretEnv)
+			return a, fmt.Errorf("%s must not be in the config file (config.yaml or config.local.yaml); set %s or %s instead", key, NtfyTokenEnv, WebhookSecretEnv)
 		}
 	}
 
