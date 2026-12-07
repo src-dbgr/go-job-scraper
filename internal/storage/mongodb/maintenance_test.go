@@ -1,6 +1,7 @@
 package mongodb
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -34,5 +35,19 @@ func TestForEachJobFindOptions(t *testing.T) {
 	opts = forEachJobFindOptions(3, nil)
 	if assert.NotNil(t, opts.Limit) {
 		assert.Equal(t, int64(3), *opts.Limit)
+	}
+}
+
+func TestUpdateFieldsDocUnsetsNilValues(t *testing.T) {
+	got := updateFieldsDoc(bson.D{{Key: "salary", Value: "x"}, {Key: "salaryMax", Value: nil}, {Key: "salaryMin", Value: 1}})
+	want := bson.D{
+		{Key: "$set", Value: bson.D{{Key: "salary", Value: "x"}, {Key: "salaryMin", Value: 1}}},
+		{Key: "$unset", Value: bson.D{{Key: "salaryMax", Value: ""}}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if only := updateFieldsDoc(bson.D{{Key: "a", Value: nil}}); len(only) != 1 || only[0].Key != "$unset" {
+		t.Fatalf("no empty $set: %v", only)
 	}
 }
