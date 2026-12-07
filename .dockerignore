@@ -1,0 +1,40 @@
+# VCS, editor and agent data
+.git
+.github
+.githooks
+.claude
+.agent-rules
+.agent-rules.json
+.idea
+.vscode
+*.swp
+.DS_Store
+
+# Secrets
+.env
+.env.*
+
+# Build output, local data and test artifacts
+dist
+job-scraper
+__debug_bin*
+backup
+backups
+runtime
+coverage
+coverage.out
+proof-artifacts
+tmp
+tests
+*.test
+*.log
+
+# Worktree artifacts and files not needed in the image
+*-worktrees
+PLAN.md
+PROGRESS.md
+deployments
+misc
+scripts
+docs
+*.md
