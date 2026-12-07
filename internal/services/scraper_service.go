@@ -70,7 +70,7 @@ type RunStatus struct {
 	// jobs not yet done (still running, or dropped by a cancellation).
 	TotalJobs    int        `json:"total_jobs"`
 	Saved        int        `json:"saved"`          // processed and saved
-	SkippedKnown int        `json:"skipped_known"`  // already stored, not processed again
+	SkippedKnown int        `json:"skipped_known"`  // already stored (before processing, or meanwhile)
 	SkippedNonIT int        `json:"skipped_non_it"` // skipped as not relevant (non-IT, apprenticeship, ...)
 	Failed       int        `json:"failed"`         // detail fetch, LLM or storage error, or a panic
 	StartedAt    time.Time  `json:"started_at"`

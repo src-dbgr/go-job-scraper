@@ -213,15 +213,16 @@ func (s *ScraperService) processJob(
 		ev.Msg("Job skipped as not relevant")
 		return
 	}
-	inserted := false
 	if err == nil {
 		err = s.storage.SaveJob(ctx, processedJob)
-		inserted = err == nil
-		if errors.Is(err, storage.ErrJobExists) {
-			// Stored in the meantime (e.g. by hand): nothing lost, counted as saved as
-			// before, but its source data stays the one of the stored job.
-			err = nil
-		}
+	}
+	if errors.Is(err, storage.ErrJobExists) {
+		// Stored in the meantime (e.g. by another instance or by hand): counted as known
+		// like a job skipped before processing; its stored source data stays.
+		markKnown(mu, existingURLs, job.URL)
+		c.count(&c.skippedKnown, resultSkippedKnown)
+		log.Info().Str("job_url", job.URL).Msg("Job stored meanwhile, counted as known")
+		return
 	}
 	if err != nil {
 		// A job dropped by the cancellation of the run is not a failure of that job.
@@ -234,9 +235,7 @@ func (s *ScraperService) processJob(
 
 	markKnown(mu, existingURLs, job.URL)
 	c.count(&c.saved, resultSaved)
-	if inserted {
-		s.saveSource(ctx, job, c.key)
-	}
+	s.saveSource(ctx, job, c.key)
 
 	log.Info().
 		Str("job_url", processedJob.URL).
