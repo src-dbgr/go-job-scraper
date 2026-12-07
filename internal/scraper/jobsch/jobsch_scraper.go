@@ -183,6 +183,7 @@ func (s *JobsChScraper) ScrapePage(ctx context.Context, page int, skipURLs map[s
 	var jobs []models.Job
 	skipped := 0
 	hitCount := len(searchResponse.Documents)
+	observer := scraper.RunObserverFrom(ctx)
 	for _, doc := range searchResponse.Documents {
 		var jobData struct {
 			JobID string `json:"job_id"`
@@ -198,12 +199,16 @@ func (s *JobsChScraper) ScrapePage(ctx context.Context, page int, skipURLs map[s
 		detailURL := s.jobFetcher.JobURL(jobData.JobID)
 		if skipURLs != nil && skipURLs[detailURL] {
 			skipped++
+			observer.KnownSkipped()
 			continue
 		}
 
 		job, err := s.jobFetcher.FetchJob(ctx, jobData.JobID)
 		if err != nil {
 			log.Warn().Err(err).Str("jobID", jobData.JobID).Msg("Error fetching job details")
+			if ctx.Err() == nil {
+				observer.FetchFailed()
+			}
 			if err := s.fail(ctx, err); errors.Is(err, ErrTooManyFailures) {
 				return jobs, hitCount, err
 			}
