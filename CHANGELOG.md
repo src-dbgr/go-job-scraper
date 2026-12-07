@@ -63,6 +63,13 @@ Read these before you update an existing installation.
 
 ### Added
 
+- Local config overrides: an optional, git-ignored `configs/config.local.yaml` next to
+  `config.yaml` (or the file named by `JOBSCRAPER_CONFIG_LOCAL`, which must exist) is merged
+  over `config.yaml` at startup. Mappings merge key by key, lists such as `alerts.profiles`
+  replace the base list, env variables still win, and secrets are rejected there as well.
+  Personal alert profiles belong there (template: `configs/config.local.example.yaml`).
+  The file is never copied into the image; docker compose mounts `./configs` read-only at
+  `/app/configs`.
 - Job alerts: saved searches in `alerts.profiles` (`configs/config.yaml`, no API) by
   scraper, category, skills (`mustSkills` all, `anySkills` one; synonyms via the skill
   taxonomy), location and title substrings, `workModel`, `salaryMinCHF` (structured CHF

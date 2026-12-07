@@ -146,6 +146,23 @@ variables are ignored; `${VAR}` placeholders in the YAML are not expanded. **Dur
 unit** (`500ms`, `20s`, `2h`); a bare number is rejected. Invalid values stop the app at
 startup with a message naming the key.
 
+**Local overrides.** Personal settings, above all your alert profiles, do not belong in the
+versioned `config.yaml`. Put them into `configs/config.local.yaml` (git-ignored, never copied
+into the image; start from `cp configs/config.local.example.yaml configs/config.local.yaml`).
+If it exists next to the `config.yaml` in use (`./configs` or `JOBSCRAPER_CONFIG_PATH`), it is
+merged over `config.yaml` at startup and the log says `Merged local config override`:
+
+- mappings are merged key by key, so set only the keys you change;
+- lists, e.g. `alerts.profiles`, **replace** the list of `config.yaml` as a whole (they are
+  not appended);
+- environment variables still override both files;
+- the secrets rule applies to it as well: `alerts.ntfy.token` or `alerts.webhook.secret` in
+  it stop the app.
+
+`JOBSCRAPER_CONFIG_LOCAL` names another file instead; that file must exist. Without a local
+file nothing changes. docker compose mounts `./configs` read-only at `/app/configs`, so the
+container reads the same file (restart the app after a change).
+
 | Key | Env variable | Default | Meaning |
 |-----|--------------|---------|---------|
 | `api.port` | `API_PORT` | `8080` | API port (1..65535) |
@@ -195,7 +212,7 @@ startup with a message naming the key.
 | `openai.top_p` | `OPENAI_TOP_P` | `1` | Nucleus sampling |
 | `openai.frequency_penalty` | `OPENAI_FREQUENCY_PENALTY` | `0` | Sent only if not 0 |
 | `openai.presence_penalty` | `OPENAI_PRESENCE_PENALTY` | `0` | Sent only if not 0 |
-| `alerts.profiles` | (file only) | `[]` | Saved searches; empty = no alerts. See [Job alerts](#job-alerts) |
+| `alerts.profiles` | (file only) | `[]` | Saved searches; empty = no alerts. Keep your own in `config.local.yaml`. See [Job alerts](#job-alerts) |
 | `alerts.max_items` | `ALERTS_MAX_ITEMS` | `10` | Jobs listed per message (1..50); more are summed up as "and N more" |
 | `alerts.timeout` | `ALERTS_TIMEOUT` | `5s` | Per HTTP attempt of a channel, >= `1s`; `timeout × max_attempts` must not exceed 30 s |
 | `alerts.max_attempts` | `ALERTS_MAX_ATTEMPTS` | `3` | 1..10 attempts per message and channel; what is retried depends on the channel (see [Job alerts](#job-alerts)) |
@@ -211,7 +228,8 @@ variables:
 
 | Variable | Meaning |
 |----------|---------|
-| `JOBSCRAPER_CONFIG_PATH` | Extra directory searched for `config.yaml` before `./configs` (`/app/configs` in the image) |
+| `JOBSCRAPER_CONFIG_PATH` | Extra directory searched for `config.yaml` before `./configs` (`/app/configs` in the image); `config.local.yaml` is looked for next to the `config.yaml` found |
+| `JOBSCRAPER_CONFIG_LOCAL` | Explicit path of the local override file instead of `config.local.yaml` next to `config.yaml`; must exist |
 | `JOBSCRAPER_IN_CONTAINER` | `true` skips loading `.env` |
 | `GRAFANA_ADMIN_PASSWORD` | **Required by docker compose**; Grafana admin password for a new `grafana_data` volume |
 
@@ -268,8 +286,11 @@ Jobs stored before this change are not rewritten. The skill endpoints
 ## Job alerts
 
 Job seekers learn about new matching postings right away instead of searching dashboards.
-Saved searches ("profiles") live in `configs/config.yaml` under `alerts.profiles`, on purpose
-not behind an API endpoint, so that no new writable surface is exposed. After every scrape
+Saved searches ("profiles") live in the config under `alerts.profiles`, on purpose not behind
+an API endpoint, so that no new writable surface is exposed. Put your own profiles into the
+git-ignored `configs/config.local.yaml` (see [Local overrides](#configuration)), not into the
+public `configs/config.yaml`; the shipped list is empty. A profile list in the local file
+replaces the one of `config.yaml` completely. After every scrape
 run (scheduled or `POST /api/v1/scrape/{scraper}`) the jobs **saved in that run** are checked
 against every profile; each profile with matches gets **one** message per channel. Nothing
 is sent unless at least one profile and one channel are configured (default: none).
@@ -279,12 +300,12 @@ alerts:
   ntfy:
     topic: ""          # set ALERTS_NTFY_TOPIC instead, see below
   profiles:
-    - name: go-zurich                  # letters, digits, _ . -; unique
+    - name: example                  # letters, digits, _ . -; unique
       scrapers: [jobsch, jobup]        # optional; omitted = all
-      categories: [BACKEND_DEVELOPER, SOFTWARE_DEVELOPER]
-      mustSkills: [golang]             # all required
-      anySkills: [Kubernetes, AWS]     # at least one
-      locations: [Zurich, Winterthur]  # whole words of the location
+      categories: [SOFTWARE_DEVELOPER]
+      mustSkills: [python]             # all required
+      anySkills: [SQL, Docker]       # at least one
+      locations: [Basel]             # whole words of the location
       workModel: [hybrid, remote]      # onsite, hybrid, remote
       salaryMinCHF: 120000             # yearly, structured CHF salary
       includeWithoutSalary: true       # also jobs without a structured CHF salary
@@ -331,7 +352,7 @@ a job must pass every key that is set. Within a list one entry suffices, except
   `X-Job-Scraper-Secret`) for the receiver to check. Body:
 
   ```json
-  {"profile": "go-zurich", "title": "2 new jobs for go-zurich", "text": "• ...",
+  {"profile": "example", "title": "2 new jobs for example", "text": "• ...",
    "total": 2, "more": 0, "test": false,
    "jobs": [{"title": "Senior Backend Engineer (Go)", "company": "Beispiel Software AG",
              "location": "Zürich", "salary": "CHF 110'000–130'000 per year",
@@ -347,10 +368,10 @@ only; a `token` or `secret` key in `config.yaml` is rejected. Example ntfy messa
 jobs):
 
 ```text
-3 new jobs for go-zurich
+3 new jobs for example
 • Senior Backend Engineer (Go) – Beispiel Software AG, Zürich, CHF 110'000–130'000 per year
   https://www.jobs.ch/de/stellenangebote/detail/.../
-• Platform Engineer – Muster Cloud GmbH, Winterthur
+• Platform Engineer – Muster Cloud GmbH, Basel
   https://www.jobup.ch/fr/emplois/detail/.../
 • Go Developer – Fiktiv Data AG, Zürich, from CHF 120'000 per year
   https://www.jobs.ch/de/stellenangebote/detail/.../
@@ -395,18 +416,35 @@ as a test message, marked `[Test]`, to every configured channel; it fails if non
 configured. Test messages are not recorded in `alerts_sent`.
 
 ```bash
-go run ./cmd/scraper alerts test --profile go-zurich --dry-run
-# Profile go-zurich: 3 of 214 jobs first seen since 2026-12-01 match
+go run ./cmd/scraper alerts test --profile example --dry-run
+# Profile example: 3 of 214 jobs first seen since 2026-12-01 match
 # - Senior Backend Engineer (Go) – Beispiel Software AG, Zürich, CHF 110'000–130'000 per year, hybrid
 #   https://www.jobs.ch/de/stellenangebote/detail/.../
 # ...
 # Dry run: nothing sent.
 ```
 
-The profiles are baked into the image with `configs/config.yaml`: after changing them run
-`docker compose up -d --build` (Kubernetes: re-render the ConfigMap with `make
-k8s-manifests`). docker compose passes the `ALERTS_NTFY_*` and `ALERTS_WEBHOOK_*` variables
-from `.env` to the app. There is no API endpoint for alerts.
+To add a profile, copy the example and edit it:
+
+```bash
+cp configs/config.local.example.yaml configs/config.local.yaml
+```
+
+```yaml
+# configs/config.local.yaml
+alerts:
+  profiles:
+    - name: example
+      categories: [SOFTWARE_DEVELOPER]
+      anySkills: [Python]
+      locations: [Basel]
+```
+
+Check it with `job-scraper alerts test --profile example --dry-run`, then restart the app
+(`docker compose restart app`; compose mounts `./configs` into the container, no rebuild
+needed). For Kubernetes see [docs/kubernetes.md](docs/kubernetes.md). docker compose passes
+the `ALERTS_NTFY_*` and `ALERTS_WEBHOOK_*` variables from `.env` to the app. There is no API
+endpoint for alerts.
 
 ## API reference
 
@@ -548,6 +586,8 @@ make -s k8s-manifests | kubectl apply -f -
 - The Secrets are created by hand and never committed (template: `secrets.example.yaml`).
   `API_TOKEN` is required; the pod does not start without it.
 - The Ingress is optional and not part of the build, because GET endpoints need no token.
+- `configs/config.local.yaml` is not part of the generated ConfigMap; alert profiles can be
+  added as a separate ConfigMap plus `JOBSCRAPER_CONFIG_LOCAL` (optional, see the docs).
 
 Full steps, the Ingress and the upgrade from the earlier 3-replica MongoDB:
 [docs/kubernetes.md](docs/kubernetes.md).
@@ -564,8 +604,8 @@ Full steps, the Ingress and the upgrade from the earlier 3-replica MongoDB:
   all job data, stay readable. Without a token the app warns at startup if the API listens
   beyond localhost.
 - **Secrets** belong in `.env` (git-ignored), the shell or Kubernetes Secrets, never in
-  `configs/config.yaml` or a commit (`ALERTS_NTFY_TOKEN` and `ALERTS_WEBHOOK_SECRET` are
-  rejected in the file). An ntfy topic without a token is readable by anyone who knows its
+  `configs/config.yaml`, `configs/config.local.yaml` or a commit (`ALERTS_NTFY_TOKEN` and
+  `ALERTS_WEBHOOK_SECRET` are rejected in both files). An ntfy topic without a token is readable by anyone who knows its
   name; treat it like a secret too. `.env.example` lists the variables.
 - **Polite scraping.** Keep the honest User-Agent (with your own contact URL in a fork),
   `request_delay` and the default schedules; the circuit breaker stops a run when a portal

@@ -133,7 +133,9 @@ ollama:
 
 # Job alerts: saved searches ("profiles"). After every scrape run the jobs saved in that
 # run are checked against each profile; matches are sent as one message per profile.
-# Empty list = no alerts. Profiles live here on purpose, not behind an API endpoint.
+# Empty list = no alerts. Profiles live in the config on purpose, not behind an API endpoint;
+# put your own into the git-ignored configs/config.local.yaml (see config.local.example.yaml),
+# whose profile list replaces this one.
 # Every list matches if any entry matches, except mustSkills (all required); an omitted
 # key does not filter. Unknown categories, workModel values or keys are a config error.
 alerts:
@@ -157,12 +159,12 @@ alerts:
   profiles: []
   # Example (see README, "Job alerts"):
   # profiles:
-  #   - name: go-zurich                  # letters, digits, _ . -; unique
+  #   - name: example                  # letters, digits, _ . -; unique
   #     scrapers: [jobsch, jobup]        # scraper keys above; omitted = all
-  #     categories: [BACKEND_DEVELOPER, SOFTWARE_DEVELOPER]
-  #     mustSkills: [Go]                 # all required; synonyms count (golang = Go)
-  #     anySkills: [Kubernetes, AWS]     # at least one
-  #     locations: [Zürich, Winterthur]  # substring of the location; Zurich finds Zürich
+  #     categories: [SOFTWARE_DEVELOPER]
+  #     mustSkills: [Python]             # all required; synonyms count (python3 = Python)
+  #     anySkills: [SQL, Docker]       # at least one
+  #     locations: [Basel]             # substring of the location; Zurich finds Zürich
   #     workModel: [hybrid, remote]      # onsite, hybrid, remote
   #     salaryMinCHF: 120000             # yearly; structured CHF salaries only
   #     includeWithoutSalary: true       # also jobs without a structured CHF salary
