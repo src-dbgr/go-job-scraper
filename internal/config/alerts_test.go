@@ -202,7 +202,7 @@ func TestLoadConfigRejectsInvalidAlertChannels(t *testing.T) {
 func TestShippedConfigHasNoAlertsEnabled(t *testing.T) {
 	clearEnv(t)
 	clearAlertEnv(t)
-	t.Setenv("JOBSCRAPER_CONFIG_PATH", "../../configs")
+	useShippedConfig(t)
 	cfg, err := LoadConfig()
 	if err != nil {
 		t.Fatalf("shipped config: %v", err)

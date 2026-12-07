@@ -133,7 +133,9 @@ ollama:
 
 # Job alerts: saved searches ("profiles"). After every scrape run the jobs saved in that
 # run are checked against each profile; matches are sent as one message per profile.
-# Empty list = no alerts. Profiles live here on purpose, not behind an API endpoint.
+# Empty list = no alerts. Profiles live in the config on purpose, not behind an API endpoint;
+# put your own into the git-ignored configs/config.local.yaml (see config.local.example.yaml),
+# whose profile list replaces this one.
 # Every list matches if any entry matches, except mustSkills (all required); an omitted
 # key does not filter. Unknown categories, workModel values or keys are a config error.
 alerts:

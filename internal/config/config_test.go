@@ -22,18 +22,33 @@ func clearEnv(t *testing.T) {
 		"HTTP_CLIENT_BACKOFF_BASE", "HTTP_CLIENT_MAX_RETRY_AFTER",
 		"SCRAPERS_JOBSCH_MAX_CONSECUTIVE_FAILURES",
 		"OLLAMA_TIMEOUT", "OLLAMA_CONCURRENCY", "OLLAMA_KEEP_ALIVE", KeepAliveEnv, "OPENAI_TIMEOUT", "OPENAI_CONCURRENCY",
+		LocalConfigEnv,
 	} {
 		t.Setenv(name, "")
 	}
 }
 
-func writeConfig(t *testing.T, yaml string) {
+// writeConfig writes config.yaml into a new directory, points JOBSCRAPER_CONFIG_PATH at
+// it and returns the directory.
+func writeConfig(t *testing.T, yaml string) string {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("JOBSCRAPER_CONFIG_PATH", dir)
+	return dir
+}
+
+// useShippedConfig loads a copy of the shipped configs/config.yaml, so that a developer's
+// git-ignored configs/config.local.yaml cannot change the result.
+func useShippedConfig(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "configs", "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return writeConfig(t, string(data))
 }
 
 const testYAML = `
@@ -112,7 +127,7 @@ func TestLoadConfigEnvOverridesYAML(t *testing.T) {
 
 func TestLoadConfigStructuredOutputEnvOverride(t *testing.T) {
 	clearEnv(t)
-	t.Setenv("JOBSCRAPER_CONFIG_PATH", filepath.Join("..", "..", "configs"))
+	useShippedConfig(t)
 	t.Setenv("PROCESSOR_STRUCTURED_OUTPUT", "false")
 
 	cfg, err := LoadConfig()
@@ -140,7 +155,7 @@ func TestLoadConfigEmptyEnvKeepsYAMLValue(t *testing.T) {
 // The shipped configs/config.yaml must load on its own and carry the defaults.
 func TestShippedConfigDefaults(t *testing.T) {
 	clearEnv(t)
-	t.Setenv("JOBSCRAPER_CONFIG_PATH", filepath.Join("..", "..", "configs"))
+	useShippedConfig(t)
 
 	cfg, err := LoadConfig()
 	if err != nil {
@@ -306,7 +321,7 @@ func TestLoadConfigValidatesLLMLimits(t *testing.T) {
 
 func TestPromptDirPrecedence(t *testing.T) {
 	clearEnv(t)
-	t.Setenv("JOBSCRAPER_CONFIG_PATH", filepath.Join("..", "..", "configs"))
+	useShippedConfig(t)
 	t.Setenv("JOBSCRAPER_PROMPT_PATH", "/from/container-env")
 	t.Setenv("PROCESSOR_PROMPT_DIR", "/from/processor-env")
 
@@ -322,7 +337,7 @@ func TestPromptDirPrecedence(t *testing.T) {
 // Dockerfile, docker-compose and Kubernetes set JOBSCRAPER_PROMPT_PATH.
 func TestPromptDirFromContainerEnv(t *testing.T) {
 	clearEnv(t)
-	t.Setenv("JOBSCRAPER_CONFIG_PATH", filepath.Join("..", "..", "configs"))
+	useShippedConfig(t)
 	t.Setenv("JOBSCRAPER_PROMPT_PATH", "/app/prompts")
 
 	cfg, err := LoadConfig()

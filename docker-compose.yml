@@ -19,7 +19,7 @@ services:
       - OPENAI_API_URL=${OPENAI_API_URL:-}
       - API_PORT=8080
       - API_TOKEN=${API_TOKEN:-}
-      # Job alerts (off unless a topic or URL is set; profiles live in configs/config.yaml)
+      # Job alerts (off unless a topic or URL is set; profiles go into configs/config.local.yaml)
       - ALERTS_NTFY_URL=${ALERTS_NTFY_URL:-}
       - ALERTS_NTFY_TOPIC=${ALERTS_NTFY_TOPIC:-}
       - ALERTS_NTFY_TOKEN=${ALERTS_NTFY_TOKEN:-}
@@ -29,6 +29,10 @@ services:
       - JOBSCRAPER_IN_CONTAINER=true
       - JOBSCRAPER_PROMPT_PATH=/app/prompts
       - JOBSCRAPER_CONFIG_PATH=/app/configs
+    volumes:
+      # The host's configs/ replaces the copy in the image, so the git-ignored
+      # configs/config.local.yaml is read if present (restart the app after a change).
+      - ./configs:/app/configs:ro
     depends_on:
       - mongodb
     networks:
