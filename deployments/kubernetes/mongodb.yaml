@@ -1,12 +1,19 @@
+# Single MongoDB instance (one scraper, small data set): no replica set, no sharding.
+# The headless Service gives the pod the stable name mongodb-0.mongodb; with one replica
+# the plain name "mongodb" resolves to the same pod, so MONGODB_URI uses mongodb:27017
+# (see secrets.example.yaml). Indexes are created by the app at startup.
 apiVersion: v1
 kind: Service
 metadata:
   name: mongodb
   namespace: job-scraper
+  labels:
+    app: mongodb
 spec:
   ports:
-  - port: 27017
-    targetPort: 27017
+  - name: mongodb
+    port: 27017
+    targetPort: mongodb
   selector:
     app: mongodb
   clusterIP: None
@@ -17,9 +24,13 @@ kind: StatefulSet
 metadata:
   name: mongodb
   namespace: job-scraper
+  labels:
+    app: mongodb
 spec:
   serviceName: mongodb
-  replicas: 3
+  # Keep at 1: more replicas without --replSet are independent databases behind one
+  # Service, and the app would spread its data across them.
+  replicas: 1
   selector:
     matchLabels:
       app: mongodb
@@ -28,21 +39,24 @@ spec:
       labels:
         app: mongodb
     spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        # User "mongodb" (uid/gid 999) of the official mongo image; fsGroup makes the
+        # volume writable for it.
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - name: mongodb
-        image: mongo:6.0
+        image: mongo:7  # same major as docker-compose.yml
         ports:
-        - containerPort: 27017
-        resources:
-          requests:
-            memory: "1Gi"
-            cpu: "500m"
-          limits:
-            memory: "2Gi"
-            cpu: "1000m"
-        volumeMounts:
-        - name: mongodb-data
-          mountPath: /data/db
+        - name: mongodb
+          containerPort: 27017
         env:
         - name: MONGO_INITDB_ROOT_USERNAME
           valueFrom:
@@ -54,6 +68,41 @@ spec:
             secretKeyRef:
               name: mongodb-secrets
               key: root-password
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        resources:
+          # WiredTiger sizes its cache from the memory limit (min. 256 MiB)
+          requests:
+            memory: "512Mi"
+            cpu: "100m"
+          limits:
+            memory: "1Gi"
+            cpu: "1000m"
+        # "ping" needs no authentication. mongosh starts a Node.js runtime, hence the
+        # generous timeouts; startupProbe covers the first start incl. root user init.
+        startupProbe:
+          exec:
+            command: ["mongosh", "--quiet", "--norc", "--eval", "db.adminCommand('ping').ok"]
+          periodSeconds: 10
+          timeoutSeconds: 10
+          failureThreshold: 30
+        readinessProbe:
+          exec:
+            command: ["mongosh", "--quiet", "--norc", "--eval", "db.adminCommand('ping').ok"]
+          periodSeconds: 10
+          timeoutSeconds: 10
+          failureThreshold: 3
+        livenessProbe:
+          exec:
+            command: ["mongosh", "--quiet", "--norc", "--eval", "db.adminCommand('ping').ok"]
+          periodSeconds: 20
+          timeoutSeconds: 10
+          failureThreshold: 6
+        volumeMounts:
+        - name: mongodb-data
+          mountPath: /data/db
   volumeClaimTemplates:
   - metadata:
       name: mongodb-data

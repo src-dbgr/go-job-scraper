@@ -63,19 +63,22 @@ func TestProcessor_Process(t *testing.T) {
 				},
 			},
 		}
-		json.NewEncoder(w).Encode(response)
+		if err := json.NewEncoder(w).Encode(response); err != nil {
+			t.Errorf("encode response: %v", err)
+		}
 	}))
 	defer ts.Close()
 
 	// Create a Processor instance with the mock client and repository
-	processor := NewProcessor(Config{
+	// Set up expectations
+	mockRepo.On("GetPrompt", "job_extraction").Return("Test prompt %s", nil)
+
+	processor, err := NewProcessor(Config{
 		APIURL: ts.URL,
 		APIKey: "test-key",
 	}, mockRepo)
+	assert.NoError(t, err)
 	processor.client = mockClient
-
-	// Set up expectations
-	mockRepo.On("GetPrompt", "job_extraction").Return("Test prompt", nil)
 
 	// Call the Process method
 	ctx := context.Background()

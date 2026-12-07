@@ -1,26 +1,32 @@
-Extract the following job details from the description:
+Extract the following job details from the job posting below:
 %s
 
-Fields to extract:
+Fields to extract (write all text values in English, keep them short):
+- **relevant**: true for a job you extract (see the rules below)
 - **title**: Job title
-- **description**: A brief summary of the job (2-3 sentences)
+- **description**: Summary of the job, at most 2 short sentences
 - **company**: Company name
 - **location**: Job location
-- **employmentType**: Employment type (e.g., Full-time, Part-time, Contract)
-- **postingDate**: Date the job was posted
-- **expirationDate**: Date when the job expires
+- **employmentType**: Exactly one of full-time, part-time, contract, internship, temporary; a workload range up to 100% (e.g. 80-100%) is full-time; empty string if unknown
+- **workModel**: Exactly one of onsite, hybrid, remote: hybrid if some days of home office are possible, remote only if the job is fully remote; empty string if unknown
+- **remote**: true if remote work is possible, i.e. workModel is hybrid or remote
+- **postingDate**: Date the job was posted (YYYY-MM-DD, empty string if unknown)
+- **expirationDate**: Date when the job expires (YYYY-MM-DD, empty string if unknown)
 - **isActive**: Status if the job is still active
 - **jobCategories**: One or more categories from [SOFTWARE_DEVELOPER, DATA_SCIENTIST, MACHINE_LEARNING_ENGINEER, AI_RESEARCHER, SYSTEMS_ENGINEER, NETWORK_ENGINEER, DATABASE_ADMINISTRATOR, SECURITY_ANALYST, CYBER_SECURITY_SPECIALIST, DEVOPS_ENGINEER, FRONTEND_DEVELOPER, BACKEND_DEVELOPER, FULLSTACK_DEVELOPER, MOBILE_DEVELOPER, CLOUD_ENGINEER, PRODUCT_MANAGER, PROJECT_MANAGER, IT_SUPPORT_SPECIALIST, BUSINESS_ANALYST, QA_ENGINEER, AUTOMATION_TESTER, UX_UI_DESIGNER, TECHNICAL_WRITER, SOFTWARE_ARCHITECT, BLOCKCHAIN_DEVELOPER, DATA_ENGINEER, BIG_DATA_ANALYST, SITE_RELIABILITY_ENGINEER, IoT_ENGINEER, EMBEDDED_SYSTEMS_DEVELOPER, ROBOTICS_ENGINEER, GAME_DEVELOPER, AR_VR_DEVELOPER, IT_CONSULTANT, ERP_SPECIALIST, SAP_CONSULTANT, BIOINFORMATICS_SPECIALIST, HEALTH_INFORMATICS_SPECIALIST, COMPUTER_VISION_ENGINEER, NATURAL_LANGUAGE_PROCESSING_ENGINEER, CLOUD_SOLUTIONS_ARCHITECT, VIRTUALIZATION_ENGINEER, TELECOM_ENGINEER, NETWORK_SECURITY_ENGINEER, INFORMATION_SECURITY_ANALYST, DEVSECOPS_ENGINEER, DIGITAL_TRANSFORMATION_SPECIALIST, IT_SERVICE_MANAGER, DATA_PRIVACY_OFFICER, SOFTWARE_TEST_ENGINEER, IT_AUDITOR, SYSTEM_ADMINISTRATOR, CRM_SPECIALIST, ECOMMERCE_SPECIALIST, MOBILE_APP_DESIGNER]. If the job doesn’t fit precisely, choose the most related category.
-- **mustSkills**: Required skills for the job
-- **optionalSkills**: Preferred skills for the job
-- **salary**: Expected salary range
-- **yearsOfExperience**: Required years of experience
-- **educationLevel**: Required education level (e.g., Bachelor's, Master's, PhD)
-- **benefits**: List of benefits offered
-- **companySize**: Company size (number of employees)
-- **workCulture**: Description of the company's work culture
-- **remote**: Whether the job allows remote work (yes/no)
-- **languages**: Languages required (e.g., English, German)
+- **mustSkills**: Required technologies and skills, at most 12
+- **optionalSkills**: Preferred technologies and skills, at most 8, none repeated from mustSkills
+- **salary**: Expected salary range (empty string if not stated)
+- **yearsOfExperience**: Required years of experience as a number (0 if not stated)
+- **educationLevel**: Required education level (e.g., Bachelor's, Master's, PhD; empty string if not stated)
+- **benefits**: List of benefits offered, each a few words (empty list if none)
+- **companySize**: Company size as a number of employees (0 if not stated)
+- **workCulture**: The company's work culture, at most 2 short sentences
+- **languages**: Spoken languages required, as English names (e.g. German, English, French); no levels
 
-If the job is not in the IT field, skip it. Also, skip any apprenticeships or internships.
-Provide the extracted information in valid JSON format. Do not add anything else to the response. If a job category does not perfectly match, select the closest relevant category.
+Rules for mustSkills and optionalSkills: each entry is ONE technology, tool, method or skill under its common English name, e.g. "Go", "Kubernetes", "C++", "PostgreSQL", "Scrum". Never a sentence, never several alternatives in one entry ("Ruby or Go" becomes "Ruby" and "Go"), no versions, no years of experience. Spoken languages such as German or English never go into skills, only into languages.
+
+Every role that fits a category of the list above counts as IT, including product and project managers, business analysts, UX/UI designers, technical writers, ERP, SAP and CRM specialists, e-commerce, data privacy and digital transformation roles, IT auditors and telecom, robotics or bioinformatics engineers. Extract such jobs even if the posting does not call itself IT.
+Only if the job is clearly outside these roles (e.g. cook, nurse, sales clerk, driver, accountant without IT systems), or it is an apprenticeship or internship, skip it: return exactly {"relevant": false} and nothing else. When in doubt, extract the job.
+If the output format requires every field, a skipped job has relevant false and all other fields empty.
+Provide the extracted information as compact JSON on a single line. Do not add anything else to the response. If a job category does not perfectly match, select the closest relevant category.

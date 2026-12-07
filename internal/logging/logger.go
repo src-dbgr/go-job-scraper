@@ -15,7 +15,3 @@ func InitLogger(level string) {
 
 	log.Logger = zerolog.New(os.Stdout).With().Timestamp().Logger().Level(logLevel)
 }
-
-func LogInfo(message string) {
-	log.Info().Msg(message)
-}

@@ -1,12 +1,18 @@
+# Optional, deliberately NOT part of kustomization.yaml (see README, "Kubernetes
+# Deployment"). The default access is `kubectl port-forward`. Apply this only on purpose:
+#   kubectl apply -f deployments/kubernetes/ingress.yaml
+# Before that: set the host, have an ingress controller (minikube addons enable ingress)
+# and terminate TLS. API_TOKEN protects only POST endpoints; all GET endpoints (job data,
+# statistics) are public behind this Ingress.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: job-scraper
-  annotations:
-    nginx.ingress.kubernetes.io/rewrite-target: /
+  namespace: job-scraper
 spec:
+  ingressClassName: nginx
   rules:
-  - host: job-scraper.yourdomain.com
+  - host: job-scraper.example.com
     http:
       paths:
       - path: /
@@ -15,4 +21,4 @@ spec:
           service:
             name: job-scraper-api
             port:
-              number: 8080
+              name: http

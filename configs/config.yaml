@@ -1,42 +1,95 @@
+# Single place for defaults. Every key can be overridden by an environment variable named
+# after its path in upper case with dots replaced by underscores, e.g.
+#   mongodb.uri -> MONGODB_URI, ollama.model -> OLLAMA_MODEL,
+#   scrapers.jobsch.query -> SCRAPERS_JOBSCH_QUERY.
+# Empty environment variables are ignored. Do not put ${VAR} placeholders here: they are
+# not expanded.
+
 api:
-  port: 8080  # Default port, overwritten by env var
+  port: 8080  # override with API_PORT
+  # Bearer token for state-changing endpoints (e.g. POST /api/v1/scrape/{scraper}).
+  # Empty = no auth (local use only). Set it via API_TOKEN, never in this file.
+  token: ""
 
 mongodb:
-  uri: ${MONGODB_URI}
-  database: ${MONGODB_DATABASE}
+  uri: mongodb://localhost:27018  # override with MONGODB_URI
+  database: jobsdb                # override with MONGODB_DATABASE
 
 processor:
   # ollama = local LLM (generic for all portals); openai = cloud LLM
   type: ollama  # override with PROCESSOR_TYPE
+  # Directory with job_extraction.txt, relative to the working directory (repo root
+  # locally, /app in the container). Override with PROCESSOR_PROMPT_DIR or
+  # JOBSCRAPER_PROMPT_PATH (set by Dockerfile, docker-compose and Kubernetes).
+  prompt_dir: prompts
+  # Send the result's JSON schema as response_format {"type":"json_schema"} (strict).
+  # OpenAI enforces it. Ollama supports it according to the strings of the Ollama 0.40.21
+  # binary (not yet verified in a real run). If the endpoint rejects it with a 400, the
+  # job is retried once with json_object and json_object is kept for the rest of the
+  # process. false = always json_object. Override with PROCESSOR_STRUCTURED_OUTPUT.
+  structured_output: true
+
+# Deadline of every scrape run (scheduled or API-triggered); a hanging run is cancelled
+# after it and no longer blocks its scraper. Needs a unit (s, m, h).
+scrape_run_timeout: 2h  # override with SCRAPE_RUN_TIMEOUT
+
+# Share of failed jobs (LLM or storage errors, failed detail fetches) above which a run
+# ends as CompletedWithErrors instead of Completed, or as Failed if it saved no job.
+# Counted against the relevant jobs: those found minus those already in the database
+# and those skipped as not relevant (non-IT). 0..1; 0 = any failure counts.
+scrape_failure_threshold: 0.2  # override with SCRAPE_FAILURE_THRESHOLD
+# The share is judged from this many relevant jobs on (>= 1); with fewer, any failed
+# job ends the run as CompletedWithErrors, never as Failed.
+scrape_failure_min_jobs: 5     # override with SCRAPE_FAILURE_MIN_JOBS
 
 scrapers:
   jobsch:
     base_url: https://www.jobs.ch/api/v1
-    api_key: ${SCRAPER_JOBSCH_API_KEY}
+    # api_key: optional, the JobCloud search API needs none today (SCRAPERS_JOBSCH_API_KEY)
     default_pages: 5         # Default # of pages for the scheduler
-    max_pages: 20            # Max pages per scrape run (page size is separate)
+    max_pages: 20            # Max pages per scrape run
+    page_size: 20            # Search hits per page
+    # IT/software-focused query fills Dev/Architect-relevant ads faster than an empty
+    # (all-jobs) search; empty = all listed jobs
+    query: software
     schedule: "0 */6 * * *"  # Cron expression for every 6 hours
+    request_delay: 500ms     # Minimum gap between this scraper's requests (search + detail); 0 or >= 10ms
+    max_consecutive_failures: 5  # Abort the run after this many failed fetches in a row
   jobup:
     # Same JobCloud API family as jobs.ch; French-speaking Switzerland coverage
     base_url: https://www.jobup.ch/api/v1
-    api_key: ${SCRAPER_JOBUP_API_KEY}
     default_pages: 5
     max_pages: 20
+    page_size: 20
+    query: software
     schedule: "30 */6 * * *"  # Offset from jobs.ch to stagger LLM load
+    request_delay: 500ms
+    max_consecutive_failures: 5
+
+# Outbound HTTP client shared by all scrapers (internal/httpx). Identifies the project
+# honestly; do not disguise it as a browser. {version} is replaced by the build version.
+http_client:
+  # Durations need a unit (20s, 500ms); a bare number is rejected.
+  timeout: 20s            # per attempt, >= 1s; override with HTTP_CLIENT_TIMEOUT
+  user_agent: "job-scraper/{version} (+https://github.com/src-dbgr/go-job-scraper)"
+  max_attempts: 3         # 1..10; attempts for 429/502/503/504 and network errors
+  backoff_base: 500ms     # >= 10ms; first retry backoff; doubles per retry, with jitter
+  max_retry_after: 30s    # >= 1s; cap for a server's Retry-After
 
 logging:
   level: "info"
-  file: "logs/job_scraper.log"
 
 prometheus:
-  port: 2112
+  port: 2112  # override with PROMETHEUS_PORT; 0 = pick a free port
 
 # Used when processor.type is openai
 openai:
-  api_key: ${OPENAI_API_KEY}
-  api_url: ${OPENAI_API_URL}
+  api_key: ""  # set OPENAI_API_KEY
+  api_url: https://api.openai.com/v1/chat/completions
   model: gpt-4o-mini
+  # Per request (unit required, >= 1s); the wait for a free slot does not count.
   timeout: 300s
+  concurrency: 4  # 1..64 LLM requests in flight (OPENAI_CONCURRENCY)
   temperature: 0
   max_tokens: 4096
   top_p: 1
@@ -44,13 +97,23 @@ openai:
   presence_penalty: 0
 
 # Used when processor.type is ollama (OpenAI-compatible local API)
-# qwen2.5:7b — fast structured JSON for batch scraping (generic LLM path)
-# qwen2.5:14b — higher quality, slower; gemma4:26b — quality but reasoning overhead
+# qwen3.8:27b — structured JSON for batch scraping (generic LLM path)
+# gemma4:26b — higher quality, slower (reasoning overhead)
 ollama:
-  api_key: ${OLLAMA_API_KEY}
-  api_url: ${OLLAMA_API_URL}
-  model: qwen2.5:7b
-  timeout: 120s
+  api_key: ollama
+  api_url: http://host.docker.internal:11434/v1/chat/completions
+  model: qwen3.8:27b
+  # Per request (unit required, >= 1s); the wait for a free slot does not count.
+  # ~30-45s per job for qwen3.8:27b on one GPU. A timeout is not retried; a connection
+  # error, 5xx or 429 is retried once.
+  timeout: 300s     # override with OLLAMA_TIMEOUT
+  # LLM requests in flight. Ollama serves one request per model unless the server runs
+  # with OLLAMA_NUM_PARALLEL > 1; more only queue inside Ollama. OLLAMA_CONCURRENCY
+  concurrency: 1
+  # Keep the model loaded between jobs: -1 = for good, 0 = unload after each request,
+  # else a duration with unit (>= 1s). Override with JOBSCRAPER_OLLAMA_KEEP_ALIVE; the
+  # Ollama server's own OLLAMA_KEEP_ALIVE is deliberately not read.
+  keep_alive: 30m
   temperature: 0
   max_tokens: 2048
   top_p: 1

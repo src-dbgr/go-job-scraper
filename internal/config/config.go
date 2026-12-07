@@ -2,40 +2,81 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/robfig/cron"
+	"github.com/robfig/cron/v3"
 	"github.com/spf13/viper"
 )
 
+// scheduleParser accepts the same five-field cron expressions as the scheduler (internal/app/scheduler.go).
+var scheduleParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
+
 type ScraperConfig struct {
 	BaseURL      string `mapstructure:"base_url"`
-	APIKey       string `mapstructure:"api_key"`
+	APIKey       string `mapstructure:"api_key"` // optional; the JobCloud API needs none today
 	Schedule     string `mapstructure:"schedule"`
 	DefaultPages int    `mapstructure:"default_pages"`
 	MaxPages     int    `mapstructure:"max_pages"`
+	Query        string `mapstructure:"query"`     // search term; empty = all listed jobs
+	PageSize     int    `mapstructure:"page_size"` // search hits per page
+	// RequestDelay is the minimum gap between two HTTP requests of this scraper; 0 = none.
+	RequestDelay time.Duration `mapstructure:"request_delay"`
+	// MaxConsecutiveFailures stops a run after this many failed search/detail fetches in
+	// a row (portal down or blocking us); 0 = scraper default.
+	MaxConsecutiveFailures int `mapstructure:"max_consecutive_failures"`
+}
+
+// HTTPClientConfig configures the outbound HTTP client shared by all scrapers
+// (internal/httpx). Zero values fall back to the httpx defaults.
+type HTTPClientConfig struct {
+	Timeout       time.Duration // per attempt
+	UserAgent     string        // "{version}" is replaced by the build version
+	MaxAttempts   int           // total attempts for 429/502/503/504 and network errors
+	BackoffBase   time.Duration // first retry backoff; doubles per retry, with jitter
+	MaxRetryAfter time.Duration // cap for a server's Retry-After
 }
 
 type Config struct {
 	API struct {
 		Port int
+		// Token, if set, is required as "Authorization: Bearer <token>" on every
+		// state-changing request (POST, ...). Empty = API open (local use only).
+		Token string
 	}
 	MongoDB struct {
 		URI      string
 		Database string
 	}
-	Scrapers  map[string]*ScraperConfig
+	Scrapers   map[string]*ScraperConfig
+	HTTPClient HTTPClientConfig
+	// ScrapeRunTimeout is the deadline of every scrape run (scheduled or API-triggered).
+	ScrapeRunTimeout time.Duration
+	// ScrapeFailureThreshold is the share of failed jobs (of those neither known nor
+	// skipped as not relevant) above which a run ends as CompletedWithErrors, or Failed
+	// if it saved nothing; 0..1.
+	ScrapeFailureThreshold float64
+	// ScrapeFailureMinJobs is the number of relevant jobs from which on the share is
+	// judged; below it any failed job means CompletedWithErrors; >= 1.
+	ScrapeFailureMinJobs int
+
 	Processor struct {
-		Type string // "openai", "ollama", etc.
+		Type      string // "openai", "ollama", etc.
+		PromptDir string // directory holding job_extraction.txt; relative to the working dir
+		// StructuredOutput sends the result's JSON schema as response_format json_schema;
+		// false = the plain json_object mode.
+		StructuredOutput bool
 	}
 	OpenAI struct {
-		APIKey      string
-		APIURL      string
-		Model       string
-		Timeout     time.Duration
+		APIKey  string
+		APIURL  string
+		Model   string
+		Timeout time.Duration // per LLM request, without the wait for a free slot
+		// Concurrency is the maximum number of LLM requests in flight; 0 = unset (1).
+		Concurrency int
 		Temperature float64
 		MaxTokens   int
 		TopP        float64
@@ -46,252 +87,321 @@ type Config struct {
 		APIKey      string
 		APIURL      string
 		Model       string
-		Timeout     time.Duration
+		Timeout     time.Duration // per LLM request, without the wait for a free slot
+		Concurrency int           // maximum LLM requests in flight; 0 = unset (1)
+		KeepAlive   string        // Ollama keep_alive, e.g. "30m"; empty = Ollama default
 		Temperature float64
 		MaxTokens   int
 		TopP        float64
 	}
 	Logging struct {
 		Level string
-		File  string
 	}
 	Prometheus struct {
-		Port int
+		Port int // 0 = pick a free port
 	}
 }
 
+// LoadConfig reads config.yaml (the single place for defaults) and lets environment
+// variables override any key. The env name is the key path in upper case with dots
+// replaced by underscores, e.g. ollama.model -> OLLAMA_MODEL,
+// scrapers.jobsch.base_url -> SCRAPERS_JOBSCH_BASE_URL. Empty env variables are
+// ignored, so the YAML value stays in effect.
 func LoadConfig() (*Config, error) {
+	v := viper.New()
 	if configPath := os.Getenv("JOBSCRAPER_CONFIG_PATH"); configPath != "" {
-		viper.AddConfigPath(configPath)
+		v.AddConfigPath(configPath)
 	}
+	v.SetConfigName("config")
+	v.AddConfigPath("./configs")
+	v.SetConfigType("yaml")
 
-	viper.SetConfigName("config")
-	viper.AddConfigPath("./configs")
-	viper.SetConfigType("yaml")
+	v.AutomaticEnv()
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 
-	// Environment-Variable Setup
-	viper.AutomaticEnv()
-	viper.AllowEmptyEnv(true)
-	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-
-	// Lese zuerst die Konfigurationsdatei
-	if err := viper.ReadInConfig(); err != nil {
+	if err := v.ReadInConfig(); err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
 	config := &Config{}
 
-	// MongoDB configuration
-	config.MongoDB.URI = viper.GetString("mongodb.uri")
-	config.MongoDB.Database = viper.GetString("mongodb.database")
-
-	// Validiere MongoDB URI
+	config.MongoDB.URI = v.GetString("mongodb.uri")
+	config.MongoDB.Database = v.GetString("mongodb.database")
 	if !strings.HasPrefix(config.MongoDB.URI, "mongodb://") &&
 		!strings.HasPrefix(config.MongoDB.URI, "mongodb+srv://") {
 		return nil, fmt.Errorf("invalid mongodb URI format")
 	}
 
-	// API configuration
-	config.API.Port = viper.GetInt("api.port")
-	if config.API.Port == 0 {
-		config.API.Port = 8080
+	config.API.Port = v.GetInt("api.port")
+	if config.API.Port < 1 || config.API.Port > 65535 {
+		return nil, fmt.Errorf("api.port must be between 1 and 65535, got %d", config.API.Port)
+	}
+	config.API.Token = strings.TrimSpace(v.GetString("api.token"))
+
+	// Parsed by hand: viper's GetDuration reads a number without unit as nanoseconds.
+	timeout := v.GetString("scrape_run_timeout")
+	if timeout == "" {
+		return nil, &RequiredConfigError{Field: "scrape_run_timeout"}
+	}
+	runTimeout, err := time.ParseDuration(timeout)
+	if err != nil || runTimeout <= 0 {
+		return nil, fmt.Errorf("scrape_run_timeout must be a positive duration with unit (e.g. 2h), got %q", timeout)
+	}
+	config.ScrapeRunTimeout = runTimeout
+
+	if config.ScrapeFailureThreshold, err = loadFailureThreshold(v); err != nil {
+		return nil, err
+	}
+	if config.ScrapeFailureMinJobs, err = loadFailureMinJobs(v); err != nil {
+		return nil, err
 	}
 
-	// Processor configuration
-	config.Processor.Type = viper.GetString("processor.type")
-	if config.Processor.Type == "" {
-		config.Processor.Type = "ollama"
+	config.Processor.Type = v.GetString("processor.type")
+	// JOBSCRAPER_PROMPT_PATH is the name Dockerfile, docker-compose and Kubernetes use.
+	if err := v.BindEnv("processor.prompt_dir", "PROCESSOR_PROMPT_DIR", "JOBSCRAPER_PROMPT_PATH"); err != nil {
+		return nil, fmt.Errorf("bind processor.prompt_dir: %w", err)
 	}
+	config.Processor.PromptDir = v.GetString("processor.prompt_dir")
+	config.Processor.StructuredOutput = v.GetBool("processor.structured_output")
 
-	// OpenAI configuration
-	config.OpenAI.APIKey = viper.GetString("openai.api_key")
-	config.OpenAI.APIURL = viper.GetString("openai.api_url")
-	config.OpenAI.Model = viper.GetString("openai.model")
-	config.OpenAI.Timeout = viper.GetDuration("openai.timeout")
-	config.OpenAI.Temperature = viper.GetFloat64("openai.temperature")
-	config.OpenAI.MaxTokens = viper.GetInt("openai.max_tokens")
-	config.OpenAI.TopP = viper.GetFloat64("openai.top_p")
-	config.OpenAI.FreqPenalty = viper.GetFloat64("openai.frequency_penalty")
-	config.OpenAI.PresPenalty = viper.GetFloat64("openai.presence_penalty")
+	config.OpenAI.APIKey = v.GetString("openai.api_key")
+	config.OpenAI.APIURL = v.GetString("openai.api_url")
+	config.OpenAI.Model = v.GetString("openai.model")
+	if err := loadLLMLimits(v, "openai", &config.OpenAI.Timeout, &config.OpenAI.Concurrency); err != nil {
+		return nil, err
+	}
+	config.OpenAI.Temperature = v.GetFloat64("openai.temperature")
+	config.OpenAI.MaxTokens = v.GetInt("openai.max_tokens")
+	config.OpenAI.TopP = v.GetFloat64("openai.top_p")
+	config.OpenAI.FreqPenalty = v.GetFloat64("openai.frequency_penalty")
+	config.OpenAI.PresPenalty = v.GetFloat64("openai.presence_penalty")
 
 	// Ollama configuration (OpenAI-compatible local endpoint)
-	config.Ollama.APIKey = viper.GetString("ollama.api_key")
-	config.Ollama.APIURL = viper.GetString("ollama.api_url")
-	config.Ollama.Model = viper.GetString("ollama.model")
-	config.Ollama.Timeout = viper.GetDuration("ollama.timeout")
-	config.Ollama.Temperature = viper.GetFloat64("ollama.temperature")
-	config.Ollama.MaxTokens = viper.GetInt("ollama.max_tokens")
-	config.Ollama.TopP = viper.GetFloat64("ollama.top_p")
+	config.Ollama.APIKey = v.GetString("ollama.api_key")
+	config.Ollama.APIURL = v.GetString("ollama.api_url")
+	config.Ollama.Model = v.GetString("ollama.model")
+	if err := loadLLMLimits(v, "ollama", &config.Ollama.Timeout, &config.Ollama.Concurrency); err != nil {
+		return nil, err
+	}
+	keepAlive, err := loadKeepAlive(v)
+	if err != nil {
+		return nil, err
+	}
+	config.Ollama.KeepAlive = keepAlive
+	config.Ollama.Temperature = v.GetFloat64("ollama.temperature")
+	config.Ollama.MaxTokens = v.GetInt("ollama.max_tokens")
+	config.Ollama.TopP = v.GetFloat64("ollama.top_p")
 
-	// Logging configuration
-	config.Logging.Level = viper.GetString("logging.level")
-	config.Logging.File = viper.GetString("logging.file")
+	config.Logging.Level = v.GetString("logging.level")
 
-	// Prometheus configuration
-	config.Prometheus.Port = viper.GetInt("prometheus.port")
-	if config.Prometheus.Port == 0 {
-		config.Prometheus.Port = 2112
+	config.Prometheus.Port = v.GetInt("prometheus.port")
+	if config.Prometheus.Port < 0 || config.Prometheus.Port > 65535 {
+		return nil, fmt.Errorf("prometheus.port must be between 0 and 65535, got %d", config.Prometheus.Port)
 	}
 
-	// Scrapers configuration
+	hc, err := loadHTTPClient(v)
+	if err != nil {
+		return nil, err
+	}
+	config.HTTPClient = hc
+
 	config.Scrapers = make(map[string]*ScraperConfig)
-	scraperConfigs := viper.GetStringMap("scrapers")
-	for scraperName, sc := range scraperConfigs {
-		scraperConfigMap, ok := sc.(map[string]interface{})
-		if !ok {
-			return nil, fmt.Errorf("invalid scraper configuration for %s", scraperName)
+	for name := range v.GetStringMap("scrapers") {
+		cfg, err := loadScraper(v, name)
+		if err != nil {
+			return nil, err
 		}
-
-		cfg := &ScraperConfig{
-			BaseURL:      getConfigValue(fmt.Sprintf("scrapers.%s.base_url", scraperName), scraperConfigMap["base_url"]),
-			APIKey:       getConfigValue(fmt.Sprintf("scrapers.%s.api_key", scraperName), scraperConfigMap["api_key"]),
-			Schedule:     viper.GetString(fmt.Sprintf("scrapers.%s.schedule", scraperName)),
-			DefaultPages: viper.GetInt(fmt.Sprintf("scrapers.%s.default_pages", scraperName)),
-			MaxPages:     viper.GetInt(fmt.Sprintf("scrapers.%s.max_pages", scraperName)),
-		}
-
-		// Validiere required fields
-		if cfg.BaseURL == "" {
-			return nil, &RequiredConfigError{Field: fmt.Sprintf("scrapers.%s.base_url", scraperName)}
-		}
-		if cfg.APIKey == "" {
-			return nil, &RequiredConfigError{Field: fmt.Sprintf("scrapers.%s.api_key", scraperName)}
-		}
-		if cfg.Schedule == "" {
-			return nil, &RequiredConfigError{Field: fmt.Sprintf("scrapers.%s.schedule", scraperName)}
-		}
-
-		// Default values für nicht-required fields
-		if cfg.DefaultPages <= 0 {
-			cfg.DefaultPages = 5
-		}
-		if cfg.MaxPages <= 0 {
-			cfg.MaxPages = 20
-		}
-
-		// Validiere Schedule Format
-		if _, err := cron.ParseStandard(cfg.Schedule); err != nil {
-			return nil, fmt.Errorf("invalid schedule format for scraper %s: %w", scraperName, err)
-		}
-
-		config.Scrapers[scraperName] = cfg
+		config.Scrapers[name] = cfg
 	}
 
 	return config, nil
 }
 
-func loadScraperConfig(config *Config) error {
-	config.Scrapers = make(map[string]*ScraperConfig)
+func loadScraper(v *viper.Viper, name string) (*ScraperConfig, error) {
+	key := func(field string) string { return "scrapers." + name + "." + field }
 
-	scraperConfigs := viper.GetStringMap("scrapers")
-	for scraperName, sc := range scraperConfigs {
-		scraperConfigMap, ok := sc.(map[string]interface{})
-		if !ok {
-			return fmt.Errorf("invalid scraper configuration for %s", scraperName)
-		}
+	cfg := &ScraperConfig{
+		BaseURL:      v.GetString(key("base_url")),
+		APIKey:       v.GetString(key("api_key")),
+		Schedule:     v.GetString(key("schedule")),
+		DefaultPages: v.GetInt(key("default_pages")),
+		MaxPages:     v.GetInt(key("max_pages")),
+		Query:        v.GetString(key("query")),
+		PageSize:     v.GetInt(key("page_size")),
 
-		// Required fields für jeden Scraper prüfen
-		required := []string{"base_url", "api_key", "schedule"}
-		for _, field := range required {
-			if _, exists := scraperConfigMap[field]; !exists {
-				return &RequiredConfigError{
-					Field: fmt.Sprintf("scrapers.%s.%s", scraperName, field),
-				}
-			}
-		}
+		MaxConsecutiveFailures: v.GetInt(key("max_consecutive_failures")),
+	}
+	delay, err := durationKey(v, key("request_delay"), 10*time.Millisecond, true)
+	if err != nil {
+		return nil, err
+	}
+	cfg.RequestDelay = delay
 
-		cfg := &ScraperConfig{
-			BaseURL:      viper.GetString(fmt.Sprintf("scrapers.%s.base_url", scraperName)),
-			APIKey:       viper.GetString(fmt.Sprintf("scrapers.%s.api_key", scraperName)),
-			Schedule:     viper.GetString(fmt.Sprintf("scrapers.%s.schedule", scraperName)),
-			DefaultPages: viper.GetInt(fmt.Sprintf("scrapers.%s.default_pages", scraperName)),
-			MaxPages:     viper.GetInt(fmt.Sprintf("scrapers.%s.max_pages", scraperName)),
-		}
-
-		config.Scrapers[scraperName] = cfg
+	if cfg.BaseURL == "" {
+		return nil, &RequiredConfigError{Field: key("base_url")}
+	}
+	if cfg.Schedule == "" {
+		return nil, &RequiredConfigError{Field: key("schedule")}
+	}
+	if _, err := scheduleParser.Parse(cfg.Schedule); err != nil {
+		return nil, fmt.Errorf("invalid schedule format for scraper %s: %w", name, err)
+	}
+	if cfg.DefaultPages <= 0 || cfg.MaxPages <= 0 {
+		return nil, fmt.Errorf("%s and %s must be > 0", key("default_pages"), key("max_pages"))
+	}
+	if cfg.DefaultPages > cfg.MaxPages {
+		return nil, fmt.Errorf("%s must not exceed %s", key("default_pages"), key("max_pages"))
+	}
+	if cfg.PageSize < 0 {
+		return nil, fmt.Errorf("%s must not be negative", key("page_size"))
+	}
+	if cfg.MaxConsecutiveFailures < 0 {
+		return nil, fmt.Errorf("%s must not be negative", key("max_consecutive_failures"))
 	}
 
+	return cfg, nil
+}
+
+// Fallbacks for a config file without the keys; the defaults live in
+// configs/config.yaml and match these.
+const (
+	DefaultScrapeFailureThreshold = 0.2
+	DefaultScrapeFailureMinJobs   = 5
+)
+
+// loadFailureThreshold reads scrape_failure_threshold, a share between 0 and 1. An
+// unset or empty key yields DefaultScrapeFailureThreshold.
+func loadFailureThreshold(v *viper.Viper) (float64, error) {
+	raw := strings.TrimSpace(v.GetString("scrape_failure_threshold"))
+	if raw == "" {
+		return DefaultScrapeFailureThreshold, nil
+	}
+	f, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(f) || f < 0 || f > 1 {
+		return 0, fmt.Errorf("scrape_failure_threshold must be a number between 0 and 1 (e.g. 0.2), got %q", raw)
+	}
+	return f, nil
+}
+
+// loadFailureMinJobs reads scrape_failure_min_jobs, an integer >= 1. An unset or empty
+// key yields DefaultScrapeFailureMinJobs.
+func loadFailureMinJobs(v *viper.Viper) (int, error) {
+	raw := strings.TrimSpace(v.GetString("scrape_failure_min_jobs"))
+	if raw == "" {
+		return DefaultScrapeFailureMinJobs, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("scrape_failure_min_jobs must be an integer >= 1, got %q", raw)
+	}
+	return n, nil
+}
+
+// KeepAliveEnv overrides ollama.keep_alive. The automatic name OLLAMA_KEEP_ALIVE is not
+// used: the Ollama server reads it itself, often with values like -1 that mean
+// something else there.
+const KeepAliveEnv = "JOBSCRAPER_OLLAMA_KEEP_ALIVE"
+
+// loadKeepAlive reads ollama.keep_alive from KeepAliveEnv or else from the config file,
+// never from OLLAMA_KEEP_ALIVE. Ollama semantics: "-1" keeps the model loaded for good,
+// "0" unloads it after each request, otherwise a duration with unit (>= 1s). Empty =
+// not sent (the server default applies). The result is normalised ("30m" -> "30m0s").
+func loadKeepAlive(v *viper.Viper) (string, error) {
+	raw := strings.TrimSpace(os.Getenv(KeepAliveEnv))
+	source := KeepAliveEnv
+	if raw == "" {
+		// AutomaticEnv would map the key to OLLAMA_KEEP_ALIVE; read the file alone.
+		file := viper.New()
+		file.SetConfigFile(v.ConfigFileUsed())
+		if err := file.ReadInConfig(); err != nil {
+			return "", fmt.Errorf("read ollama.keep_alive: %w", err)
+		}
+		raw = strings.TrimSpace(file.GetString("ollama.keep_alive"))
+		source = "ollama.keep_alive"
+	}
+	switch raw {
+	case "", "-1", "0":
+		return raw, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < time.Second {
+		return "", fmt.Errorf("%s must be -1 (keep loaded), 0 (unload at once) or a duration with unit >= 1s, got %q",
+			source, raw)
+	}
+	return d.String(), nil
+}
+
+// maxLLMConcurrency caps <provider>.concurrency.
+const maxLLMConcurrency = 64
+
+// loadLLMLimits reads <provider>.timeout (a duration with unit, >= 1s) and
+// <provider>.concurrency (1..maxLLMConcurrency). Unset keys stay 0; the processor then
+// uses 300s and 1.
+func loadLLMLimits(v *viper.Viper, provider string, timeout *time.Duration, concurrency *int) error {
+	var err error
+	if *timeout, err = durationKey(v, provider+".timeout", time.Second, false); err != nil {
+		return err
+	}
+	key := provider + ".concurrency"
+	raw := strings.TrimSpace(v.GetString(key))
+	if raw == "" {
+		*concurrency = 0
+		return nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > maxLLMConcurrency {
+		return fmt.Errorf("%s must be an integer between 1 and %d, got %q", key, maxLLMConcurrency, raw)
+	}
+	*concurrency = n
 	return nil
 }
 
-func validateConfig(config *Config) error {
-	// Validiere MongoDB URI Format
-	if !strings.HasPrefix(config.MongoDB.URI, "mongodb://") &&
-		!strings.HasPrefix(config.MongoDB.URI, "mongodb+srv://") {
-		return fmt.Errorf("invalid mongodb URI format")
+// loadHTTPClient reads http_client.*. An unset key stays 0 and falls back to the httpx
+// default; a set key must be valid.
+func loadHTTPClient(v *viper.Viper) (HTTPClientConfig, error) {
+	hc := HTTPClientConfig{
+		UserAgent:   v.GetString("http_client.user_agent"),
+		MaxAttempts: v.GetInt("http_client.max_attempts"),
 	}
-
-	// Validiere Port Ranges
-	if config.API.Port < 1024 || config.API.Port > 65535 {
-		return fmt.Errorf("api port must be between 1024 and 65535")
+	var err error
+	if hc.Timeout, err = durationKey(v, "http_client.timeout", time.Second, false); err != nil {
+		return hc, err
 	}
-
-	// Validiere Scraper Konfigurationen
-	for name, sc := range config.Scrapers {
-		if sc.DefaultPages <= 0 || sc.MaxPages <= 0 {
-			return fmt.Errorf("invalid page configuration for scraper %s", name)
-		}
-		if sc.DefaultPages > sc.MaxPages {
-			return fmt.Errorf("default_pages cannot be greater than max_pages for scraper %s", name)
-		}
-
-		// Validiere Schedule Format
-		if _, err := cron.ParseStandard(sc.Schedule); err != nil {
-			return fmt.Errorf("invalid schedule format for scraper %s: %w", name, err)
-		}
+	if hc.BackoffBase, err = durationKey(v, "http_client.backoff_base", 10*time.Millisecond, false); err != nil {
+		return hc, err
 	}
-
-	return nil
+	if hc.MaxRetryAfter, err = durationKey(v, "http_client.max_retry_after", time.Second, false); err != nil {
+		return hc, err
+	}
+	if v.IsSet("http_client.max_attempts") && (hc.MaxAttempts < 1 || hc.MaxAttempts > 10) {
+		return hc, fmt.Errorf("http_client.max_attempts must be between 1 and 10, got %q",
+			v.GetString("http_client.max_attempts"))
+	}
+	return hc, nil
 }
 
-// Hilfsfunktionen für Typkonvertierung
-func toString(v interface{}) string {
-	if v == nil {
-		return ""
+// durationKey parses a duration strictly with time.ParseDuration: a bare number such as
+// "20" is an error (viper would read it as 20ns), as is any unparsable value. An unset or
+// empty key yields 0. A set value must be >= minimum; allowZero also accepts exactly 0.
+func durationKey(v *viper.Viper, key string, minimum time.Duration, allowZero bool) (time.Duration, error) {
+	raw := strings.TrimSpace(v.GetString(key))
+	if raw == "" {
+		return 0, nil
 	}
-	return fmt.Sprintf("%v", v)
-}
-
-func toInt(v interface{}, defaultValue int) int {
-	if v == nil {
-		return defaultValue
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s: invalid duration %q (use a unit, e.g. 500ms or 20s): %w", key, raw, err)
 	}
-	switch value := v.(type) {
-	case int:
-		return value
-	case float64:
-		return int(value)
-	case string:
-		if i, err := strconv.Atoi(value); err == nil {
-			return i
+	if allowZero && d == 0 {
+		return 0, nil
+	}
+	if d < minimum {
+		if allowZero {
+			return 0, fmt.Errorf("%s must be 0 or at least %v, got %v", key, minimum, d)
 		}
+		return 0, fmt.Errorf("%s must be at least %v, got %v", key, minimum, d)
 	}
-	return defaultValue
-}
-
-func getEnv(key, fallback string) string {
-	if value, ok := os.LookupEnv(key); ok {
-		return value
-	}
-	return fallback
-}
-
-func getConfigValue(path string, rawValue interface{}) string {
-	if rawValue == nil {
-		return ""
-	}
-
-	configValue := fmt.Sprintf("%v", rawValue)
-	if strings.HasPrefix(configValue, "${") && strings.HasSuffix(configValue, "}") {
-		// Es ist ein Platzhalter, also Environment-Variable verwenden
-		envVar := strings.TrimSuffix(strings.TrimPrefix(configValue, "${"), "}")
-		if value := os.Getenv(envVar); value != "" {
-			return value
-		}
-	}
-
-	// Kein Platzhalter oder keine ENV var gefunden, config.yaml-Wert verwenden
-	return viper.GetString(path)
+	return d, nil
 }
 
 // RequiredConfigError repräsentiert einen fehlenden Required Config Wert

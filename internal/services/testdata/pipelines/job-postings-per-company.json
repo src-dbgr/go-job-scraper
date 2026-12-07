@@ -1,0 +1,60 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$company",
+            "numberOfPostings": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            },
+            "postingDates": {
+              "$push": "$postingDate"
+            },
+            "postingUrls": {
+              "$push": "$url"
+            },
+            "mostRecentPost": {
+              "$max": "$postingDate"
+            }
+          }
+        },
+        {
+          "$sort": {
+            "numberOfPostings": {
+              "$numberInt": "-1"
+            }
+          }
+        },
+        {
+          "$project": {
+            "companyName": "$_id",
+            "numberOfPostings": {
+              "$numberInt": "1"
+            },
+            "postingDates": {
+              "$numberInt": "1"
+            },
+            "postingUrls": {
+              "$numberInt": "1"
+            },
+            "mostRecentPost": {
+              "$numberInt": "1"
+            },
+            "_id": {
+              "$numberInt": "0"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

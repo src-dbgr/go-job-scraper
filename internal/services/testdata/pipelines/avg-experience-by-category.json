@@ -1,0 +1,41 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "yearsOfExperience": {
+              "$gt": {
+                "$numberInt": "0"
+              }
+            }
+          }
+        },
+        {
+          "$unwind": "$jobCategories"
+        },
+        {
+          "$group": {
+            "_id": "$jobCategories",
+            "avgExperience": {
+              "$avg": "$yearsOfExperience"
+            }
+          }
+        },
+        {
+          "$sort": {
+            "avgExperience": {
+              "$numberInt": "-1"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

@@ -1,0 +1,98 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "jobCategories": {
+              "$in": [
+                "SOFTWARE_ARCHITECT",
+                "CLOUD_SOLUTIONS_ARCHITECT"
+              ]
+            }
+          }
+        },
+        {
+          "$facet": {
+            "total": [
+              {
+                "$count": "n"
+              }
+            ],
+            "remote": [
+              {
+                "$match": {
+                  "remote": true
+                }
+              },
+              {
+                "$count": "n"
+              }
+            ],
+            "contract": [
+              {
+                "$match": {
+                  "employmentType": {
+                    "$regularExpression": {
+                      "pattern": "contract|freelance|contractor|\\bbefristet|temporary",
+                      "options": "i"
+                    }
+                  }
+                }
+              },
+              {
+                "$count": "n"
+              }
+            ],
+            "exp": [
+              {
+                "$match": {
+                  "yearsOfExperience": {
+                    "$gt": {
+                      "$numberInt": "0"
+                    }
+                  }
+                }
+              },
+              {
+                "$group": {
+                  "_id": null,
+                  "avg": {
+                    "$avg": "$yearsOfExperience"
+                  },
+                  "n": {
+                    "$sum": {
+                      "$numberInt": "1"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "metric": "jobs",
+      "value": 12
+    },
+    {
+      "metric": "remotePct",
+      "value": 41.7
+    },
+    {
+      "metric": "contractPct",
+      "value": 0
+    },
+    {
+      "metric": "avgExperienceYears",
+      "value": 4.3
+    },
+    {
+      "metric": "experienceSampleSize",
+      "value": 7
+    }
+  ]
+}

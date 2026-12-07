@@ -48,3 +48,17 @@ prompt.txt
 INTERNAL_README.md
 **/__debug_bin*
 backups/
+# agent-rules v3
+tmp/
+
+# Build output and local-only data (never publish)
+dist/
+/job-scraper
+backup/
+coverage/
+runtime/
+.agent-rules/
+proof-artifacts/
+
+# Local Kubernetes Secrets (template: deployments/kubernetes/secrets.example.yaml)
+deployments/kubernetes/secrets.yaml

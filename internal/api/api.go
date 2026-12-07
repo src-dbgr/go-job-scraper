@@ -1,11 +1,11 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
-	"sync"
+	"time"
 
 	"job-scraper/internal/api/middleware"
+	"job-scraper/internal/config"
 	"job-scraper/internal/processor"
 	"job-scraper/internal/scraper"
 	"job-scraper/internal/services"
@@ -15,13 +15,27 @@ import (
 )
 
 type API struct {
-	router          *mux.Router
-	scrapers        map[string]scraper.Scraper
-	storage         storage.Storage
-	processor       processor.JobProcessor
-	scraperService  *services.ScraperService
-	runningScrapers *sync.Map
-	jobStatsService *services.JobStatisticsService
+	router         *mux.Router
+	scrapers       map[string]scraper.Scraper
+	scraperConfigs map[string]*config.ScraperConfig
+	token          string
+	storage        storage.Storage
+	processor      processor.JobProcessor
+	scraperService *services.ScraperService
+	jobStats       *services.JobStatsService
+	devStats       *services.DevStatsService
+	devTrends      *services.DevTrendsService
+	now            func() time.Time // clock for date windows; replaced in tests
+}
+
+// Options configures the API beyond its dependencies.
+type Options struct {
+	// Token, if not empty, must be sent as "Authorization: Bearer <token>" on every
+	// state-changing request (POST, PUT, PATCH, DELETE). Empty = no auth.
+	Token string
+	// ScraperConfigs holds default_pages/max_pages per scraper name; a scraper without
+	// an entry cannot be triggered over the API.
+	ScraperConfigs map[string]*config.ScraperConfig
 }
 
 func NewAPI(
@@ -29,16 +43,21 @@ func NewAPI(
 	storage storage.Storage,
 	processor processor.JobProcessor,
 	scraperService *services.ScraperService,
-	jobStatsService *services.JobStatisticsService,
+	stats *services.StatsServices,
+	opts Options,
 ) *API {
 	api := &API{
-		router:          mux.NewRouter(),
-		scrapers:        scrapers,
-		storage:         storage,
-		processor:       processor,
-		scraperService:  scraperService,
-		runningScrapers: &sync.Map{},
-		jobStatsService: jobStatsService,
+		router:         mux.NewRouter(),
+		scrapers:       scrapers,
+		scraperConfigs: opts.ScraperConfigs,
+		token:          opts.Token,
+		storage:        storage,
+		processor:      processor,
+		scraperService: scraperService,
+		now:            time.Now,
+	}
+	if stats != nil {
+		api.jobStats, api.devStats, api.devTrends = stats.Jobs, stats.Dev, stats.Trends
 	}
 	api.setupRoutes()
 	return api
@@ -47,9 +66,15 @@ func NewAPI(
 func (a *API) setupRoutes() {
 
 	a.router.Use(middleware.ErrorHandler)
+	setJSONFallbacks(a.router)
+
+	// State-changing routes belong on v1Router: only there does requireToken apply.
+	// The root router carries read-only routes such as /health.
 
 	// Create a subrouter for v1
 	v1Router := a.router.PathPrefix("/api/v1").Subrouter()
+	// The subrouter needs its own fallbacks, else it answers with plain-text 404s.
+	setJSONFallbacks(v1Router)
 
 	// Middleware that sets the api version and metrics
 	v1Router.Use(func(next http.Handler) http.Handler {
@@ -58,15 +83,17 @@ func (a *API) setupRoutes() {
 		})
 	})
 	v1Router.Use(middleware.MetricsMiddleware)
+	v1Router.Use(requireToken(a.token))
 
 	// Scraper routes
 	v1Router.HandleFunc("/scrape/{scraper}", a.handleScrape).Methods("POST")
 	v1Router.HandleFunc("/scrapers/status", a.handleScrapersStatus).Methods("GET")
 
 	// Job routes
+	// Fixed segments must be registered before {param} siblings: gorilla/mux takes the first match.
 	v1Router.HandleFunc("/jobs", a.getJobs).Methods("GET")
-	v1Router.HandleFunc("/jobs/{id}", a.getJobByID).Methods("GET")
 	v1Router.HandleFunc("/jobs/urls", a.getJobUrls).Methods("GET")
+	v1Router.HandleFunc("/jobs/{id}", a.getJobByID).Methods("GET")
 
 	// Statistics routes
 	v1Router.HandleFunc("/stats/top-job-categories", a.getTopJobCategories).Methods("GET")
@@ -94,6 +121,7 @@ func (a *API) setupRoutes() {
 	v1Router.HandleFunc("/stats/mustskills/{skill}", a.getMustSkillFrequencyPerDay).Methods("GET")
 	v1Router.HandleFunc("/stats/optionalskills/{skill}", a.getOptionalSkillFrequencyPerDay).Methods("GET")
 	v1Router.HandleFunc("/stats/job-categories-counts", a.getJobCategoryCounts).Methods("GET")
+	v1Router.HandleFunc("/stats/location-count", a.getLocationCount).Methods("GET")
 
 	// Dev / Architect focused stats (filtered role family + tech skill whitelist)
 	v1Router.HandleFunc("/stats/dev/role-mix", a.getDevRoleMix).Methods("GET")
@@ -126,8 +154,17 @@ func (a *API) setupRoutes() {
 	v1Router.HandleFunc("/stats/dev/cohort/{cohort}/experience", a.getDevCohortExperience).Methods("GET")
 
 	a.router.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{"status": "healthy"})
+		respondJSON(w, map[string]string{"status": "healthy"})
+	})
+}
+
+// setJSONFallbacks makes unknown paths and wrong methods answer with a JSON error.
+func setJSONFallbacks(r *mux.Router) {
+	r.NotFoundHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		respondError(w, "not found", http.StatusNotFound)
+	})
+	r.MethodNotAllowedHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		respondError(w, "method not allowed", http.StatusMethodNotAllowed)
 	})
 }
 

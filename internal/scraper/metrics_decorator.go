@@ -22,18 +22,22 @@ func (d *MetricsDecorator) Scrape(ctx context.Context) ([]models.Job, error) {
 	start := time.Now()
 	log.Info().Msg("Scraper started successfully")
 	jobs, err := d.scraper.Scrape(ctx)
+	recordScrape(d.scraper.Name(), "scrape_error", start, len(jobs), err)
+	return jobs, err
+}
+
+// recordScrape records duration, job count and errors for one scrape operation.
+func recordScrape(name, errorType string, start time.Time, jobCount int, err error) {
 	duration := time.Since(start).Seconds()
 
 	status := "success"
 	if err != nil {
 		status = "error"
-		domains.ScraperErrors.WithLabelValues(d.scraper.Name(), "scrape_error").Inc()
+		domains.ScraperErrors.WithLabelValues(name, errorType).Inc()
 	}
 
-	domains.ScrapingDuration.WithLabelValues(d.scraper.Name(), status).Observe(duration)
-	domains.ScrapedJobsTotal.WithLabelValues(d.scraper.Name(), status).Add(float64(len(jobs)))
-
-	return jobs, err
+	domains.ScrapingDuration.WithLabelValues(name, status).Observe(duration)
+	domains.ScrapedJobsTotal.WithLabelValues(name, status).Add(float64(jobCount))
 }
 
 func (d *MetricsDecorator) Name() string {
@@ -56,27 +60,22 @@ func NewPaginatedMetricsDecorator(scraper PaginatedScraper) PaginatedScraper {
 func (d *PaginatedMetricsDecorator) ScrapePages(ctx context.Context, pages int) ([]models.Job, error) {
 	start := time.Now()
 	jobs, err := d.scraper.ScrapePages(ctx, pages)
-	duration := time.Since(start).Seconds()
-
-	status := "success"
-	if err != nil {
-		status = "error"
-		domains.ScraperErrors.WithLabelValues(d.scraper.Name(), "scrape_pages_error").Inc()
-	}
-
-	domains.ScrapingDuration.WithLabelValues(d.scraper.Name(), status).Observe(duration)
-	domains.ScrapedJobsTotal.WithLabelValues(d.scraper.Name(), status).Add(float64(len(jobs)))
-
+	recordScrape(d.scraper.Name(), "scrape_pages_error", start, len(jobs), err)
 	return jobs, err
 }
 
-// ScrapePage delegates to the underlying scraper when supported (JobCloud scrapers).
+// ScrapePage delegates to the underlying scraper when supported (JobCloud scrapers)
+// and records the same metrics as Scrape and ScrapePages, once per page.
 func (d *PaginatedMetricsDecorator) ScrapePage(ctx context.Context, page int, skipURLs map[string]bool) ([]models.Job, int, error) {
 	type pageAware interface {
 		ScrapePage(ctx context.Context, page int, skipURLs map[string]bool) ([]models.Job, int, error)
 	}
-	if ps, ok := d.scraper.(pageAware); ok {
-		return ps.ScrapePage(ctx, page, skipURLs)
+	ps, ok := d.scraper.(pageAware)
+	if !ok {
+		return nil, 0, nil
 	}
-	return nil, 0, nil
+	start := time.Now()
+	jobs, hitCount, err := ps.ScrapePage(ctx, page, skipURLs)
+	recordScrape(d.scraper.Name(), "scrape_page_error", start, len(jobs), err)
+	return jobs, hitCount, err
 }

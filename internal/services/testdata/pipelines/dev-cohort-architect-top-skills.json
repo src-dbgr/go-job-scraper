@@ -1,0 +1,128 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$match": {
+            "jobCategories": {
+              "$in": [
+                "SOFTWARE_ARCHITECT",
+                "CLOUD_SOLUTIONS_ARCHITECT"
+              ]
+            }
+          }
+        },
+        {
+          "$unwind": "$mustSkills"
+        },
+        {
+          "$addFields": {
+            "skill": {
+              "$toLower": "$mustSkills"
+            }
+          }
+        },
+        {
+          "$match": {
+            "skill": {
+              "$in": [
+                "java",
+                "c#",
+                "c++",
+                ".net",
+                "python",
+                "typescript",
+                "javascript",
+                "go",
+                "golang",
+                "kotlin",
+                "rust",
+                "swift",
+                "php",
+                "ruby",
+                "scala",
+                "spring",
+                "spring boot",
+                "react",
+                "angular",
+                "vue",
+                "vue.js",
+                "node.js",
+                "nodejs",
+                "docker",
+                "kubernetes",
+                "k8s",
+                "aws",
+                "azure",
+                "gcp",
+                "terraform",
+                "ansible",
+                "sql",
+                "postgresql",
+                "postgres",
+                "mysql",
+                "mongodb",
+                "redis",
+                "kafka",
+                "elasticsearch",
+                "linux",
+                "graphql",
+                "rest",
+                "ci/cd",
+                "jenkins",
+                "gitlab",
+                "github actions",
+                "flutter",
+                "react native",
+                "next.js",
+                "django",
+                "fastapi",
+                ".net core",
+                "asp.net"
+              ]
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": "$skill",
+            "count": {
+              "$sum": {
+                "$numberInt": "1"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "count": {
+              "$numberInt": "-1"
+            }
+          }
+        },
+        {
+          "$limit": {
+            "$numberInt": "25"
+          }
+        },
+        {
+          "$project": {
+            "skill": "$_id",
+            "count": {
+              "$numberInt": "1"
+            },
+            "_id": {
+              "$numberInt": "0"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "result": [
+    {
+      "_id": "x",
+      "count": 1
+    }
+  ]
+}

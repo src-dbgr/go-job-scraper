@@ -2,198 +2,204 @@ package services
 
 import (
 	"context"
-	"job-scraper/internal/models"
+	"errors"
+	"fmt"
 	"job-scraper/internal/processor"
 	"job-scraper/internal/scraper"
 	"job-scraper/internal/storage"
 	"sync"
-	"sync/atomic"
-
-	"github.com/rs/zerolog/log"
+	"time"
 )
 
+// defaultProcessWorkers is the number of jobs processed at once per run. A processor
+// with a higher Concurrency gets as many workers; the processor itself limits the LLM
+// requests in flight (jobs beyond its limit wait for a slot).
 const defaultProcessWorkers = 3
+
+// concurrencyLimiter is implemented by processors that limit their requests in flight.
+type concurrencyLimiter interface {
+	Concurrency() int
+}
+
+// ErrShuttingDown is returned by ExecuteScraping once Shutdown has been called. It is
+// also the context.Cause of runs cancelled by Shutdown, and the error of such a run
+// wraps it (next to context.Canceled).
+var ErrShuttingDown = errors.New("scraper service is shutting down")
+
+// ErrAlreadyRunning is returned by ExecuteScraping and StartScraping while a run with the
+// same key (scheduled or API-triggered) is still going on.
+var ErrAlreadyRunning = errors.New("scraper is already running")
+
+// ErrStorage wraps storage failures that end a run.
+var ErrStorage = errors.New("storage error")
+
+// ErrTooManyJobsFailed is wrapped by the error of a run in which the share of failed
+// jobs exceeded the failure threshold (see WithFailureThreshold). errAllJobsFailed
+// marks such a run that saved no job at all.
+var (
+	ErrTooManyJobsFailed = errors.New("too many jobs failed")
+	errAllJobsFailed     = fmt.Errorf("%w, none saved", ErrTooManyJobsFailed)
+)
+
+// Run states as reported in ScrapingResult.Status and RunStatus.Status.
+const (
+	StatusRunning   = "Running"
+	StatusCompleted = "Completed"
+	// StatusCompletedWithErrors: the run went through, but the share of failed jobs
+	// exceeded the failure threshold.
+	StatusCompletedWithErrors = "CompletedWithErrors"
+	StatusFailed              = "Failed"
+	StatusCancelled           = "Cancelled"
+)
+
+// RunStatus is the state of the last run of a scraper, scheduled or API-triggered. It
+// stays available after the run has ended, until the next run of that scraper. The job
+// counts grow while the run is going on.
+type RunStatus struct {
+	Name string `json:"name"`
+	// Status is Running, Completed, CompletedWithErrors, Failed or Cancelled.
+	Status string `json:"status"`
+	Pages  int    `json:"pages"`
+	Jobs   int    `json:"jobs"` // jobs processed and saved; same as Saved, kept for compatibility
+	// TotalJobs counts the jobs found: SkippedKnown + SkippedNonIT + Saved + Failed, plus
+	// jobs not yet done (still running, or dropped by a cancellation).
+	TotalJobs    int        `json:"total_jobs"`
+	Saved        int        `json:"saved"`          // processed and saved
+	SkippedKnown int        `json:"skipped_known"`  // already stored, not processed again
+	SkippedNonIT int        `json:"skipped_non_it"` // skipped as not relevant (non-IT, apprenticeship, ...)
+	Failed       int        `json:"failed"`         // detail fetch, LLM or storage error, or a panic
+	StartedAt    time.Time  `json:"started_at"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	// Error is a coarse category ("storage error", "scrape failed", "partial failure",
+	// "all jobs failed", "cancelled: shutdown", "cancelled", "timeout"); the details are
+	// only logged.
+	Error string `json:"error,omitempty"`
+}
 
 // ScraperService kapselt die Scraping-Logik
 type ScraperService struct {
 	storage   storage.Storage
 	processor processor.JobProcessor
 	workers   int
+
+	// base is the app-wide context; every run is cancelled when it ends or Shutdown is called.
+	base       context.Context
+	cancelBase context.CancelCauseFunc
+
+	// runTimeout bounds every run, so that a hanging run cannot block its key for good;
+	// 0 = no deadline.
+	runTimeout time.Duration
+
+	// failureThreshold is the share of failed jobs above which a run does not end as
+	// Completed, judged from failureMinJobs relevant jobs on; only checked if
+	// checkFailures is set (see WithFailureThreshold).
+	failureThreshold float64
+	failureMinJobs   int64
+	checkFailures    bool
+
+	mu      sync.Mutex
+	closing bool
+	runs    sync.WaitGroup
+	running map[string]*runCounters // counters of the runs in progress, by key
+	last    map[string]RunStatus    // last run per key
+}
+
+// Option configures a ScraperService.
+type Option func(*ScraperService)
+
+// WithFailureThreshold makes a run whose share of failed jobs exceeds threshold (0..1)
+// end as CompletedWithErrors, or as Failed if it saved no job. The share is taken of the
+// relevant jobs: those found minus those already stored and those skipped as not
+// relevant. With fewer than minJobs relevant jobs the share says little: then any
+// failed job ends the run as CompletedWithErrors, never as Failed. Without this option
+// failed jobs do not change the end state.
+func WithFailureThreshold(threshold float64, minJobs int) Option {
+	return func(s *ScraperService) {
+		s.failureThreshold = threshold
+		s.failureMinJobs = int64(max(minJobs, 1))
+		s.checkFailures = true
+	}
 }
 
 // ScrapingResult repräsentiert das Ergebnis eines Scraping-Durchlaufs
 type ScrapingResult struct {
-	TotalJobs     int
-	ProcessedJobs int
+	TotalJobs     int // jobs found
+	ProcessedJobs int // jobs processed and saved
+	SkippedKnown  int
+	SkippedNonIT  int
+	FailedJobs    int
 	Status        string
 	Error         error
 }
 
-func NewScraperService(storage storage.Storage, processor processor.JobProcessor) *ScraperService {
-	return &ScraperService{
-		storage:   storage,
-		processor: processor,
-		workers:   defaultProcessWorkers,
+// NewScraperService creates the service. ctx is the app-wide base context: when it is
+// cancelled (SIGINT/SIGTERM), all running scrapes are cancelled too, with cause
+// ErrShuttingDown just as after Shutdown. runTimeout is the deadline of every run
+// (0 = none).
+func NewScraperService(ctx context.Context, storage storage.Storage, processor processor.JobProcessor, runTimeout time.Duration, opts ...Option) *ScraperService {
+	// Not derived from ctx directly: its own cause (context.Canceled) would win over
+	// ErrShuttingDown, because the signal context ends before Shutdown is called.
+	base, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
+	context.AfterFunc(ctx, func() { cancel(ErrShuttingDown) })
+	workers := defaultProcessWorkers
+	if l, ok := processor.(concurrencyLimiter); ok && l.Concurrency() > workers {
+		workers = l.Concurrency()
 	}
-}
-
-// pageScraper can scrape one page at a time and skip known URLs before detail fetch.
-type pageScraper interface {
-	scraper.Scraper
-	ScrapePage(ctx context.Context, page int, skipURLs map[string]bool) ([]models.Job, int, error)
+	s := &ScraperService{
+		storage:    storage,
+		processor:  processor,
+		workers:    workers,
+		base:       base,
+		cancelBase: cancel,
+		runTimeout: runTimeout,
+		running:    make(map[string]*runCounters),
+		last:       make(map[string]RunStatus),
+	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // ExecuteScraping führt den Scraping-Workflow aus (page-by-page, skip known, parallel LLM).
-func (s *ScraperService) ExecuteScraping(ctx context.Context, scr scraper.Scraper, pages int) (*ScrapingResult, error) {
-	result := &ScrapingResult{Status: "Running"}
-
-	existingURLs, err := s.storage.GetExistingURLs(ctx)
+// key names the scraper in its config (e.g. "jobsch"); only one run per key runs at a
+// time. The run ends early when ctx or the service's base context is cancelled or the
+// run timeout expires. Without doing any work it returns ErrShuttingDown after Shutdown
+// and ErrAlreadyRunning while key runs.
+func (s *ScraperService) ExecuteScraping(ctx context.Context, key string, scr scraper.Scraper, pages int) (result *ScrapingResult, err error) {
+	ctx, counters, endRun, err := s.beginRun(ctx, key, pages)
 	if err != nil {
-		log.Error().Err(err).Msg("Failed to fetch existing URLs")
-		result.Status = "Failed"
-		result.Error = err
-		return result, err
+		return &ScrapingResult{Status: StatusFailed, Error: err}, err
+	}
+	defer func() { endRun(result, err) }()
+	defer recoverRun(scr.Name(), counters, &result, &err) // runs first: a panic ends the run as failed
+	return s.run(ctx, scr, pages, counters)
+}
+
+// StartScraping registers a run synchronously and executes it in the background, so the
+// caller knows whether the run was accepted before it answers. Like ExecuteScraping it
+// fails (with no wait func) with ErrShuttingDown or ErrAlreadyRunning. Otherwise wait
+// blocks until the run has ended and returns what ExecuteScraping would have returned;
+// it may be called more than once.
+func (s *ScraperService) StartScraping(ctx context.Context, key string, scr scraper.Scraper, pages int) (wait func() (*ScrapingResult, error), err error) {
+	runCtx, counters, endRun, err := s.beginRun(ctx, key, pages)
+	if err != nil {
+		return nil, err
 	}
 
 	var (
-		mu              sync.Mutex
-		processedAtomic int64
-		totalAtomic     int64
+		result *ScrapingResult
+		runErr error
+		done   = make(chan struct{})
 	)
-
-	processOne := func(job models.Job) {
-		if err := s.processJob(ctx, job, existingURLs, &mu, &processedAtomic); err != nil {
-			log.Error().Err(err).Str("job_url", job.URL).Msg("Failed to process job")
-		}
-	}
-
-	if ps, ok := scr.(pageScraper); ok && pages > 0 {
-		jobsCh := make(chan models.Job, 64)
-		var wg sync.WaitGroup
-		workers := s.workers
-		if workers < 1 {
-			workers = 1
-		}
-		for i := 0; i < workers; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for job := range jobsCh {
-					select {
-					case <-ctx.Done():
-						return
-					default:
-						processOne(job)
-					}
-				}
-			}()
-		}
-
-		for page := 1; page <= pages; page++ {
-			select {
-			case <-ctx.Done():
-				close(jobsCh)
-				wg.Wait()
-				result.Status = "Cancelled"
-				result.TotalJobs = int(totalAtomic)
-				result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
-				return result, ctx.Err()
-			default:
-			}
-
-			mu.Lock()
-			skipSnapshot := make(map[string]bool, len(existingURLs))
-			for u, v := range existingURLs {
-				skipSnapshot[u] = v
-			}
-			mu.Unlock()
-
-			pageJobs, hitCount, pageErr := ps.ScrapePage(ctx, page, skipSnapshot)
-			if pageErr != nil {
-				log.Error().Err(pageErr).Int("page", page).Msg("Failed to scrape page")
-				continue
-			}
-			if hitCount == 0 {
-				log.Info().Int("page", page).Msg("Empty search page, stopping pagination")
-				break
-			}
-			atomic.AddInt64(&totalAtomic, int64(len(pageJobs)))
-			for _, job := range pageJobs {
-				jobsCh <- job
-			}
-		}
-
-		close(jobsCh)
-		wg.Wait()
-		result.TotalJobs = int(totalAtomic)
-		result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
-		result.Status = "Completed"
-		return result, nil
-	}
-
-	// Fallback: legacy full scrape then process
-	var jobs []models.Job
-	if pScraper, ok := scr.(interface {
-		ScrapePages(ctx context.Context, pages int) ([]models.Job, error)
-	}); ok && pages > 0 {
-		jobs, err = pScraper.ScrapePages(ctx, pages)
-	} else {
-		jobs, err = scr.Scrape(ctx)
-	}
-	if err != nil {
-		log.Error().Err(err).Msg("Failed to scrape jobs")
-		result.Status = "Failed"
-		result.Error = err
-		return result, err
-	}
-	result.TotalJobs = len(jobs)
-	for _, job := range jobs {
-		select {
-		case <-ctx.Done():
-			result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
-			return result, ctx.Err()
-		default:
-			processOne(job)
-		}
-	}
-	result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
-	result.Status = "Completed"
-	return result, nil
-}
-
-func (s *ScraperService) processJob(
-	ctx context.Context,
-	job models.Job,
-	existingURLs map[string]bool,
-	mu *sync.Mutex,
-	processed *int64,
-) error {
-	mu.Lock()
-	if existingURLs[job.URL] {
-		mu.Unlock()
-		log.Info().Str("job_url", job.URL).Msg("Job already exists, skipping processing")
-		return nil
-	}
-	mu.Unlock()
-
-	processedJob, err := s.processor.Process(ctx, job)
-	if err != nil {
-		return err
-	}
-
-	if err := s.storage.SaveJob(ctx, processedJob); err != nil {
-		return err
-	}
-
-	mu.Lock()
-	existingURLs[job.URL] = true
-	mu.Unlock()
-	atomic.AddInt64(processed, 1)
-
-	log.Info().
-		Str("job_url", processedJob.URL).
-		Str("job_title", processedJob.Title).
-		Msg("Successfully processed and saved job")
-
-	return nil
+	go func() {
+		defer close(done)
+		defer func() { endRun(result, runErr) }()
+		defer recoverRun(scr.Name(), counters, &result, &runErr) // runs first: a panic ends the run as failed
+		result, runErr = s.run(runCtx, scr, pages, counters)
+	}()
+	return func() (*ScrapingResult, error) {
+		<-done
+		return result, runErr
+	}, nil
 }

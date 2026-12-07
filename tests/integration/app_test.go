@@ -1,472 +1,651 @@
+//go:build integration
+
+// Package integration runs the whole application against a MongoDB testcontainer and a local
+// httptest server that fakes both the JobCloud portal API and the LLM endpoint. No real portal
+// or LLM is contacted. Run with `make test-integration` (needs Docker).
 package integration
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"job-scraper/internal/app"
-	"job-scraper/internal/models"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"job-scraper/internal/app"
+	"job-scraper/internal/models"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
-// getFreePort findet einen freien Port
-func getFreePort() (int, error) {
-	addr, err := net.ResolveTCPAddr("tcp", "localhost:0")
-	if err != nil {
-		return 0, err
-	}
-
-	l, err := net.ListenTCP("tcp", addr)
-	if err != nil {
-		return 0, err
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port, nil
+// fakeJob describes one posting served by the fake portal and the LLM answer for it.
+type fakeJob struct {
+	id       string
+	company  string
+	detail   map[string]interface{}
+	category string
+	llmReply string
 }
 
-type TestEnv struct {
-	mongoContainer testcontainers.Container
-	mockServer     *http.Server
-	apiPort        int
-	mockPort       int
+var fakeJobs = []fakeJob{
+	{
+		id:      "dev-1",
+		company: "Tech Corp",
+		detail: map[string]interface{}{
+			"title":       "Software Engineer",
+			"company":     "Tech Corp",
+			"description": "Looking for a senior engineer with strong backend experience...",
+			"location":    "Zürich",
+		},
+		category: "SOFTWARE_DEVELOPER",
+		llmReply: `{
+			"title": "Software Engineer",
+			"company": "Tech Corp",
+			"description": "Backend engineering position",
+			"location": "Zürich",
+			"employmentType": "Full-time",
+			"postingDate": "2024-10-22T00:00:00Z",
+			"expirationDate": "2024-11-22T00:00:00Z",
+			"isActive": true,
+			"jobCategories": ["SOFTWARE_DEVELOPER"],
+			"mustSkills": ["Go", "Java", "Microservices"],
+			"optionalSkills": ["Kubernetes", "AWS"],
+			"salary": "120000-160000 CHF",
+			"yearsOfExperience": 5,
+			"educationLevel": "Master's",
+			"benefits": ["Health Insurance", "Remote Work"],
+			"companySize": 500,
+			"workCulture": "Agile",
+			"remote": true,
+			"languages": ["English", "German"]
+		}`,
+	},
+	{
+		id:      "dev-2",
+		company: "Cloud Systems AG",
+		detail: map[string]interface{}{
+			"title":       "DevOps Engineer",
+			"company":     "Cloud Systems AG",
+			"description": "DevOps position with focus on Kubernetes...",
+			"location":    "Bern",
+		},
+		category: "DEVOPS_ENGINEER",
+		llmReply: `{
+			"title": "DevOps Engineer",
+			"company": "Cloud Systems AG",
+			"description": "DevOps position",
+			"location": "Bern",
+			"employmentType": "Full-time",
+			"postingDate": "2024-10-22T00:00:00Z",
+			"expirationDate": "2024-11-22T00:00:00Z",
+			"isActive": true,
+			"jobCategories": ["DEVOPS_ENGINEER"],
+			"mustSkills": ["Kubernetes", "Docker", "Jenkins"],
+			"optionalSkills": ["Terraform", "AWS"],
+			"salary": "110000-150000 CHF",
+			"yearsOfExperience": 3,
+			"educationLevel": "Bachelor's",
+			"benefits": ["Flexible Hours"],
+			"companySize": 200,
+			"workCulture": "DevOps",
+			"remote": true,
+			"languages": ["English", "German"]
+		}`,
+	},
+	{
+		id:      "data-1",
+		company: "AI Solutions GmbH",
+		detail: map[string]interface{}{
+			"title":       "Data Scientist",
+			"company":     "AI Solutions GmbH",
+			"description": "Data Science position with focus on ML...",
+			"location":    "Basel",
+		},
+		category: "DATA_SCIENTIST",
+		llmReply: `{
+			"title": "Data Scientist",
+			"company": "AI Solutions GmbH",
+			"description": "Data Science position",
+			"location": "Basel",
+			"employmentType": "80-100%",
+			"postingDate": "2024-10-22T00:00:00Z",
+			"expirationDate": "2024-11-22T00:00:00Z",
+			"isActive": true,
+			"jobCategories": ["DATA_SCIENTIST"],
+			"mustSkills": ["Python", "Machine Learning", "Deep Learning"],
+			"optionalSkills": ["TensorFlow", "PyTorch"],
+			"salary": "115000-155000 CHF",
+			"yearsOfExperience": 4,
+			"educationLevel": "PhD",
+			"benefits": ["Research Budget"],
+			"companySize": 100,
+			"workCulture": "Research-Driven",
+			"remote": false,
+			"languages": ["English", "German"]
+		}`,
+	},
 }
 
-func setupMockServer(port int) *http.Server {
+// nonITJobs are listed by the fake portal as well, but the LLM skips them with the
+// {"relevant": false} the prompt asks for. They count as skipped_non_it, not as failed,
+// and are not stored.
+var nonITJobs = []fakeJob{
+	{
+		id:      "cook-1",
+		company: "Restaurant Sonne",
+		detail: map[string]interface{}{
+			"title":       "Koch/Köchin EFZ",
+			"company":     "Restaurant Sonne",
+			"description": "Wir suchen eine Köchin für unsere Brasserie...",
+			"location":    "Luzern",
+		},
+		llmReply: `{"relevant": false}`,
+	},
+}
+
+// brokenJobs are listed by the fake portal, but the LLM answers without a title and
+// without the relevant flag: an unusable result, counted as failed and not stored.
+var brokenJobs = []fakeJob{
+	{
+		id:      "care-1",
+		company: "Pflegeheim Abendrot",
+		detail: map[string]interface{}{
+			"title":       "Pflegefachperson HF",
+			"company":     "Pflegeheim Abendrot",
+			"description": "Pflege und Betreuung unserer Bewohnerinnen...",
+			"location":    "Aarau",
+		},
+		llmReply: `{"title": ""}`,
+	},
+}
+
+// portalJobs are all postings the fake portal lists.
+func portalJobs() []fakeJob {
+	return append(append(append([]fakeJob(nil), fakeJobs...), nonITJobs...), brokenJobs...)
+}
+
+// fakeUpstream is an httptest server standing in for the JobCloud API and the LLM.
+type fakeUpstream struct {
+	*httptest.Server
+
+	mu         sync.Mutex
+	unexpected []string
+}
+
+func (f *fakeUpstream) recordUnexpected(r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unexpected = append(f.unexpected, r.Method+" "+r.URL.String())
+}
+
+func (f *fakeUpstream) unexpectedRequests() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.unexpected...)
+}
+
+func newFakeUpstream(t *testing.T) *fakeUpstream {
+	t.Helper()
+	f := &fakeUpstream{}
 	mux := http.NewServeMux()
 
-	// Mock für die Suche mit verschiedenen Jobs
+	// Search: page 1 lists all fake jobs, later pages are empty (end of results).
 	mux.HandleFunc("/api/v1/public/search", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"documents": []map[string]interface{}{
-				{
-					"job_id":   "dev-1",
-					"title":    "Software Engineer",
-					"company":  "Tech Corp",
-					"location": "Zürich",
-				},
-				{
-					"job_id":   "dev-2",
-					"title":    "DevOps Engineer",
-					"company":  "Cloud Systems AG",
-					"location": "Bern",
-				},
-				{
-					"job_id":   "data-1",
-					"title":    "Data Scientist",
-					"company":  "AI Solutions GmbH",
-					"location": "Basel",
-				},
-				// Wiederhole die Job-Muster, um auf 20 zu kommen
-			},
-		})
-	})
-
-	// Mock für Job-Details basierend auf Job-ID Präfix
-	mux.HandleFunc("/api/v1/public/search/job/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		jobID := filepath.Base(r.URL.Path)
-
-		var jobDetails map[string]interface{}
-
-		// Bestimme Job-Typ basierend auf Job-ID
-		switch {
-		case strings.HasPrefix(jobID, "dev-1"):
-			jobDetails = map[string]interface{}{
-				"title":          "Software Engineer",
-				"company":        "Tech Corp",
-				"description":    "Looking for a senior engineer with strong backend experience...",
-				"location":       "Zürich",
-				"employmentType": "Full-time",
-				"salary":         "120000-160000 CHF",
-			}
-		case strings.HasPrefix(jobID, "dev-2"):
-			jobDetails = map[string]interface{}{
-				"title":          "DevOps Engineer",
-				"company":        "Cloud Systems AG",
-				"description":    "DevOps position with focus on Kubernetes...",
-				"location":       "Bern",
-				"employmentType": "Full-time",
-				"salary":         "110000-150000 CHF",
-			}
-		default:
-			jobDetails = map[string]interface{}{
-				"title":          "Data Scientist",
-				"company":        "AI Solutions GmbH",
-				"description":    "Data Science position with focus on ML...",
-				"location":       "Basel",
-				"employmentType": "80-100%",
-				"salary":         "115000-155000 CHF",
+		docs := []map[string]interface{}{}
+		if r.URL.Query().Get("page") == "1" {
+			for _, j := range portalJobs() {
+				docs = append(docs, map[string]interface{}{"job_id": j.id, "title": j.detail["title"]})
 			}
 		}
-
-		json.NewEncoder(w).Encode(jobDetails)
+		writeJSON(w, map[string]interface{}{"documents": docs, "num_pages": 1})
 	})
 
-	// Mock für OpenAI mit job-spezifischen Antworten
-	mux.HandleFunc("/chat/completions", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
+	// Job detail by ID.
+	mux.HandleFunc("/api/v1/public/search/job/", func(w http.ResponseWriter, r *http.Request) {
+		id := path.Base(r.URL.Path)
+		for _, j := range portalJobs() {
+			if j.id == id {
+				writeJSON(w, j.detail)
+				return
+			}
+		}
+		f.recordUnexpected(r)
+		http.NotFound(w, r)
+	})
 
-		var requestBody struct {
+	// OpenAI-compatible chat completions; the answer is chosen by the company in the prompt.
+	mux.HandleFunc("/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
 			Messages []struct {
 				Content string `json:"content"`
 			} `json:"messages"`
 		}
-		json.NewDecoder(r.Body).Decode(&requestBody)
-
-		var response string
-		if strings.Contains(requestBody.Messages[0].Content, "Software Engineer") {
-			response = `{
-                "title": "Software Engineer",
-                "company": "Tech Corp",
-                "description": "Backend engineering position",
-                "location": "Zürich",
-                "employmentType": "Full-time",
-                "postingDate": "2024-10-22T00:00:00Z",
-                "expirationDate": "2024-11-22T00:00:00Z",
-                "isActive": true,
-                "jobCategories": ["SOFTWARE_DEVELOPER"],
-                "mustSkills": ["Go", "Java", "Microservices"],
-                "optionalSkills": ["Kubernetes", "AWS"],
-                "salary": "120000-160000 CHF",
-                "yearsOfExperience": 5,
-                "educationLevel": "Master's",
-                "benefits": ["Health Insurance", "Remote Work"],
-                "companySize": 500,
-                "workCulture": "Agile",
-                "remote": true,
-                "languages": ["English", "German"]
-            }`
-		} else if strings.Contains(requestBody.Messages[0].Content, "DevOps") {
-			response = `{
-                "title": "DevOps Engineer",
-                "company": "Cloud Systems AG",
-                "description": "DevOps position",
-                "location": "Bern",
-                "employmentType": "Full-time",
-                "postingDate": "2024-10-22T00:00:00Z",
-                "expirationDate": "2024-11-22T00:00:00Z",
-                "isActive": true,
-                "jobCategories": ["DEVOPS_ENGINEER"],
-                "mustSkills": ["Kubernetes", "Docker", "Jenkins"],
-                "optionalSkills": ["Terraform", "AWS"],
-                "salary": "110000-150000 CHF",
-                "yearsOfExperience": 3,
-                "educationLevel": "Bachelor's",
-                "benefits": ["Flexible Hours"],
-                "companySize": 200,
-                "workCulture": "DevOps",
-                "remote": true,
-                "languages": ["English", "German"]
-            }`
-		} else {
-			response = `{
-                "title": "Data Scientist",
-                "company": "AI Solutions GmbH",
-                "description": "Data Science position",
-                "location": "Basel",
-                "employmentType": "80-100%",
-                "postingDate": "2024-10-22T00:00:00Z",
-                "expirationDate": "2024-11-22T00:00:00Z",
-                "isActive": true,
-                "jobCategories": ["DATA_SCIENTIST"],
-                "mustSkills": ["Python", "Machine Learning", "Deep Learning"],
-                "optionalSkills": ["TensorFlow", "PyTorch"],
-                "salary": "115000-155000 CHF",
-                "yearsOfExperience": 4,
-                "educationLevel": "PhD",
-                "benefits": ["Research Budget"],
-                "companySize": 100,
-                "workCulture": "Research-Driven",
-                "remote": false,
-                "languages": ["English", "German"]
-            }`
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Messages) == 0 {
+			f.recordUnexpected(r)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
 		}
 
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"choices": []map[string]interface{}{
-				{
-					"message": map[string]interface{}{
-						"content": response,
+		prompt := body.Messages[0].Content
+		if !strings.Contains(prompt, `{"relevant": false}`) {
+			f.recordUnexpected(r) // the shipped prompt asks for the explicit skip reply
+		}
+		for _, j := range portalJobs() {
+			if strings.Contains(prompt, j.company) {
+				writeJSON(w, map[string]interface{}{
+					"choices": []map[string]interface{}{
+						{"message": map[string]interface{}{"content": j.llmReply}},
 					},
-				},
-			},
-		})
-	})
-
-	// Server starten...
-	server := &http.Server{
-		Addr:    fmt.Sprintf(":%d", port),
-		Handler: mux,
-	}
-
-	go func() {
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			fmt.Printf("Mock server error: %v\n", err)
-		}
-	}()
-
-	// Warten bis Server bereit ist...
-	ready := make(chan bool)
-	go func() {
-		for i := 0; i < 50; i++ {
-			resp, err := http.Get(fmt.Sprintf("http://localhost:%d/api/v1/public/search", port))
-			if err == nil {
-				resp.Body.Close()
-				ready <- true
+				})
 				return
 			}
-			time.Sleep(100 * time.Millisecond)
 		}
-		ready <- false
-	}()
+		f.recordUnexpected(r)
+		http.Error(w, "unknown job in prompt", http.StatusBadRequest)
+	})
 
-	if !<-ready {
-		panic("Mock server failed to start")
-	}
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		f.recordUnexpected(r)
+		http.NotFound(w, r)
+	})
 
-	return server
+	f.Server = httptest.NewServer(mux)
+	t.Cleanup(f.Close)
+	return f
 }
 
-// In setupTestEnv auch Logging hinzufügen:
-func setupTestEnv(t *testing.T) (*TestEnv, error) {
-	t.Log("Setting up mock server...")
-	mockPort, err := getFreePort()
-	require.NoError(t, err, "Failed to get free port for mock server")
-	t.Logf("Using mock server port: %d", mockPort)
+func writeJSON(w http.ResponseWriter, v interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
 
-	t.Log("Setting up API server...")
-	apiPort, err := getFreePort()
-	require.NoError(t, err, "Failed to get free port for API server")
-	t.Logf("Using API server port: %d", apiPort)
+// getFreePort returns a free local TCP port.
+func getFreePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "localhost:0")
+	require.NoError(t, err, "failed to get free port")
+	port := l.Addr().(*net.TCPAddr).Port
+	require.NoError(t, l.Close(), "failed to release free port")
+	return port
+}
 
-	t.Log("Starting MongoDB container...")
-	mongoContainer, err := testcontainers.GenericContainer(context.Background(), testcontainers.GenericContainerRequest{
+// eventually polls cond every interval until it returns nil or timeout expires; then it fails
+// the test with the last error returned by cond.
+func eventually(t *testing.T, timeout, interval time.Duration, cond func() error) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		err := cond()
+		if err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("condition not met within %s: %v", timeout, err)
+		}
+		time.Sleep(interval)
+	}
+}
+
+func startMongo(ctx context.Context, t *testing.T) string {
+	t.Helper()
+	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        "mongo:6.0",
 			ExposedPorts: []string{"27017/tcp"},
-			WaitingFor:   wait.ForLog("Waiting for connections"),
+			WaitingFor:   wait.ForLog("Waiting for connections").WithStartupTimeout(2 * time.Minute),
 		},
 		Started: true,
 	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to start container: %w", err)
-	}
+	require.NoError(t, err, "failed to start MongoDB container")
+	t.Cleanup(func() {
+		if err := container.Terminate(context.Background()); err != nil {
+			t.Logf("failed to terminate MongoDB container: %v", err)
+		}
+	})
 
-	mappedPort, _ := mongoContainer.MappedPort(context.Background(), "27017")
-	hostIP, _ := mongoContainer.Host(context.Background())
-	mongoURI := fmt.Sprintf("mongodb://%s:%s", hostIP, mappedPort.Port())
+	host, err := container.Host(ctx)
+	require.NoError(t, err)
+	port, err := container.MappedPort(ctx, "27017")
+	require.NoError(t, err)
+	return fmt.Sprintf("mongodb://%s:%s", host, port.Port())
+}
 
-	mockServer := setupMockServer(mockPort)
-	mockBaseURL := fmt.Sprintf("http://localhost:%d", mockPort)
+// writeTestConfig writes a config.yaml that only knows the fake jobsch portal and the fake LLM.
+// The relevant environment variables are pinned as well, because viper's AutomaticEnv would
+// otherwise let values from the developer's shell override the file.
+func writeTestConfig(t *testing.T, mongoURI, upstreamURL string, apiPort, promPort int) {
+	t.Helper()
+	t.Setenv("JOBSCRAPER_PROMPT_PATH", filepath.Join("..", "..", "prompts"))
+	dir := t.TempDir()
+	portalURL := upstreamURL + "/api/v1"
+	llmURL := upstreamURL + "/chat/completions"
 
-	// Set environment variables
+	cfg := fmt.Sprintf(`api:
+  port: %[1]d
+mongodb:
+  uri: %[2]q
+  database: jobsdb_test
+processor:
+  type: openai
+scrape_run_timeout: 1m
+scrape_failure_threshold: 0.2
+scrape_failure_min_jobs: 1
+scrapers:
+  jobsch:
+    base_url: %[3]q
+    api_key: test-key
+    default_pages: 1
+    max_pages: 1
+    schedule: "0 0 1 1 *"
+logging:
+  level: info
+  file: %[4]q
+prometheus:
+  port: %[5]d
+openai:
+  api_key: test-key
+  api_url: %[6]q
+  model: test-model
+  timeout: 10s
+  temperature: 0
+  max_tokens: 1024
+  top_p: 1
+`, apiPort, mongoURI, portalURL, filepath.Join(dir, "job_scraper.log"), promPort, llmURL)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfg), 0o600))
+
+	t.Setenv("JOBSCRAPER_CONFIG_PATH", dir)
+	t.Setenv("API_PORT", fmt.Sprint(apiPort))
+	t.Setenv("API_TOKEN", "") // the API stays open in this test
+	t.Setenv("SCRAPE_RUN_TIMEOUT", "")
+	t.Setenv("SCRAPE_FAILURE_THRESHOLD", "")
+	t.Setenv("SCRAPE_FAILURE_MIN_JOBS", "")
 	t.Setenv("MONGODB_URI", mongoURI)
 	t.Setenv("MONGODB_DATABASE", "jobsdb_test")
-	t.Setenv("API_PORT", fmt.Sprintf("%d", apiPort))
-	t.Setenv("OPENAI_API_KEY", "test-key")
-	t.Setenv("OPENAI_API_URL", fmt.Sprintf("%s/chat/completions", mockBaseURL))
-	t.Setenv("SCRAPER_JOBSCH_BASE_URL", fmt.Sprintf("%s/api/v1", mockBaseURL))
-	t.Setenv("PROMETHEUS_PORT", "0")
 	t.Setenv("PROCESSOR_TYPE", "openai")
-
-	t.Log("Test environment setup completed")
-	return &TestEnv{
-		mongoContainer: mongoContainer,
-		mockServer:     mockServer,
-		mockPort:       mockPort,
-		apiPort:        apiPort,
-	}, nil
+	t.Setenv("PROMETHEUS_PORT", fmt.Sprint(promPort))
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	t.Setenv("OPENAI_API_URL", llmURL)
+	t.Setenv("SCRAPERS_JOBSCH_BASE_URL", portalURL)
+	t.Setenv("SCRAPERS_JOBSCH_API_KEY", "test-key")
 }
 
-func (env *TestEnv) Cleanup(ctx context.Context) error {
-	if env.mockServer != nil {
-		env.mockServer.Shutdown(ctx)
+func getJSON(client *http.Client, url string, out interface{}) error {
+	resp, err := client.Get(url)
+	if err != nil {
+		return err
 	}
-	if env.mongoContainer != nil {
-		return env.mongoContainer.Terminate(ctx)
+	defer func() { _ = resp.Body.Close() }() // a Close error on a client response body is not actionable
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s: status %d", url, resp.StatusCode)
 	}
-	return nil
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-// Hilfsfunktion für Job-Validierung
 func validateJobProperties(t *testing.T, job models.Job) {
 	t.Helper()
 
-	// Grundlegende Job-Eigenschaften sollten vorhanden sein
-	assert.NotEmpty(t, job.Title, "Job title should not be empty")
-	assert.NotEmpty(t, job.Company, "Company should not be empty")
-	assert.NotEmpty(t, job.Location, "Location should not be empty")
-	assert.NotEmpty(t, job.JobCategories, "Job categories should not be empty")
-	assert.NotEmpty(t, job.MustSkills, "Must skills should not be empty")
-	assert.NotEmpty(t, job.OptionalSkills, "Optional skills should not be empty")
-	assert.NotEmpty(t, job.EmploymentType, "Employment type should not be empty")
+	assert.NotEmpty(t, job.Title, "job title should not be empty")
+	assert.NotEmpty(t, job.Company, "company should not be empty")
+	assert.NotEmpty(t, job.Location, "location should not be empty")
+	assert.NotEmpty(t, job.MustSkills, "must skills should not be empty")
+	assert.NotEmpty(t, job.OptionalSkills, "optional skills should not be empty")
+	assert.NotEmpty(t, job.EmploymentType, "employment type should not be empty")
+	assert.NotEmpty(t, job.URL, "URL should not be empty")
 
-	// Zeitstempel sollten gültig sein
-	assert.False(t, job.PostingDate.IsZero(), "Posting date should be set")
-	assert.False(t, job.ExpirationDate.IsZero(), "Expiration date should be set")
-	assert.True(t, job.IsActive, "Job should be active")
+	assert.False(t, job.PostingDate.IsZero(), "posting date should be set")
+	assert.False(t, job.ExpirationDate.IsZero(), "expiration date should be set")
+	assert.True(t, job.IsActive, "job should be active")
 
-	// Validiere Job-Kategorie
-	assert.Contains(t, []string{
-		"SOFTWARE_DEVELOPER",
-		"DEVOPS_ENGINEER",
-		"DATA_SCIENTIST",
-	}, job.JobCategories[0], "Job category should be valid")
+	if assert.NotEmpty(t, job.JobCategories, "job categories should not be empty") {
+		assert.Contains(t, []string{"SOFTWARE_DEVELOPER", "DEVOPS_ENGINEER", "DATA_SCIENTIST"},
+			job.JobCategories[0], "job category should be valid")
+	}
 }
 
 func TestJobScraper(t *testing.T) {
-	t.Log("Starting integration test...")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-	// Get project root and set config path
-	projectRoot, err := filepath.Abs(filepath.Join("..", ".."))
-	require.NoError(t, err, "Failed to get project root path")
+	upstream := newFakeUpstream(t)
+	mongoURI := startMongo(ctx, t)
+	apiPort := getFreePort(t)
+	promPort := getFreePort(t)
+	writeTestConfig(t, mongoURI, upstream.URL, apiPort, promPort)
 
-	configPath := filepath.Join(projectRoot, "configs")
-	t.Logf("Using config path: %s", configPath)
-
-	_, err = os.Stat(filepath.Join(configPath, "config.yaml"))
-	require.NoError(t, err, "Config file should exist at %s", configPath)
-
-	t.Setenv("JOBSCRAPER_CONFIG_PATH", configPath)
-
-	// Setup test environment
-	t.Log("Setting up test environment...")
-	ctx := context.Background()
-	env, err := setupTestEnv(t)
-	require.NoError(t, err, "Failed to setup test environment")
-
-	defer func() {
-		t.Log("Cleaning up test environment...")
-		err := env.Cleanup(ctx)
-		if err != nil {
-			t.Logf("Failed to cleanup test environment: %v", err)
-		}
-	}()
-
-	// Log environment details
-	t.Logf("Test environment configured with:")
-	t.Logf("- Mock server port: %d", env.mockPort)
-	t.Logf("- API server port: %d", env.apiPort)
-	t.Logf("- MongoDB URI: %s", os.Getenv("MONGODB_URI"))
-
-	// Initialize application
-	t.Log("Initializing application...")
 	application, err := app.New(ctx)
-	require.NoError(t, err, "Failed to initialize application")
+	require.NoError(t, err, "failed to initialize application")
 
-	// Run application
-	t.Log("Starting application...")
-	go application.Run(ctx)
-	defer func() {
-		t.Log("Shutting down application...")
-		application.Shutdown(ctx)
-	}()
+	runErr := make(chan error, 1)
+	go func() { runErr <- application.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		assert.NoError(t, application.Shutdown(context.Background()), "shutdown should be clean")
+	})
 
-	// Wait for application to start and be ready
-	baseURL := fmt.Sprintf("http://localhost:%d", env.apiPort)
-	t.Logf("Waiting for application to be ready at %s", baseURL)
+	client := &http.Client{Timeout: 5 * time.Second}
+	baseURL := fmt.Sprintf("http://localhost:%d", apiPort)
 
-	var serverReady bool
-	for i := 0; i < 50; i++ {
-		if _, err := http.Get(baseURL + "/api/v1/jobs"); err == nil {
-			serverReady = true
-			break
+	eventually(t, 15*time.Second, 100*time.Millisecond, func() error {
+		select {
+		case err := <-runErr:
+			return fmt.Errorf("application stopped: %w", err)
+		default:
 		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	require.True(t, serverReady, "Server should be ready")
-	t.Log("Application is ready")
+		return getJSON(client, baseURL+"/health", nil)
+	})
 
-	// Run the scraping test
 	t.Run("Scraping Process", func(t *testing.T) {
-		client := &http.Client{Timeout: 10 * time.Second}
-
-		// Trigger scraping
-		t.Log("Triggering job scraping...")
-		scrapeURL := fmt.Sprintf("%s/api/v1/scrape/jobsch?pages=1", baseURL)
-		t.Logf("POST %s", scrapeURL)
-
-		req, err := http.NewRequestWithContext(ctx, "POST", scrapeURL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/v1/scrape/jobsch?pages=1", nil)
 		require.NoError(t, err)
-
 		resp, err := client.Do(req)
 		require.NoError(t, err)
-		require.Equal(t, http.StatusAccepted, resp.StatusCode, "Scraping request should be accepted")
-		resp.Body.Close()
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, http.StatusAccepted, resp.StatusCode, "scraping request should be accepted")
 
-		// Wait for scraping to complete
-		t.Log("Waiting for scraping to complete...")
-		time.Sleep(5 * time.Second)
-
-		// Verify jobs were scraped
-		t.Log("Verifying scraped jobs...")
-		req, err = http.NewRequestWithContext(ctx, "GET",
-			fmt.Sprintf("%s/api/v1/jobs", baseURL), nil)
-		require.NoError(t, err)
-
-		resp, err = client.Do(req)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, resp.StatusCode, "Should get OK status when fetching jobs")
+		// The run ends in the background; its final status stays on the status endpoint.
+		// The skipped non-IT posting is no failure; the broken one is: 1 of 4 relevant
+		// jobs failed, 25% > scrape_failure_threshold 0.2, so CompletedWithErrors.
+		type runCounts struct {
+			Jobs         int `json:"jobs"`
+			TotalJobs    int `json:"total_jobs"`
+			Saved        int `json:"saved"`
+			SkippedKnown int `json:"skipped_known"`
+			SkippedNonIT int `json:"skipped_non_it"`
+			Failed       int `json:"failed"`
+		}
+		var final runCounts
+		var finalError string
+		eventually(t, 30*time.Second, 200*time.Millisecond, func() error {
+			var statuses []struct {
+				Name, Status, Error string
+				runCounts
+			}
+			if err := getJSON(client, baseURL+"/api/v1/scrapers/status", &statuses); err != nil {
+				return err
+			}
+			for _, st := range statuses {
+				if st.Name != "jobsch" {
+					continue
+				}
+				if st.Status != "Running" {
+					if st.Status != "CompletedWithErrors" {
+						return fmt.Errorf("jobsch status %q (error %q) %+v", st.Status, st.Error, st.runCounts)
+					}
+					final, finalError = st.runCounts, st.Error
+					return nil
+				}
+				return fmt.Errorf("jobsch still running: %+v", st.runCounts)
+			}
+			return fmt.Errorf("no status for jobsch in %+v", statuses)
+		})
+		assert.Equal(t, runCounts{
+			Jobs:         len(fakeJobs),
+			TotalJobs:    len(fakeJobs) + len(nonITJobs) + len(brokenJobs),
+			Saved:        len(fakeJobs),
+			SkippedNonIT: len(nonITJobs),
+			Failed:       len(brokenJobs),
+		}, final)
+		assert.Equal(t, "partial failure", finalError)
 
 		var jobs []models.Job
-		err = json.NewDecoder(resp.Body).Decode(&jobs)
-		require.NoError(t, err, "Should be able to decode jobs response")
-		resp.Body.Close()
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/jobs", &jobs))
 
-		// Prüfe die Anzahl der Jobs (eine Seite = 20 Jobs)
-		assert.Equal(t, 20, len(jobs), "Should have found exactly 20 jobs (one page)")
-
-		// Log job details
-		t.Logf("Found %d jobs", len(jobs))
-		for i, job := range jobs {
-			t.Logf("Job %d:", i+1)
-			t.Logf("  - Title: %s", job.Title)
-			t.Logf("  - Company: %s", job.Company)
-			t.Logf("  - Location: %s", job.Location)
-			t.Logf("  - Categories: %v", job.JobCategories)
-			t.Logf("  - Must Skills: %v", job.MustSkills)
-			t.Logf("  - Optional Skills: %v", job.OptionalSkills)
-
-			// Validiere jeden Job
+		require.Len(t, jobs, len(fakeJobs), "every fake posting should be stored exactly once")
+		for _, job := range jobs {
+			t.Logf("job %q at %q: categories=%v must=%v", job.Title, job.Company, job.JobCategories, job.MustSkills)
 			validateJobProperties(t, job)
+			assert.True(t, strings.HasPrefix(job.URL, upstream.URL), "job URL %q should point to the fake portal", job.URL)
+			id := path.Base(job.URL)
+			assert.Equal(t, upstream.URL+"/de/stellenangebote/detail/"+id+"/", job.Link, "public posting link")
+		}
+		assert.Empty(t, upstream.unexpectedRequests(), "fake upstream got unexpected requests")
+	})
+
+	t.Run("Job List Pagination", func(t *testing.T) {
+		resp, err := client.Get(baseURL + "/api/v1/jobs?limit=1&sort=postingDate")
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, strconv.Itoa(len(fakeJobs)), resp.Header.Get("X-Total-Count"))
+
+		var page []map[string]interface{}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&page))
+		require.Len(t, page, 1, "limit=1 must be applied by MongoDB")
+		assert.NotContains(t, page[0], "description", "the list omits the description field")
+
+		bad, err := client.Get(baseURL + "/api/v1/jobs?limit=501")
+		require.NoError(t, err)
+		_ = bad.Body.Close()
+		assert.Equal(t, http.StatusBadRequest, bad.StatusCode)
+	})
+
+	t.Run("Job Statistics", func(t *testing.T) {
+		var stats []map[string]interface{}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/job-categories-counts", &stats))
+		t.Logf("category counts: %+v", stats)
+
+		counts := map[string]float64{}
+		for _, s := range stats {
+			if id, ok := s["_id"].(string); ok {
+				counts[id], _ = s["count"].(float64)
+			}
+		}
+		for _, j := range fakeJobs {
+			assert.Equal(t, float64(1), counts[j.category], "count for category %s", j.category)
 		}
 	})
 
-	// Test job statistics
-	t.Run("Job Statistics", func(t *testing.T) {
-		t.Log("Testing job statistics...")
-		client := &http.Client{Timeout: 10 * time.Second}
-
-		statsURL := fmt.Sprintf("%s/api/v1/stats/job-categories-counts", baseURL)
-		t.Logf("GET %s", statsURL)
-
-		req, err := http.NewRequestWithContext(ctx, "GET", statsURL, nil)
+	t.Run("Unknown Company Size", func(t *testing.T) {
+		// The LLM writes 0 when a posting does not state the size; such a job must count
+		// as Unknown, not as Small. Inserted directly to keep the scrape fixtures unchanged.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		_, err = mc.Database("jobsdb_test").Collection("jobs").InsertOne(ctx, bson.M{
+			"title":             "Unknown Size Engineer",
+			"company":           "Mystery AG",
+			"url":               upstream.URL + "/unknown-size",
+			"companySize":       0,
+			"yearsOfExperience": 0,
+			"jobCategories":     []string{"SOFTWARE_DEVELOPER"},
+			"postingDate":       time.Date(2024, 10, 22, 0, 0, 0, 0, time.UTC),
+		})
 		require.NoError(t, err)
 
-		resp, err := client.Do(req)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, resp.StatusCode, "Should get OK status when fetching stats")
+		var dist []struct {
+			SizeCategory string  `json:"sizeCategory"`
+			Count        int     `json:"count"`
+			Percentage   float64 `json:"percentage"`
+		}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/company-size-distribution", &dist))
+		t.Logf("company size distribution: %+v", dist)
+		got := map[string]int{}
+		for _, d := range dist {
+			got[d.SizeCategory] = d.Count
+		}
+		// fakeJobs: 500 (Large), 200 and 100 (Medium); the inserted job is Unknown.
+		assert.Equal(t, map[string]int{"Large": 1, "Medium": 2, "Unknown": 1}, got)
 
-		var stats []map[string]interface{}
-		err = json.NewDecoder(resp.Body).Decode(&stats)
-		require.NoError(t, err, "Should be able to decode stats response")
-		resp.Body.Close()
+		var small []map[string]interface{}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/companies-by-size/small", &small))
+		assert.Empty(t, small, "companySize 0 must not count as a small company")
 
-		t.Logf("Found statistics: %+v", stats)
-		assert.NotEmpty(t, stats, "Should have job statistics")
+		var companies []map[string]interface{}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/companies-by-size", &companies))
+		for _, c := range companies {
+			if c["company"] == "Mystery AG" {
+				assert.Nil(t, c["companySize"], "unknown size is reported as null")
+			}
+		}
+
+		// The other pipelines that drop unknown values must still run on MongoDB.
+		for _, path := range []string{
+			"avg-experience-by-category",
+			"skills-by-experience-level",
+			"benefits-by-company-size",
+			"job-categories-by-company-size",
+			"avg-salary-by-education",
+			"dev/cohort/senior/summary",
+			"dev/cohort/dev/experience",
+		} {
+			assert.NoError(t, getJSON(client, baseURL+"/api/v1/stats/"+path, nil), path)
+		}
 	})
 
-	t.Log("Integration test completed successfully")
+	t.Run("API Responses", func(t *testing.T) {
+		resp, err := client.Get(baseURL + "/api/v1/jobs/doesnotexist")
+		require.NoError(t, err)
+		var apiErr struct{ Error, Code string }
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&apiErr))
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+		assert.Equal(t, "VALIDATION_ERROR", apiErr.Code)
+
+		resp, err = client.Get(baseURL + "/api/v1/jobs/000000000000000000000000")
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+
+		var empty json.RawMessage
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/mustskills/nosuchskill", &empty))
+		assert.JSONEq(t, "[]", string(empty))
+
+		// A synonym finds the canonical skill (and older data under the synonym): golang -> Go.
+		var bySynonym, byCanonical json.RawMessage
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/mustskills/golang", &bySynonym))
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/mustskills/Go", &byCanonical))
+		assert.NotEqual(t, "[]", string(byCanonical))
+		assert.JSONEq(t, string(byCanonical), string(bySynonym))
+
+		// The fixtures are from 2024: the default windows (last 6 months) hold no job.
+		var movers []map[string]interface{}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/dev/skill-movers", &movers))
+		assert.Empty(t, movers)
+		require.NoError(t, getJSON(client,
+			baseURL+"/api/v1/stats/dev/skill-movers?fromA=2024-01-01&toA=2024-10-01&fromB=2024-10-01&toB=2024-11-01", &movers))
+		require.NotEmpty(t, movers)
+		for _, m := range movers {
+			assert.Equal(t, "unknown", m["direction"], "empty early window: %v", m)
+			assert.Equal(t, true, m["lowConfidence"])
+		}
+	})
 }

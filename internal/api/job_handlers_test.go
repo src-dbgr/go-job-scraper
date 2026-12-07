@@ -1,0 +1,115 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"job-scraper/internal/models"
+	"job-scraper/internal/storage"
+)
+
+func getJobsRequest(t *testing.T, st *fakeStorage, query string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs"+query, nil)
+	rec := httptest.NewRecorder()
+	newTestAPI(st).ServeHTTP(rec, req)
+	return rec
+}
+
+func TestGetJobsPagination(t *testing.T) {
+	tests := []struct {
+		name  string
+		query string
+		want  storage.JobListOptions
+	}{
+		{"defaults", "", storage.JobListOptions{Limit: 50}},
+		{"explicit limit", "?limit=5", storage.JobListOptions{Limit: 5}},
+		{"max limit", "?limit=500", storage.JobListOptions{Limit: 500}},
+		{"skip", "?limit=10&skip=20", storage.JobListOptions{Limit: 10, Skip: 20}},
+		{"offset alias", "?offset=7", storage.JobListOptions{Limit: 50, Skip: 7}},
+		{"newest first", "?sort=-postingDate", storage.JobListOptions{Limit: 50}},
+		{"oldest first", "?sort=postingDate", storage.JobListOptions{Limit: 50, Ascending: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st := &fakeStorage{}
+			rec := getJobsRequest(t, st, tt.query)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+			}
+			if len(st.listOpts) != 1 || st.listOpts[0] != tt.want {
+				t.Fatalf("ListJobs options = %+v, want [%+v]", st.listOpts, tt.want)
+			}
+		})
+	}
+}
+
+func TestGetJobsInvalidParams(t *testing.T) {
+	for _, query := range []string{
+		"?limit=0",
+		"?limit=-1",
+		"?limit=501",
+		"?limit=abc",
+		"?limit=",
+		"?skip=-1",
+		"?skip=x",
+		"?offset=-3",
+		"?skip=1&offset=2",
+		"?sort=title",
+		"?limit=1&limit=2",
+	} {
+		t.Run(query, func(t *testing.T) {
+			st := &fakeStorage{}
+			rec := getJobsRequest(t, st, query)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400; body: %s", rec.Code, rec.Body.String())
+			}
+			if len(st.listOpts) != 0 {
+				t.Fatalf("ListJobs called with %+v despite invalid query", st.listOpts)
+			}
+		})
+	}
+}
+
+func TestGetJobsBodyAndTotal(t *testing.T) {
+	st := &fakeStorage{
+		list:  []models.Job{{Title: "Go Developer", Company: "ACME", Location: "Bern"}},
+		total: 1234,
+	}
+	rec := getJobsRequest(t, st, "?limit=1")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Get("X-Total-Count"); got != "1234" {
+		t.Fatalf("X-Total-Count = %q, want 1234", got)
+	}
+	// The body stays a plain array (backward compatible); description is not projected.
+	var jobs []map[string]any
+	if err := json.NewDecoder(rec.Body).Decode(&jobs); err != nil {
+		t.Fatalf("body is not a JSON array: %v", err)
+	}
+	if len(jobs) != 1 || jobs[0]["title"] != "Go Developer" {
+		t.Fatalf("body = %+v", jobs)
+	}
+}
+
+func TestGetJobsEmptyIsArray(t *testing.T) {
+	rec := getJobsRequest(t, &fakeStorage{}, "")
+	if body := rec.Body.String(); body != "[]\n" {
+		t.Fatalf("body = %q, want []", body)
+	}
+	if got := rec.Header().Get("X-Total-Count"); got != "0" {
+		t.Fatalf("X-Total-Count = %q, want 0", got)
+	}
+}
+
+func TestGetJobsStorageError(t *testing.T) {
+	rec := getJobsRequest(t, &fakeStorage{listErr: errors.New("boom")}, "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+}

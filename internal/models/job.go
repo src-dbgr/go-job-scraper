@@ -8,9 +8,11 @@ import (
 
 type Job struct {
 	ID                primitive.ObjectID `bson:"_id,omitempty" json:"id,omitempty"`
-	URL               string             `bson:"url" json:"url"`
+	URL               string             `bson:"url" json:"url"`                       // source API URL; unique, the dedup key
+	Link              string             `bson:"link,omitempty" json:"link,omitempty"` // public posting page on the portal
 	Title             string             `bson:"title" json:"title"`
-	Description       string             `bson:"description" json:"description"`
+	SourceTitle       string             `bson:"sourceTitle,omitempty" json:"sourceTitle,omitempty"` // title as published on the portal
+	Description       string             `bson:"description" json:"description,omitempty"`           // omitted by GET /jobs (projection)
 	Company           string             `bson:"company" json:"company"`
 	Location          string             `bson:"location" json:"location"`
 	EmploymentType    string             `bson:"employmentType" json:"employmentType"`
@@ -26,6 +28,8 @@ type Job struct {
 	Benefits          []string           `bson:"benefits" json:"benefits"`
 	CompanySize       int                `bson:"companySize" json:"companySize"`
 	WorkCulture       string             `bson:"workCulture" json:"workCulture"`
-	Remote            bool               `bson:"remote" json:"remote"`
-	Languages         []string           `bson:"languages" json:"languages"`
+	Remote            bool               `bson:"remote" json:"remote"` // true only for a fully remote job
+	// WorkModel is onsite, hybrid or remote; empty for jobs processed before it existed.
+	WorkModel string   `bson:"workModel,omitempty" json:"workModel,omitempty"`
+	Languages []string `bson:"languages" json:"languages"`
 }

@@ -40,9 +40,9 @@ func (d *MetricsDecorator) SaveJob(ctx context.Context, job models.Job) error {
 	return err
 }
 
-func (d *MetricsDecorator) GetJobs(ctx context.Context) ([]models.Job, error) {
+func (d *MetricsDecorator) ListJobs(ctx context.Context, opts storage.JobListOptions) ([]models.Job, int64, error) {
 	start := time.Now()
-	jobs, err := d.storage.GetJobs(ctx)
+	jobs, total, err := d.storage.ListJobs(ctx, opts)
 	duration := time.Since(start).Seconds()
 
 	status := "success"
@@ -53,7 +53,7 @@ func (d *MetricsDecorator) GetJobs(ctx context.Context) ([]models.Job, error) {
 	domains.DBOperationDuration.WithLabelValues("get_jobs", status).Observe(duration)
 	domains.DBOperationsTotal.WithLabelValues("get_jobs", status).Inc()
 
-	return jobs, err
+	return jobs, total, err
 }
 
 func (d *MetricsDecorator) GetJobByID(ctx context.Context, id string) (*models.Job, error) {
