@@ -18,7 +18,8 @@ import (
 type memLocker struct {
 	mu       sync.Mutex
 	locks    map[string]*storage.Lock
-	renewErr error
+	renewErr   error
+	acquireErr error
 	block    chan struct{} // if set, RenewLock blocks until ctx ends or block closes
 	deaf     bool          // with block: RenewLock ignores ctx, like a stalled driver call
 	renewals int
@@ -40,6 +41,9 @@ func (m *memLocker) ActiveLocks(_ context.Context, id string) ([]storage.Lock, e
 func (m *memLocker) AcquireLock(_ context.Context, id, owner string, ttl time.Duration) (bool, *storage.Lock, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.acquireErr != nil {
+		return false, nil, m.acquireErr
+	}
 	if m.locks == nil {
 		m.locks = map[string]*storage.Lock{}
 	}
@@ -184,4 +188,69 @@ func TestHoldEndsAtExpiryWhileRenewalHangs(t *testing.T) {
 			release() // a deaf renewal would block release until the test unblocks it
 		}
 	}
+}
+
+// held reports whether owner holds an unexpired lock id.
+func (m *memLocker) held(id, owner string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	l := m.locks[id]
+	return l != nil && l.Owner == owner && l.ExpiresAt.After(time.Now())
+}
+
+func (m *memLocker) setErrs(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.renewErr, m.acquireErr = err, err
+}
+
+// A scrape lease survives an outage longer than its TTL: it is taken again once the
+// store answers.
+func TestKeepRetakesLeaseAfterOutage(t *testing.T) {
+	locker := &memLocker{}
+	held, release := Keep(context.Background(), locker, "scrape:jobsch", "run", 60*time.Millisecond, 10*time.Millisecond)
+	defer release()
+	require.True(t, held)
+
+	locker.setErrs(errors.New("mongo unreachable"))
+	require.Eventually(t, func() bool { return !locker.held("scrape:jobsch", "run") },
+		time.Second, 5*time.Millisecond, "the lease expires during the outage")
+	time.Sleep(30 * time.Millisecond) // a few failed attempts to take it again
+
+	locker.setErrs(nil)
+	require.Eventually(t, func() bool { return locker.held("scrape:jobsch", "run") },
+		time.Second, 5*time.Millisecond, "the lease is taken again after the outage")
+
+	release()
+	assert.False(t, locker.held("scrape:jobsch", "run"), "release gives it back")
+}
+
+func TestKeepStartsWithoutLeaseAndTakesItLater(t *testing.T) {
+	locker := &memLocker{acquireErr: errors.New("mongo unreachable")}
+	held, release := Keep(context.Background(), locker, "scrape:jobsch", "run", time.Minute, 10*time.Millisecond)
+	defer release()
+	assert.False(t, held, "fail-open: no lease at the start")
+	locker.setErrs(nil)
+	require.Eventually(t, func() bool { return locker.held("scrape:jobsch", "run") }, time.Second, 5*time.Millisecond)
+}
+
+// release returns at once while a renewal hangs (a stalled connection that still
+// honours its context).
+func TestReleaseDoesNotWaitForHangingRenewal(t *testing.T) {
+	block := make(chan struct{})
+	defer close(block)
+	locker := &memLocker{block: block}
+	// The renewal starts after 1 s and would time out after 500 ms.
+	_, release, err := Hold(context.Background(), locker, "maintenance", "me", time.Hour, time.Second)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		locker.mu.Lock()
+		defer locker.mu.Unlock()
+		return locker.renewals > 0
+	}, 3*time.Second, time.Millisecond, "a renewal is in flight")
+
+	start := time.Now()
+	release()
+	assert.Less(t, time.Since(start), 250*time.Millisecond, "release waited for the hanging renewal")
+	assert.Empty(t, locker.owner("maintenance"))
 }
