@@ -1,13 +1,30 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
+# Build with the load restrictor disabled, because the ConfigMaps below are generated
+# straight from configs/ and prompts/ at the repo root (no second copy that can drift):
+#   make k8s-manifests | kubectl apply -f -
+# Plain `kubectl apply -k` refuses the files outside this directory on purpose.
+#
+# The Secrets app-secrets and mongodb-secrets are not part of this build; create them
+# first (see secrets.example.yaml and the README).
+
+namespace: job-scraper
+
 resources:
-- secrets.yaml
 - configmap.yaml
-- config-files.yaml
 - mongodb.yaml
 - prometheus.yaml
 - service.yaml
 - deployment.yaml
 
-namespace: job-scraper
+configMapGenerator:
+# Mounted at /app/configs; Kubernetes-specific values are set by env (configmap.yaml,
+# deployment.yaml) and override the keys of config.yaml.
+- name: app-config-files
+  files:
+  - ../../configs/config.yaml
+# Mounted at /app/prompts
+- name: app-prompts
+  files:
+  - ../../prompts/job_extraction.txt
