@@ -32,31 +32,34 @@ type BackfillSeenResult struct {
 	Concurrent int64
 	Failed     int64            // jobs whose update failed
 	Fields     map[string]int64 // filled jobs per field
+	// NoSource counts jobs without source whose URL matches no (or more than one)
+	// scraper base_url; their source stays empty.
+	NoSource int64
 }
 
 // Fields written by BackfillSeen, in output order.
 const (
 	fieldFirstSeen = "firstSeen"
-	fieldLastSeen  = "lastSeen"
 	fieldSource    = "source"
 )
 
-var backfilledFields = []string{fieldFirstSeen, fieldLastSeen, fieldSource}
+var backfilledFields = []string{fieldFirstSeen, fieldSource}
 
 // backfillReadFields are the fields BackfillSeen reads.
-var backfillReadFields = []string{fieldFirstSeen, fieldLastSeen, fieldSource, "postingDate"}
+var backfillReadFields = []string{fieldFirstSeen, fieldSource, "postingDate"}
 
 // seenBackfill returns the fields BackfillSeen fills for job, with the condition that
-// each is still empty. Only empty fields are filled; set values are never changed:
+// each is still empty, and whether the job lacks a source that cannot be derived. Only
+// empty fields are filled; set values are never changed:
 //   - firstSeen: the creation time of the job's ObjectID, i.e. when a scrape run stored
 //     it, the first time it was seen; postingDate if the ID holds no time;
-//   - lastSeen: firstSeen, the last time the job is known to have been listed (a later
-//     scrape run that finds it again moves it on);
 //   - source: the scraper key whose base URL the job URL starts with, if exactly one
 //     does.
-func seenBackfill(job models.Job, baseURLs map[string]string) (set, match bson.D) {
-	first := job.FirstSeen
-	if first == nil {
+//
+// lastSeen is left empty: when an old job was last listed is unknown. A scrape run that
+// finds it again sets it; until then it counts neither as listed nor as delisted.
+func seenBackfill(job models.Job, baseURLs map[string]string) (set, match bson.D, noSource bool) {
+	if job.FirstSeen == nil {
 		var t time.Time
 		switch {
 		case !job.ID.IsZero():
@@ -65,22 +68,19 @@ func seenBackfill(job models.Job, baseURLs map[string]string) (set, match bson.D
 			t = job.PostingDate.UTC()
 		}
 		if !t.IsZero() {
-			first = &t
 			set = append(set, bson.E{Key: fieldFirstSeen, Value: t})
 			match = append(match, isUnset(fieldFirstSeen))
 		}
 	}
-	if job.LastSeen == nil && first != nil {
-		set = append(set, bson.E{Key: fieldLastSeen, Value: *first})
-		match = append(match, isUnset(fieldLastSeen))
-	}
 	if job.Source == "" {
-		if key := sourceOf(job.URL, baseURLs); key != "" {
-			set = append(set, bson.E{Key: fieldSource, Value: key})
-			match = append(match, bson.E{Key: fieldSource, Value: bson.D{{Key: "$in", Value: bson.A{nil, ""}}}})
+		key := sourceOf(job.URL, baseURLs)
+		if key == "" {
+			return set, match, true
 		}
+		set = append(set, bson.E{Key: fieldSource, Value: key})
+		match = append(match, bson.E{Key: fieldSource, Value: bson.D{{Key: "$in", Value: bson.A{nil, ""}}}})
 	}
-	return set, match
+	return set, match, false
 }
 
 // isUnset is the filter condition that field is missing or null.
@@ -105,10 +105,10 @@ func sourceOf(url string, baseURLs map[string]string) string {
 	return found
 }
 
-// BackfillSeen fills firstSeen, lastSeen and source of jobs stored before they existed,
+// BackfillSeen fills firstSeen and source of jobs stored before they existed,
 // from data the jobs already hold (see seenBackfill); no LLM, no portal request. It is
 // idempotent, and each update is conditional on the fields still being empty, so a
-// value written meanwhile (e.g. lastSeen by a scrape run) is counted, not overwritten.
+// value written meanwhile (e.g. by a scrape run) is counted, not overwritten.
 // A summary is printed to out. It stops when ctx ends; jobs updated by then stay
 // updated.
 func BackfillSeen(ctx context.Context, store NormalizeStore, opts BackfillSeenOptions, out io.Writer) (BackfillSeenResult, error) {
@@ -118,7 +118,10 @@ func BackfillSeen(ctx context.Context, store NormalizeStore, opts BackfillSeenOp
 			return err
 		}
 		res.Scanned++
-		set, match := seenBackfill(job, opts.BaseURLs)
+		set, match, noSource := seenBackfill(job, opts.BaseURLs)
+		if noSource {
+			res.NoSource++
+		}
 		if len(set) == 0 {
 			return nil
 		}
@@ -155,6 +158,7 @@ func BackfillSeen(ctx context.Context, store NormalizeStore, opts BackfillSeenOp
 		Int64("updated", res.Updated).
 		Int64("changed_concurrently", res.Concurrent).
 		Int64("failed", res.Failed).
+		Int64("no_source", res.NoSource).
 		Msg("Backfill of seen fields finished")
 	return res, err
 }
@@ -171,5 +175,8 @@ func printBackfillSummary(out io.Writer, res BackfillSeenResult, dryRun bool) {
 		if n := res.Fields[f]; n > 0 {
 			_, _ = fmt.Fprintf(out, "  %-10s %d\n", f, n)
 		}
+	}
+	if res.NoSource > 0 {
+		_, _ = fmt.Fprintf(out, "  %d jobs without source match no scraper base_url (source stays empty)\n", res.NoSource)
 	}
 }

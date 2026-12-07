@@ -937,12 +937,13 @@ func TestJobScraper(t *testing.T) {
 		require.NoError(t, app.RunBackfillSeen(ctx, maintenance.BackfillSeenOptions{}, &out))
 		t.Logf("backfill-seen:\n%s", out.String())
 		assert.Contains(t, out.String(), fmt.Sprintf("%d changed, %d updated, 0 changed concurrently, 0 failed", missing, missing))
+		// The job of "Unknown Company Size" has a URL outside the jobsch base_url.
+		assert.Contains(t, out.String(), "1 jobs without source match no scraper base_url")
 		var legacy models.Job
 		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": legacyID}).Decode(&legacy))
 		require.NotNil(t, legacy.FirstSeen)
-		require.NotNil(t, legacy.LastSeen)
 		assert.True(t, legacy.FirstSeen.Equal(created), "firstSeen %v, want the ObjectID time %v", legacy.FirstSeen, created)
-		assert.True(t, legacy.LastSeen.Equal(created))
+		assert.Nil(t, legacy.LastSeen, "when an old job was last listed is unknown")
 		assert.Equal(t, "jobsch", legacy.Source, "source from the jobsch base_url")
 		assert.Equal(t, "Legacy Seen Engineer", legacy.Title)
 
@@ -985,7 +986,7 @@ func TestJobScraper(t *testing.T) {
 		require.NoError(t, err)
 		wantInactive, err := jobs.CountDocuments(ctx, bson.M{"lastSeen": bson.M{"$lt": cutoff}})
 		require.NoError(t, err)
-		require.Equal(t, int64(3), wantInactive, "Gone A, Gone B and the backfilled legacy job")
+		require.Equal(t, int64(2), wantInactive, "Gone A and Gone B; the backfilled legacy job has no lastSeen")
 
 		for _, tc := range []struct {
 			query string
@@ -1028,7 +1029,7 @@ func TestJobScraper(t *testing.T) {
 		t.Logf("listing duration: %+v", dur)
 		assert.Equal(t, 7.0, dur.StaleAfterDays)
 		assert.Equal(t, 2, dur.Count, "Gone A (10 days) and Gone B (30 days)")
-		assert.Equal(t, 1, dur.SeenOnce, "the backfilled legacy job has no known duration")
+		assert.Equal(t, 0, dur.SeenOnce, "the backfilled legacy job has no lastSeen and is not delisted")
 		require.NotNil(t, dur.MedianDays)
 		assert.Equal(t, 20.0, *dur.MedianDays)
 		assert.Equal(t, 28.0, *dur.P90Days)
