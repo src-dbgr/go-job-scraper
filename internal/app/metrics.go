@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"job-scraper/internal/metrics"
 	"job-scraper/internal/metrics/domains"
@@ -18,11 +19,24 @@ import (
 
 func initMetrics(storage storage.Storage) {
 	// Register existing collectors
-	jobCollector := metrics.NewJobCollector(storage)
-	prometheus.MustRegister(jobCollector)
+	if err := registerJobCollector(prometheus.DefaultRegisterer, metrics.NewJobCollector(storage)); err != nil {
+		log.Error().Err(err).Msg("Failed to register job metrics collector")
+	}
 
 	// Initialize connection tracking
 	go trackConnections(storage)
+}
+
+// registerJobCollector registers c; a job collector registered by an earlier App in the
+// same process is replaced, because it still reads from that App's storage.
+func registerJobCollector(reg prometheus.Registerer, c *metrics.JobCollector) error {
+	err := reg.Register(c)
+	var already prometheus.AlreadyRegisteredError
+	if !errors.As(err, &already) {
+		return err
+	}
+	reg.Unregister(already.ExistingCollector)
+	return reg.Register(c)
 }
 
 func trackConnections(storage storage.Storage) {
