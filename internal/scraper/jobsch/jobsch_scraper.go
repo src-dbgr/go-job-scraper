@@ -12,6 +12,7 @@ import (
 	"job-scraper/internal/scraper"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync/atomic"
 
 	"github.com/rs/zerolog/log"
@@ -300,6 +301,27 @@ func (f *JobsChFetcher) FetchJob(ctx context.Context, jobID string) (*models.Job
 
 	return &models.Job{
 		URL:         detailURL,
+		Link:        JobLink(f.baseURL, jobID),
 		Description: string(body),
 	}, nil
+}
+
+// JobLink returns the public posting page (the page a browser shows) of jobID on the
+// JobCloud portal behind apiBaseURL, e.g. https://www.jobs.ch/api/v1 ->
+// https://www.jobs.ch/de/stellenangebote/detail/<id>/. It returns "" if apiBaseURL has no host.
+//
+// The link is built from the job ID and the portal host on purpose: the detail response
+// the scraper stores carries no field with the public URL that our data shows reliably
+// (no slug/links in the known fields or fixtures). jobup.ch is the French-language
+// portal and uses /fr/emplois/detail/<id>/; every other host gets the jobs.ch path.
+func JobLink(apiBaseURL, jobID string) string {
+	u, err := url.Parse(apiBaseURL)
+	if err != nil || u.Host == "" || jobID == "" {
+		return ""
+	}
+	path := "/de/stellenangebote/detail/"
+	if host := u.Hostname(); host == "jobup.ch" || strings.HasSuffix(host, ".jobup.ch") {
+		path = "/fr/emplois/detail/"
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: path + jobID + "/"}).String()
 }
