@@ -567,8 +567,14 @@ curl http://localhost:8080/api/v1/jobs/{id}
 
 #### Data Access
 ```bash
-# Get all jobs
-curl http://localhost:8080/api/v1/jobs
+# List jobs, one page at a time (newest postingDate first). The body is a JSON array
+# without the description field (GET /api/v1/jobs/{id} returns the full document);
+# the header X-Total-Count holds the number of all jobs.
+#   limit   1..500, default 50
+#   skip    (or offset) >= 0, default 0
+#   sort    -postingDate (default) or postingDate
+# Invalid or repeated parameters return 400.
+curl -i "http://localhost:8080/api/v1/jobs?limit=100&skip=200"
 
 # Get job statistics
 curl http://localhost:8080/api/v1/stats/job-categories-counts

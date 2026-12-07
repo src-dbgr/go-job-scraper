@@ -11,6 +11,7 @@ import (
 	"job-scraper/internal/models"
 	"job-scraper/internal/scraper"
 	"job-scraper/internal/services"
+	"job-scraper/internal/storage"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -19,7 +20,9 @@ import (
 // fakeStorage is an in-memory storage.Storage with only GetExistingURLs doing work.
 type fakeStorage struct{}
 
-func (fakeStorage) GetJobs(context.Context) ([]models.Job, error)                 { return nil, nil }
+func (fakeStorage) ListJobs(context.Context, storage.JobListOptions) ([]models.Job, int64, error) {
+	return nil, 0, nil
+}
 func (fakeStorage) GetJobByID(context.Context, string) (*models.Job, error)       { return nil, nil }
 func (fakeStorage) SaveJob(context.Context, models.Job) error                     { return nil }
 func (fakeStorage) GetJobCountByCategory(context.Context) (map[string]int, error) { return nil, nil }

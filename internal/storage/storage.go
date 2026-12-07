@@ -8,8 +8,19 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 )
 
+// JobListOptions selects one page of jobs for ListJobs. Bounds (default and maximum
+// limit) are enforced by the caller; storage applies the values as given.
+type JobListOptions struct {
+	Limit int64 // > 0
+	Skip  int64 // >= 0
+	// Ascending sorts by postingDate oldest first; the default is newest first.
+	Ascending bool
+}
+
 type Storage interface {
-	GetJobs(ctx context.Context) ([]models.Job, error)
+	// ListJobs returns one page of jobs without the description field (fetch a single
+	// job for the full document) and the total number of jobs in the collection.
+	ListJobs(ctx context.Context, opts JobListOptions) ([]models.Job, int64, error)
 	GetJobByID(ctx context.Context, id string) (*models.Job, error)
 	SaveJob(ctx context.Context, job models.Job) error
 	GetJobCountByCategory(ctx context.Context) (map[string]int, error)
