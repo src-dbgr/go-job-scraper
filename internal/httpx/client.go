@@ -71,12 +71,13 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("%s: status %d after %d attempts", e.URL, e.StatusCode, e.Attempts)
 }
 
-// NewTransport returns a transport meant to be shared by all scraper clients, with a
-// connection pool sized for the worker pool hitting the same portal host.
+// NewTransport returns a transport meant to be shared by all scraper clients. Each scraper
+// sends its requests one after another, so a few idle connections per portal host are
+// enough; the pool keeps them alive between requests instead of re-dialling TLS.
 func NewTransport() *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.MaxIdleConns = 100
-	t.MaxIdleConnsPerHost = 16
+	t.MaxIdleConnsPerHost = 4
 	t.IdleConnTimeout = 90 * time.Second
 	t.ResponseHeaderTimeout = 0 // bounded by http.Client.Timeout
 	return t
@@ -116,8 +117,9 @@ func New(opts Options) *Client {
 
 // Do sends req. Missing User-Agent, Accept and Accept-Language headers are filled in.
 // Retryable statuses are retried; if they persist, Do closes the body and returns a
-// *StatusError. Other statuses are returned to the caller unchanged. Requests with a body
-// are only retried when req.GetBody is set.
+// *StatusError. Other statuses are returned to the caller unchanged. Only idempotent
+// requests are retried (GET, HEAD, OPTIONS, or an Idempotency-Key header), and requests
+// with a body only when req.GetBody is set.
 func (c *Client) Do(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 	setDefault(req.Header, "User-Agent", c.userAgent)
@@ -169,6 +171,12 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 		}
 		event.Msg("Retrying HTTP request")
 
+		if resp != nil && resp.StatusCode == http.StatusTooManyRequests {
+			// The portal asked this client to slow down: hold back every request of it,
+			// including concurrent ones, until the wait is over. The limiter does the wait.
+			c.limiter.deferUntil(time.Now().Add(delay))
+			continue
+		}
 		if err := sleep(ctx, delay); err != nil {
 			return nil, err
 		}
@@ -176,38 +184,53 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 }
 
 func (c *Client) canRetry(req *http.Request) bool {
-	return req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
+	idempotent := req.Header.Get("Idempotency-Key") != ""
+	switch req.Method {
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions:
+		idempotent = true
+	}
+	rewindable := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
+	return idempotent && rewindable
 }
 
-// retryDelay prefers the server's Retry-After (capped) and otherwise uses exponential
-// backoff with equal jitter: half of the step is fixed, the other half random.
+// retryDelay uses exponential backoff with equal jitter (half of the step fixed, the other
+// half random). A valid Retry-After, capped at maxRetryAfter, lengthens it but never
+// shortens it, so "Retry-After: 0" or a past date does not cause a retry storm.
 func (c *Client) retryDelay(attempt int, resp *http.Response) time.Duration {
-	if resp != nil {
-		if d, ok := parseRetryAfter(resp.Header.Get("Retry-After")); ok {
-			return min(d, c.maxRetryAfter)
-		}
-	}
 	step := c.backoffBase << (attempt - 1)
 	if step <= 0 || step > maxBackoff {
 		step = maxBackoff
 	}
 	half := step / 2
-	return half + rand.N(half+1)
+	backoff := half + rand.N(half+1)
+
+	if resp != nil {
+		if d, ok := parseRetryAfter(resp.Header.Get("Retry-After"), c.maxRetryAfter); ok {
+			return max(d, backoff)
+		}
+	}
+	return backoff
 }
 
-func parseRetryAfter(v string) (time.Duration, bool) {
+// parseRetryAfter reads delay-seconds or an HTTP-date, capped at limit. Negative or
+// malformed values report ok=false.
+func parseRetryAfter(v string, limit time.Duration) (time.Duration, bool) {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return 0, false
 	}
-	if secs, err := strconv.Atoi(v); err == nil {
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
 		if secs < 0 {
 			return 0, false
 		}
-		return time.Duration(secs) * time.Second, true
+		// Compare before multiplying so huge values cannot overflow.
+		if secs > int64(limit/time.Second) {
+			return limit, true
+		}
+		return min(time.Duration(secs)*time.Second, limit), true
 	}
 	if t, err := http.ParseTime(v); err == nil {
-		return max(time.Until(t), 0), true
+		return min(max(time.Until(t), 0), limit), true
 	}
 	return 0, false
 }
@@ -256,10 +279,16 @@ type limiter struct {
 	next  time.Time
 }
 
-func (l *limiter) wait(ctx context.Context) error {
-	if l.delay <= 0 {
-		return ctx.Err()
+// deferUntil makes no slot start before t.
+func (l *limiter) deferUntil(t time.Time) {
+	l.mu.Lock()
+	if t.After(l.next) {
+		l.next = t
 	}
+	l.mu.Unlock()
+}
+
+func (l *limiter) wait(ctx context.Context) error {
 	l.mu.Lock()
 	now := time.Now()
 	slot := l.next

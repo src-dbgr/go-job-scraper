@@ -23,6 +23,9 @@ type ScraperConfig struct {
 	PageSize     int    `mapstructure:"page_size"` // search hits per page
 	// RequestDelay is the minimum gap between two HTTP requests of this scraper; 0 = none.
 	RequestDelay time.Duration `mapstructure:"request_delay"`
+	// MaxConsecutiveFailures stops a run after this many failed search/detail fetches in
+	// a row (portal down or blocking us); 0 = scraper default.
+	MaxConsecutiveFailures int `mapstructure:"max_consecutive_failures"`
 }
 
 // HTTPClientConfig configures the outbound HTTP client shared by all scrapers
@@ -139,17 +142,11 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("prometheus.port must be between 0 and 65535, got %d", config.Prometheus.Port)
 	}
 
-	config.HTTPClient = HTTPClientConfig{
-		Timeout:       v.GetDuration("http_client.timeout"),
-		UserAgent:     v.GetString("http_client.user_agent"),
-		MaxAttempts:   v.GetInt("http_client.max_attempts"),
-		BackoffBase:   v.GetDuration("http_client.backoff_base"),
-		MaxRetryAfter: v.GetDuration("http_client.max_retry_after"),
+	hc, err := loadHTTPClient(v)
+	if err != nil {
+		return nil, err
 	}
-	if config.HTTPClient.Timeout < 0 || config.HTTPClient.MaxAttempts < 0 ||
-		config.HTTPClient.BackoffBase < 0 || config.HTTPClient.MaxRetryAfter < 0 {
-		return nil, fmt.Errorf("http_client values must not be negative: %+v", config.HTTPClient)
-	}
+	config.HTTPClient = hc
 
 	config.Scrapers = make(map[string]*ScraperConfig)
 	for name := range v.GetStringMap("scrapers") {
@@ -174,8 +171,14 @@ func loadScraper(v *viper.Viper, name string) (*ScraperConfig, error) {
 		MaxPages:     v.GetInt(key("max_pages")),
 		Query:        v.GetString(key("query")),
 		PageSize:     v.GetInt(key("page_size")),
-		RequestDelay: v.GetDuration(key("request_delay")),
+
+		MaxConsecutiveFailures: v.GetInt(key("max_consecutive_failures")),
 	}
+	delay, err := durationKey(v, key("request_delay"), 10*time.Millisecond, true)
+	if err != nil {
+		return nil, err
+	}
+	cfg.RequestDelay = delay
 
 	if cfg.BaseURL == "" {
 		return nil, &RequiredConfigError{Field: key("base_url")}
@@ -195,11 +198,59 @@ func loadScraper(v *viper.Viper, name string) (*ScraperConfig, error) {
 	if cfg.PageSize < 0 {
 		return nil, fmt.Errorf("%s must not be negative", key("page_size"))
 	}
-	if cfg.RequestDelay < 0 {
-		return nil, fmt.Errorf("%s must not be negative", key("request_delay"))
+	if cfg.MaxConsecutiveFailures < 0 {
+		return nil, fmt.Errorf("%s must not be negative", key("max_consecutive_failures"))
 	}
 
 	return cfg, nil
+}
+
+// loadHTTPClient reads http_client.*. An unset key stays 0 and falls back to the httpx
+// default; a set key must be valid.
+func loadHTTPClient(v *viper.Viper) (HTTPClientConfig, error) {
+	hc := HTTPClientConfig{
+		UserAgent:   v.GetString("http_client.user_agent"),
+		MaxAttempts: v.GetInt("http_client.max_attempts"),
+	}
+	var err error
+	if hc.Timeout, err = durationKey(v, "http_client.timeout", time.Second, false); err != nil {
+		return hc, err
+	}
+	if hc.BackoffBase, err = durationKey(v, "http_client.backoff_base", 10*time.Millisecond, false); err != nil {
+		return hc, err
+	}
+	if hc.MaxRetryAfter, err = durationKey(v, "http_client.max_retry_after", time.Second, false); err != nil {
+		return hc, err
+	}
+	if v.IsSet("http_client.max_attempts") && (hc.MaxAttempts < 1 || hc.MaxAttempts > 10) {
+		return hc, fmt.Errorf("http_client.max_attempts must be between 1 and 10, got %q",
+			v.GetString("http_client.max_attempts"))
+	}
+	return hc, nil
+}
+
+// durationKey parses a duration strictly with time.ParseDuration: a bare number such as
+// "20" is an error (viper would read it as 20ns), as is any unparsable value. An unset or
+// empty key yields 0. A set value must be >= minimum; allowZero also accepts exactly 0.
+func durationKey(v *viper.Viper, key string, minimum time.Duration, allowZero bool) (time.Duration, error) {
+	raw := strings.TrimSpace(v.GetString(key))
+	if raw == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s: invalid duration %q (use a unit, e.g. 500ms or 20s): %w", key, raw, err)
+	}
+	if allowZero && d == 0 {
+		return 0, nil
+	}
+	if d < minimum {
+		if allowZero {
+			return 0, fmt.Errorf("%s must be 0 or at least %v, got %v", key, minimum, d)
+		}
+		return 0, fmt.Errorf("%s must be at least %v, got %v", key, minimum, d)
+	}
+	return d, nil
 }
 
 // RequiredConfigError repräsentiert einen fehlenden Required Config Wert

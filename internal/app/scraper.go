@@ -55,6 +55,8 @@ func buildJobCloudScraper(
 		DisplayName: displayName,
 		JobFetcher:  fetcher,
 		Client:      client,
+
+		MaxConsecutiveFailures: scraperCfg.MaxConsecutiveFailures,
 	}
 
 	baseScraper := jobsch.NewJobsChScraper(jobsChConfig)
