@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"job-scraper/internal/app"
 	"job-scraper/internal/apperrors"
 	"os"
@@ -17,15 +19,11 @@ func main() {
 }
 
 func run() int {
-	// Only try to load .env file if we're not in a container
+	// Containers get their settings as real environment variables, not from a .env file.
 	if os.Getenv("JOBSCRAPER_IN_CONTAINER") != "true" {
-		if err := godotenv.Load(); err != nil {
+		if err := loadDotEnv(".env"); err != nil {
 			log.Warn().Err(err).Msg("Error loading .env file")
 		}
-	}
-
-	if err := godotenv.Load(); err != nil {
-		log.Warn().Err(err).Msg("Error loading .env file")
 	}
 
 	// App-wide base context: cancelled on SIGINT/SIGTERM and passed to every scrape run.
@@ -64,4 +62,16 @@ func run() int {
 		exitCode = 1
 	}
 	return exitCode
+}
+
+// loadDotEnv loads path into the environment (variables already set win). A missing
+// file is normal (containers, CI, settings from the shell) and only logged at debug
+// level; any other error, e.g. a syntax error in the file, is returned.
+func loadDotEnv(path string) error {
+	err := godotenv.Load(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		log.Debug().Str("path", path).Msg("No .env file, using the environment only")
+		return nil
+	}
+	return err
 }
