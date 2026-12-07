@@ -158,7 +158,7 @@ startup with a message naming the key.
 | `scrape_run_timeout` | `SCRAPE_RUN_TIMEOUT` | `2h` | **Required.** Deadline of every run; a hanging run is cancelled and frees its scraper |
 | `scrape_failure_threshold` | `SCRAPE_FAILURE_THRESHOLD` | `0.2` | Share (0..1) of failed relevant jobs above which a run ends as `CompletedWithErrors` (or `Failed` if nothing was saved) |
 | `scrape_failure_min_jobs` | `SCRAPE_FAILURE_MIN_JOBS` | `5` | Relevant jobs (>= 1) from which on the share is judged; below, any failure means `CompletedWithErrors` |
-| `listing_stale_after` | `LISTING_STALE_AFTER` | `7d` | A job no scrape run has found for this long counts as no longer listed (`/jobs?active=`, `/stats/listing-duration`); whole days (`7d`) or a duration with unit (`36h`), at least `1h`. See [Listing lifecycle](#listing-lifecycle-firstseen-lastseen) |
+| `listing_stale_after` | `LISTING_STALE_AFTER` | `7d` | A job no scrape run has found for this long counts as no longer listed (`/jobs?active=`, `/stats/active-jobs`, `/stats/listing-duration`); whole days (`7d`) or a duration with unit (`36h`), at least `1h`. See [Listing lifecycle](#listing-lifecycle-firstseen-lastseen) |
 | `listing_safe_page_margin` | `LISTING_SAFE_PAGE_MARGIN` | `1` | A job not seen for `listing_stale_after` only counts as delisted if it was last seen on a page `<= default_pages − 1 − margin` of its scraper; otherwise it is "uncertain" (0..100) |
 | `scrapers.<name>.base_url` | `SCRAPERS_JOBSCH_BASE_URL`, `SCRAPERS_JOBUP_BASE_URL` | `https://www.jobs.ch/api/v1`, `https://www.jobup.ch/api/v1` | JobCloud API base URL; a scraper without config section is disabled |
 | `scrapers.<name>.api_key` | `SCRAPERS_<NAME>_API_KEY` | unset | Optional; the API needs none today |
@@ -452,6 +452,7 @@ keeps its paths in line with the registered routes.
 | GET | `/api/v1/stats/location-count` | `q` 1..10 times, 1..100 chars | `{"count": n}` of jobs whose location contains any `q` |
 | GET | `/api/v1/stats/new-postings-per-day` | | Jobs per calendar day (Europe/Zurich) of `firstSeen` (first found by a scrape run) |
 | GET | `/api/v1/stats/listing-duration` | `window` (`180d`): jobs last seen within it | Median, p75, p90 of the days safely delisted jobs were listed (`lastSeen - firstSeen`), overall and per category; counts of `uncertain`, `seenOnce`, `leftCensored` |
+| GET | `/api/v1/stats/active-jobs` | | Number of jobs `active`, `delisted`, `uncertain` and `unknown` (no `lastSeen`), with the rules of `/jobs?active=`; plus `staleAfterDays` |
 | GET | `/api/v1/stats/salary-bands` | optional `category`, `experienceMin` (0..50), `location` (1..10 times, literal) | p25, median, p75 of the yearly CHF salary midpoint (ranges per year or month), overall and per category; groups below 5 jobs or 3 companies without percentiles or left out |
 | GET | `/api/v1/stats/salary-coverage` | | Jobs with a structured salary, with a salary text and with an hourly/daily rate, overall, per category and per month |
 | GET | `/api/v1/stats/dev/role-mix` | | Dev/Architect role mix |
@@ -605,6 +606,8 @@ sets:
 
 Jobs seen within `listing_stale_after` are listed (`active=true`). Jobs without
 `lastSeen` (old jobs never found again since `backfill-seen`) are in none of the sets.
+`/stats/active-jobs` counts the jobs of each set (and those without `lastSeen` as
+`unknown`) with the same filters as `/jobs?active=`.
 Nothing of this is stored: it is derived at query time, so a job that shows up again is
 listed again and a changed setting applies at once. `isActive` stays what the LLM read
 from the ad. This remains a heuristic: a job that drops off the portal's ranking (not

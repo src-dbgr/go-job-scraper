@@ -107,6 +107,9 @@ Read these before you update an existing installation.
   `GET /api/v1/stats/listing-duration?window=180d` (median, p75, p90 of the listing
   duration of safely delisted jobs from 0.1-day histograms, overall and per category;
   uncertain, seen-once and left-censored jobs only counted).
+- `GET /api/v1/stats/active-jobs`: number of jobs `active`, `delisted`, `uncertain` and
+  `unknown` (no `lastSeen`) plus `staleAfterDays`, counted in one aggregation with the
+  filters of `GET /api/v1/jobs?active=`.
 - Command `job-scraper backfill-seen [--dry-run] [--limit N]`: fills `firstSeen` and
   `source` of jobs stored before they existed (ObjectID time, base URL; `lastSeen` stays
   unknown); no LLM, idempotent. `reprocess` never writes the lifecycle fields.

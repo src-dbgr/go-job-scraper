@@ -69,3 +69,25 @@ func TestListingFilter(t *testing.T) {
 		t.Errorf("safeExpr = %v, want false", got)
 	}
 }
+
+// GET /stats/active-jobs counts with exactly the filters of GET /jobs?active=.
+func TestActiveJobsPipelineUsesListingFilters(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	s := NewListingStatsService(nil, testListing)
+	p := s.activeJobsPipeline(now)
+	facet, _ := p[0][0].Value.(bson.D)
+	match := map[string]interface{}{}
+	for _, e := range facet {
+		stages, _ := e.Value.(bson.A)
+		first, _ := stages[0].(bson.D)
+		match[e.Key] = first[0].Value
+	}
+	for key, status := range map[string]ListingStatus{"active": ListingActive, "delisted": ListingDelisted, "uncertain": ListingUncertain} {
+		if want := s.ListingFilter(status, now); !reflect.DeepEqual(match[key], want) {
+			t.Errorf("%s: $match = %v, want ListingFilter %v", key, match[key], want)
+		}
+	}
+	if !reflect.DeepEqual(match["unknown"], unknownListingFilter()) || len(facet) != 4 {
+		t.Errorf("facet = %v", facet)
+	}
+}

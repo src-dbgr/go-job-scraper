@@ -2,8 +2,10 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"go.mongodb.org/mongo-driver/bson"
@@ -90,5 +92,37 @@ func TestNewPostingsPerDayEndpoint(t *testing.T) {
 	rec = getRequest(t, &fakeStorage{}, "/api/v1/stats/new-postings-per-day")
 	if body := rec.Body.String(); body != "[]\n" {
 		t.Errorf("empty body = %q, want []", body)
+	}
+}
+
+func TestActiveJobsEndpoint(t *testing.T) {
+	st := &fakeStorage{aggResult: []bson.M{{
+		"active":    bson.A{bson.M{"n": int32(412)}},
+		"delisted":  bson.A{bson.M{"n": int32(1290)}},
+		"uncertain": bson.A{bson.M{"n": int32(57)}},
+		"unknown":   bson.A{bson.M{"n": int32(3)}},
+	}}}
+	rec := getRequest(t, st, "/api/v1/stats/active-jobs")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; body: %s", rec.Code, rec.Body.String())
+	}
+	want := `{"active":412,"delisted":1290,"uncertain":57,"unknown":3,"staleAfterDays":7}` + "\n"
+	if body := rec.Body.String(); body != want {
+		t.Errorf("body = %s, want %s", body, want)
+	}
+	if len(st.pipelines) != 1 {
+		t.Fatalf("pipelines = %d, want 1", len(st.pipelines))
+	}
+
+	// No jobs: all counts 0.
+	rec = getRequest(t, &fakeStorage{}, "/api/v1/stats/active-jobs")
+	want = `{"active":0,"delisted":0,"uncertain":0,"unknown":0,"staleAfterDays":7}` + "\n"
+	if rec.Code != http.StatusOK || rec.Body.String() != want {
+		t.Errorf("empty: %d %s, want %s", rec.Code, rec.Body.String(), want)
+	}
+
+	rec = getRequest(t, &fakeStorage{aggErr: errors.New("mongo down")}, "/api/v1/stats/active-jobs")
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "mongo down") {
+		t.Errorf("storage error: %d %s, want 500 without details", rec.Code, rec.Body.String())
 	}
 }

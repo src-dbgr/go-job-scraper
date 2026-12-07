@@ -64,3 +64,15 @@ func (a *API) getListingDuration(w http.ResponseWriter, r *http.Request) {
 	}
 	respondJSON(w, result)
 }
+
+// getActiveJobs counts the jobs per listing state (active, delisted, uncertain, unknown)
+// with the rules of GET /jobs?active=.
+func (a *API) getActiveJobs(w http.ResponseWriter, r *http.Request) {
+	result, err := a.listing.GetActiveJobCounts(r.Context(), a.now())
+	if err != nil {
+		log.Error().Err(err).Msg("Failed to count active jobs")
+		respondError(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+	respondJSON(w, result)
+}

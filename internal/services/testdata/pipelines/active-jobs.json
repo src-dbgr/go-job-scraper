@@ -1,0 +1,129 @@
+{
+  "pipelines": [
+    {
+      "pipeline": [
+        {
+          "$facet": {
+            "active": [
+              {
+                "$match": {
+                  "lastSeen": {
+                    "$gte": {
+                      "$date": {
+                        "$numberLong": "1796040000000"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "$count": "n"
+              }
+            ],
+            "delisted": [
+              {
+                "$match": {
+                  "lastSeen": {
+                    "$lt": {
+                      "$date": {
+                        "$numberLong": "1796040000000"
+                      }
+                    }
+                  },
+                  "$or": [
+                    {
+                      "source": "jobsch",
+                      "lastSeenPage": {
+                        "$gte": {
+                          "$numberInt": "1"
+                        },
+                        "$lte": {
+                          "$numberInt": "3"
+                        }
+                      }
+                    },
+                    {
+                      "source": "jobup",
+                      "lastSeenPage": {
+                        "$gte": {
+                          "$numberInt": "1"
+                        },
+                        "$lte": {
+                          "$numberInt": "3"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "$count": "n"
+              }
+            ],
+            "uncertain": [
+              {
+                "$match": {
+                  "lastSeen": {
+                    "$lt": {
+                      "$date": {
+                        "$numberLong": "1796040000000"
+                      }
+                    }
+                  },
+                  "$nor": [
+                    {
+                      "source": "jobsch",
+                      "lastSeenPage": {
+                        "$gte": {
+                          "$numberInt": "1"
+                        },
+                        "$lte": {
+                          "$numberInt": "3"
+                        }
+                      }
+                    },
+                    {
+                      "source": "jobup",
+                      "lastSeenPage": {
+                        "$gte": {
+                          "$numberInt": "1"
+                        },
+                        "$lte": {
+                          "$numberInt": "3"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "$count": "n"
+              }
+            ],
+            "unknown": [
+              {
+                "$match": {
+                  "lastSeen": {
+                    "$not": {
+                      "$type": "date"
+                    }
+                  }
+                }
+              },
+              {
+                "$count": "n"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "result": {
+    "active": 412,
+    "delisted": 1290,
+    "uncertain": 57,
+    "unknown": 0,
+    "staleAfterDays": 7
+  }
+}

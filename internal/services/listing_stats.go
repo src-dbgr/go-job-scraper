@@ -132,6 +132,55 @@ func (s *ListingStatsService) ListingFilter(status ListingStatus, now time.Time)
 	return filter
 }
 
+// unknownListingFilter is the query filter of the jobs without lastSeen (stored before
+// it existed, or never found again since): they are in none of the listing states.
+func unknownListingFilter() bson.D {
+	return bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$not", Value: bson.D{{Key: "$type", Value: "date"}}}}}}
+}
+
+// ActiveJobCounts is the result of GET /stats/active-jobs: the number of jobs per
+// listing state at the time of the request. The four counts add up to all jobs.
+type ActiveJobCounts struct {
+	Active    int `json:"active"`    // still listed (GET /jobs?active=true)
+	Delisted  int `json:"delisted"`  // safely delisted (active=false)
+	Uncertain int `json:"uncertain"` // not seen lately, maybe beyond the scraped pages (active=uncertain)
+	Unknown   int `json:"unknown"`   // without lastSeen
+	// StaleAfterDays is listing_stale_after in days.
+	StaleAfterDays float64 `json:"staleAfterDays"`
+}
+
+// activeJobsPipeline counts the jobs of every listing state at now in one aggregation,
+// with the same filters as GET /jobs?active= (ListingFilter).
+func (s *ListingStatsService) activeJobsPipeline(now time.Time) mongo.Pipeline {
+	count := func(filter bson.D) bson.A {
+		return bson.A{bson.D{{Key: "$match", Value: filter}}, bson.D{{Key: "$count", Value: "n"}}}
+	}
+	return mongo.Pipeline{{{Key: "$facet", Value: bson.D{
+		{Key: "active", Value: count(s.ListingFilter(ListingActive, now))},
+		{Key: "delisted", Value: count(s.ListingFilter(ListingDelisted, now))},
+		{Key: "uncertain", Value: count(s.ListingFilter(ListingUncertain, now))},
+		{Key: "unknown", Value: count(unknownListingFilter())},
+	}}}}
+}
+
+// GetActiveJobCounts counts the jobs that are listed, safely delisted, uncertain or
+// without lastSeen at now (see ListingStatsService).
+func (s *ListingStatsService) GetActiveJobCounts(ctx context.Context, now time.Time) (ActiveJobCounts, error) {
+	res := ActiveJobCounts{StaleAfterDays: round1(s.opts.StaleAfter.Hours() / 24)}
+	rows, err := s.aggregate(ctx, queryTimeout, s.activeJobsPipeline(now))
+	if err != nil || len(rows) == 0 {
+		return res, err
+	}
+	n := func(key string) int {
+		if r := facetRows(rows, key); len(r) > 0 {
+			return toInt(r[0]["n"])
+		}
+		return 0 // $count emits no document for 0 jobs
+	}
+	res.Active, res.Delisted, res.Uncertain, res.Unknown = n("active"), n("delisted"), n("uncertain"), n("unknown")
+	return res, nil
+}
+
 // statsTimezone is the time zone of calendar days in the listing statistics, the one
 // the processor normalises posting dates to.
 const statsTimezone = "Europe/Zurich"

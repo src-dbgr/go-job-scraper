@@ -224,6 +224,30 @@ Only the first class that applies counts (uncertain, seenOnce, leftCensored). Th
 lag by `listing_stale_after`; see README, "Listing lifecycle", for the limits of the
 classification.
 
+### `GET /api/v1/stats/active-jobs`
+
+The number of jobs per listing state now, with the same filters as the `active`
+parameter of `GET /api/v1/jobs` (`listing_stale_after`, `listing_safe_page_margin` and
+the `default_pages` of each scraper). No parameters.
+
+```bash
+curl "http://127.0.0.1:8080/api/v1/stats/active-jobs"
+```
+
+```json
+{"active": 412, "delisted": 1290, "uncertain": 57, "unknown": 3, "staleAfterDays": 7}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `active` | still listed: `lastSeen` within `listing_stale_after` of now (`active=true`) |
+| `delisted` | safely delisted: not seen since, last seen well inside the scraped pages (`active=false`) |
+| `uncertain` | not seen since, but last seen near the end of the scraped pages or on an unknown page (`active=uncertain`) |
+| `unknown` | no `lastSeen` (stored before it existed, or never found again since `backfill-seen`); matches no `active` value |
+| `staleAfterDays` | `listing_stale_after` in days |
+
+The four counts add up to all stored jobs.
+
 ### `GET /api/v1/stats/salary-bands`
 
 Percentiles of the yearly gross salary of the jobs with a CHF salary range stated per
