@@ -379,6 +379,9 @@ Prometheus scrapes the `app` service inside the compose network (`app:2112`, see
    same folder (ignored by Git), fill it in and run
    `kubectl apply -n job-scraper -f deployments/kubernetes/secrets.yaml`.
    The pod does not start without `API_TOKEN`.
+   `CONNECTION_STRING` points at the Service `mongodb` of the single MongoDB pod
+   (`mongodb-0.mongodb:27017` is equivalent); the root credentials authenticate against the
+   `admin` database. URL-encode special characters in the password.
 
 8. **Apply the Kubernetes configurations**:
 
@@ -398,6 +401,40 @@ Prometheus scrapes the `app` service inside the compose network (`app:2112`, see
    `deployments/kubernetes/configmap.yaml` and `deployment.yaml`; they override the keys of
    `configs/config.yaml`.
 
+   MongoDB runs as a single instance (StatefulSet `mongodb` with 1 replica, no replica set,
+   data on the PVC `mongodb-data-mongodb-0`, non-root uid 999, `mongosh` ping as probe). The
+   app creates its indexes at startup, so no init script is needed.
+
+   **Upgrading from the earlier 3-replica manifest**: the old StatefulSet started three
+   independent MongoDB instances without `--replSet`, so the app may have written jobs to
+   any of them. Scaling to 1 keeps only `mongodb-0`; the PVCs `mongodb-data-mongodb-1` and
+   `mongodb-data-mongodb-2` stay, but nothing mounts them any more. Before applying, check
+   and export the data of the other pods, e.g.:
+
+   ```bash
+   for i in 1 2; do
+     kubectl exec -n job-scraper mongodb-$i -- sh -c \
+       'mongodump --quiet --archive --db jobsdb -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' \
+       > mongodb-$i.archive
+   done
+   # after the switch to 1 replica, merge into mongodb-0 (duplicates of _id or url are
+   # reported and skipped; repeat for mongodb-2.archive):
+   kubectl exec -i -n job-scraper mongodb-0 -- sh -c \
+     'mongorestore --archive -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' \
+     < mongodb-1.archive
+   ```
+
+   Delete the orphaned PVCs only after the merge
+   (`kubectl delete pvc -n job-scraper mongodb-data-mongodb-1 mongodb-data-mongodb-2`).
+   The archives contain job data; keep them out of the repository.
+
+   **Ingress (optional)**: `deployments/kubernetes/ingress.yaml` is not part of the build on
+   purpose. `API_TOKEN` protects only the POST endpoints; every GET endpoint (jobs,
+   statistics) is readable without a token, so an Ingress publishes all job data. For local
+   use the port-forwards in step 10 are enough. To expose the API anyway, set the host in
+   the file, enable an ingress controller (`minikube addons enable ingress`), add TLS and
+   apply it separately with `kubectl apply -f deployments/kubernetes/ingress.yaml`.
+
 9. **Check Pod status** (repeat until all pods are in the "Running" state):
 
    ```bash
@@ -410,8 +447,6 @@ Prometheus scrapes the `app` service inside the compose network (`app:2112`, see
    NAME                           READY   STATUS    RESTARTS   AGE
    job-scraper-59db9bd6cb-wtr2m   1/1     Running   0          43s
    mongodb-0                      1/1     Running   0          43s
-   mongodb-1                      1/1     Running   0          30s
-   mongodb-2                      1/1     Running   0          28s
    prometheus-0                   1/1     Running   0          43s
    ```
 
@@ -464,7 +499,9 @@ Prometheus scrapes the `app` service inside the compose network (`app:2112`, see
 12. **Start a scraping job**:
 
     ```bash
-    curl -X POST "http://localhost:8080/api/v1/scrape/jobsch?pages=1"
+    API_TOKEN=$(kubectl get secret app-secrets -n job-scraper -o jsonpath='{.data.API_TOKEN}' | base64 -d)
+    curl -X POST -H "Authorization: Bearer $API_TOKEN" \
+      "http://localhost:8080/api/v1/scrape/jobsch?pages=1"
     ```
 
     Expected result:
@@ -576,7 +613,7 @@ Prometheus scrapes the `app` service inside the compose network (`app:2112`, see
 
 **Note**: Before deploying, make sure to:
 - Replace the registry with your actual container registry
-- Update the host in the Ingress configuration
+- Only if you apply the optional Ingress: update its host and add TLS (see step 8)
 - Create the Secrets `app-secrets` and `mongodb-secrets` (step 7); never commit them
 - Adjust resource limits based on your needs
 
