@@ -605,7 +605,7 @@ func TestShutdownBeforeRunTimeout(t *testing.T) {
 	if err := svc.Shutdown(ctx); err != nil {
 		t.Fatalf("Shutdown: %v", err)
 	}
-	wait()
+	_, _ = wait() // the run is expected to fail; the status is checked instead
 	if s := svc.Statuses()[0]; s.Status != StatusCancelled || s.Error != "cancelled: shutdown" {
 		t.Fatalf("status = %+v, want Cancelled/cancelled: shutdown", s)
 	}
@@ -665,7 +665,7 @@ func TestPanicFailsRunAndFreesKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("key not freed after panic in StartScraping: %v", err)
 	}
-	wait()
+	_, _ = wait() // the run is expected to fail; the status is checked instead
 }
 
 // A panic while processing one job is logged; the workers and the run carry on.
