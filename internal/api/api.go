@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"sync"
 
 	"job-scraper/internal/api/middleware"
 	"job-scraper/internal/config"
@@ -24,10 +23,6 @@ type API struct {
 	processor       processor.JobProcessor
 	scraperService  *services.ScraperService
 	jobStatsService *services.JobStatisticsService
-
-	// statusMu guards statuses: the last run per scraper (running or finished).
-	statusMu sync.Mutex
-	statuses map[string]ScraperStatus
 }
 
 // Options configures the API beyond its dependencies.
@@ -57,7 +52,6 @@ func NewAPI(
 		processor:       processor,
 		scraperService:  scraperService,
 		jobStatsService: jobStatsService,
-		statuses:        make(map[string]ScraperStatus),
 	}
 	api.setupRoutes()
 	return api
@@ -66,6 +60,9 @@ func NewAPI(
 func (a *API) setupRoutes() {
 
 	a.router.Use(middleware.ErrorHandler)
+
+	// State-changing routes belong on v1Router: only there does requireToken apply.
+	// The root router carries read-only routes such as /health.
 
 	// Create a subrouter for v1
 	v1Router := a.router.PathPrefix("/api/v1").Subrouter()

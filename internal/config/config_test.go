@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // clearEnv pins every variable the tests rely on, so values from the developer's shell
@@ -11,7 +12,7 @@ import (
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{
-		"API_PORT", "API_TOKEN", "MONGODB_URI", "MONGODB_DATABASE", "PROCESSOR_TYPE", "PROMETHEUS_PORT",
+		"API_PORT", "API_TOKEN", "SCRAPE_RUN_TIMEOUT", "MONGODB_URI", "MONGODB_DATABASE", "PROCESSOR_TYPE", "PROMETHEUS_PORT",
 		"OLLAMA_MODEL", "OLLAMA_API_URL", "OLLAMA_API_KEY",
 		"SCRAPERS_JOBSCH_QUERY", "SCRAPERS_JOBSCH_PAGE_SIZE", "SCRAPERS_JOBSCH_API_KEY",
 	} {
@@ -36,6 +37,7 @@ mongodb:
   database: jobsdb
 processor:
   type: ollama
+scrape_run_timeout: 90m
 scrapers:
   jobsch:
     base_url: https://example.test/api/v1
@@ -138,6 +140,9 @@ func TestShippedConfigDefaults(t *testing.T) {
 	if cfg.API.Token != "" {
 		t.Errorf("api.token must ship empty, got a value")
 	}
+	if cfg.ScrapeRunTimeout != 2*time.Hour {
+		t.Errorf("scrape_run_timeout = %v, want 2h", cfg.ScrapeRunTimeout)
+	}
 }
 
 func TestLoadConfigAPITokenFromEnv(t *testing.T) {
@@ -147,7 +152,7 @@ func TestLoadConfigAPITokenFromEnv(t *testing.T) {
 		t.Fatalf("without API_TOKEN: token set=%v, err=%v", cfg != nil && cfg.API.Token != "", err)
 	}
 
-	t.Setenv("API_TOKEN", "env-secret")
+	t.Setenv("API_TOKEN", " env-secret\n")
 	cfg, err := LoadConfig()
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
@@ -164,5 +169,29 @@ func TestLoadConfigRejectsInvalidSchedule(t *testing.T) {
 
 	if _, err := LoadConfig(); err == nil {
 		t.Fatal("expected error for descriptor schedule")
+	}
+}
+
+func TestLoadConfigScrapeRunTimeout(t *testing.T) {
+	clearEnv(t)
+	writeConfig(t, testYAML)
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.ScrapeRunTimeout != 90*time.Minute {
+		t.Errorf("scrape_run_timeout = %v, want 90m", cfg.ScrapeRunTimeout)
+	}
+
+	t.Setenv("SCRAPE_RUN_TIMEOUT", "3h")
+	if cfg, err := LoadConfig(); err != nil || cfg.ScrapeRunTimeout != 3*time.Hour {
+		t.Errorf("env override: %v, %v", cfg, err)
+	}
+
+	for _, bad := range []string{"7200", "0s", "-5m", "two hours"} {
+		t.Setenv("SCRAPE_RUN_TIMEOUT", bad)
+		if _, err := LoadConfig(); err == nil {
+			t.Errorf("SCRAPE_RUN_TIMEOUT=%q accepted", bad)
+		}
 	}
 }
