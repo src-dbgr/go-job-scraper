@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"job-scraper/internal/metrics"
 	"job-scraper/internal/metrics/domains"
@@ -51,14 +52,14 @@ func trackConnections(storage storage.Storage) {
 }
 
 // startPrometheusServer initiates the metrics server. Port 0 picks a free port.
-func startPrometheusServer(port int) error {
+func startPrometheusServer(ctx context.Context, port int) error {
 	server, port, err := setupServer(port)
 	if err != nil {
 		return err
 	}
 
 	// Start server and verify it's running
-	if err := runServerWithVerification(server, port); err != nil {
+	if err := runServerWithVerification(ctx, server, port); err != nil {
 		return err
 	}
 
@@ -75,7 +76,8 @@ func setupServer(port int) (*http.Server, int, error) {
 	port = listener.Addr().(*net.TCPAddr).Port
 
 	server := &http.Server{
-		Handler: promhttp.Handler(),
+		Handler:           promhttp.Handler(),
+		ReadHeaderTimeout: readHeaderTimeout,
 	}
 
 	log.Info().Msgf("Starting Prometheus metrics server on port %d", port)
@@ -90,17 +92,15 @@ func setupServer(port int) (*http.Server, int, error) {
 	return server, port, nil
 }
 
-func runServerWithVerification(server *http.Server, port int) error {
+func runServerWithVerification(ctx context.Context, server *http.Server, port int) error {
 	// Give the server a moment to start
 	time.Sleep(150 * time.Millisecond)
 
 	// Verify server is responding
-	resp, err := http.Get(fmt.Sprintf("http://localhost:%d/metrics", port))
-	if err != nil {
+	if err := selfCheck(ctx, fmt.Sprintf("http://localhost:%d/metrics", port)); err != nil {
 		log.Error().Err(err).Msg("Failed to verify Prometheus metrics server")
 		return err
 	}
-	defer resp.Body.Close()
 
 	log.Info().Msgf("Started Prometheus metrics server on port %d", port)
 	return nil

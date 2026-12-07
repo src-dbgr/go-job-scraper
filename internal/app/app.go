@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"time"
@@ -80,11 +81,41 @@ func New(ctx context.Context) (*App, error) {
 		processor:      processor,
 		scraperService: scraperService,
 		api:            apiHandler,
-		server: &http.Server{
-			Addr:    fmt.Sprintf(":%d", cfg.API.Port),
-			Handler: apiHandler,
-		},
+		server:         newAPIServer(cfg.API.Port, apiHandler),
 	}, nil
+}
+
+// API server timeouts. readHeaderTimeout must stay well below serverShutdownTimeout:
+// http.Server.Shutdown waits for connections that never sent a request (StateNew) until
+// they are about 5 s old, and the header timeout is what closes them earlier.
+const (
+	readHeaderTimeout = 3 * time.Second
+	readTimeout       = 15 * time.Second
+	writeTimeout      = 60 * time.Second
+	idleTimeout       = 60 * time.Second
+)
+
+func newAPIServer(port int, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              fmt.Sprintf(":%d", port),
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+	}
+}
+
+// shutdownServer stops srv gracefully; if ctx expires first, it closes the remaining
+// connections, so that no handler keeps running into the storage shutdown.
+func shutdownServer(ctx context.Context, srv *http.Server) error {
+	err := srv.Shutdown(ctx)
+	if err != nil {
+		if closeErr := srv.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}
+	return err
 }
 
 func (a *App) Run(ctx context.Context) error {
@@ -92,7 +123,7 @@ func (a *App) Run(ctx context.Context) error {
 
 	// Start Prometheus server
 	go func() {
-		if err := startPrometheusServer(a.cfg.Prometheus.Port); err != nil {
+		if err := startPrometheusServer(ctx, a.cfg.Prometheus.Port); err != nil {
 			log.Error().Err(err).Msg("Failed to start Prometheus server")
 		}
 	}()
@@ -145,33 +176,38 @@ func (a *App) startAPIServer(ctx context.Context) error {
 	return nil
 }
 
-// checks if the API server is responding
+// verifyAPIServer checks that the API server answers on its health endpoint.
 func (a *App) verifyAPIServer(ctx context.Context) error {
 	// Give the server a moment to start
 	time.Sleep(100 * time.Millisecond)
+	return selfCheck(ctx, fmt.Sprintf("http://localhost:%d/health", a.cfg.API.Port))
+}
 
-	// Create HTTP client with timeout
-	client := &http.Client{
-		Timeout: time.Second,
-	}
+// selfCheck sends one GET to a server of this process and expects 200. It uses its own
+// transport without keep-alive: a connection pooled in http.DefaultTransport would stay
+// open (possibly never used, if another request in the process raced for the pool) and
+// delay the graceful shutdown of that server.
+func selfCheck(ctx context.Context, url string) error {
+	transport := &http.Transport{DisableKeepAlives: true}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Timeout: time.Second, Transport: transport}
 
-	// Try to connect to health endpoint
-	req, err := http.NewRequestWithContext(ctx, "GET",
-		fmt.Sprintf("http://localhost:%d/health", a.cfg.API.Port), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
+	req.Header.Set("User-Agent", "job-scraper-selfcheck")
 
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("health check failed with status: %d", resp.StatusCode)
 	}
-
 	return nil
 }
 
@@ -210,7 +246,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	return shutdown(ctx, shutdownSteps{
 		stopScheduler: a.scheduler.Stop,
 		awaitRuns:     a.scraperService.Shutdown,
-		stopServer:    a.server.Shutdown,
+		stopServer:    func(ctx context.Context) error { return shutdownServer(ctx, a.server) },
 		closeStorage:  a.storage.Close,
 	}, defaultShutdownTimeouts)
 }
