@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"job-scraper/internal/app"
+	"job-scraper/internal/maintenance"
 	"job-scraper/internal/models"
 
 	"github.com/stretchr/testify/assert"
@@ -649,6 +650,62 @@ func TestJobScraper(t *testing.T) {
 		} {
 			assert.NoError(t, getJSON(client, baseURL+"/api/v1/stats/"+path, nil), path)
 		}
+	})
+
+	t.Run("Normalize Command", func(t *testing.T) {
+		// An old job (no source data, skills as an older model wrote them) is normalized
+		// in place; the jobs stored by the scrape are normalized already.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		jobs := mc.Database("jobsdb_test").Collection("jobs")
+		res, err := jobs.InsertOne(ctx, bson.M{
+			"title":          "Legacy Engineer",
+			"company":        "Old Data AG",
+			"url":            upstream.URL + "/legacy-1",
+			"link":           "https://example.test/legacy-1",
+			"mustSkills":     []string{"golang", "Deutsch"},
+			"optionalSkills": []string{"GO", "k8s"},
+			"languages":      []string{"English"},
+			"benefits":       []string{"Gym", "gym"},
+			"jobCategories":  []string{"SOFTWARE_DEVELOPER"},
+			"employmentType": "Vollzeit",
+			"remote":         true,
+			"postingDate":    time.Date(2024, 10, 22, 0, 0, 0, 0, time.UTC),
+		})
+		require.NoError(t, err)
+		before := bson.M{}
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": res.InsertedID}).Decode(&before))
+
+		var out strings.Builder
+		require.NoError(t, app.RunNormalize(ctx, maintenance.NormalizeOptions{DryRun: true, Examples: 5}, &out))
+		t.Logf("dry run:\n%s", out.String())
+		assert.Contains(t, out.String(), "1 would change")
+		after := bson.M{}
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": res.InsertedID}).Decode(&after))
+		assert.Equal(t, before, after, "a dry run writes nothing")
+
+		out.Reset()
+		require.NoError(t, app.RunNormalize(ctx, maintenance.NormalizeOptions{}, &out))
+		assert.Contains(t, out.String(), "1 changed, 1 updated, 0 failed")
+		var got models.Job
+		require.NoError(t, jobs.FindOne(ctx, bson.M{"_id": res.InsertedID}).Decode(&got))
+		assert.Equal(t, []string{"Go"}, got.MustSkills)
+		assert.Equal(t, []string{"Kubernetes"}, got.OptionalSkills)
+		assert.ElementsMatch(t, []string{"English", "German"}, got.Languages)
+		assert.Equal(t, []string{"Gym"}, got.Benefits)
+		assert.Equal(t, "full-time", got.EmploymentType)
+		assert.Equal(t, "Legacy Engineer", got.Title)
+		assert.Equal(t, "https://example.test/legacy-1", got.Link)
+		assert.Empty(t, got.WorkModel, "workModel is not guessed")
+		assert.True(t, got.Remote)
+
+		out.Reset()
+		require.NoError(t, app.RunNormalize(ctx, maintenance.NormalizeOptions{}, &out))
+		assert.Contains(t, out.String(), "0 changed", "normalize is idempotent")
+
+		_, err = jobs.DeleteOne(ctx, bson.M{"_id": res.InsertedID})
+		require.NoError(t, err)
 	})
 
 	t.Run("API Responses", func(t *testing.T) {
