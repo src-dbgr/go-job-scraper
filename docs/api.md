@@ -27,6 +27,9 @@ behaviour behind it. All examples assume the API on `http://127.0.0.1:8080`.
   (anything but GET, HEAD and OPTIONS) needs `Authorization: Bearer <token>`, else 401.
   GET endpoints are always open. The comparison is constant-time.
 
+Job alerts (saved searches) are configured in `config.yaml` only and add no endpoint; see
+[Job alerts](../README.md#job-alerts).
+
 ## Jobs
 
 ### `GET /api/v1/jobs`
