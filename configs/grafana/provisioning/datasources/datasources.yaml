@@ -1,7 +1,7 @@
 apiVersion: 1
 
 datasources:
-  # JSON API datasources used by configs/dashboards/job_scaper_dashboard.json
+  # JSON API datasources used by configs/dashboards/job_scraper_dashboard.json
   # UIDs must match the dashboard panel references exactly (including spaces).
   - name: v1 jobs
     uid: v1-jobs
@@ -9,6 +9,14 @@ datasources:
     access: proxy
     url: http://app:8080/api/v1/jobs
     isDefault: false
+    editable: true
+
+  # Counts per location for the "Location ..." stat panels (query parameter q).
+  - name: v1 location count
+    uid: v1-location-count
+    type: marcusolsson-json-datasource
+    access: proxy
+    url: http://app:8080/api/v1/stats/location-count
     editable: true
 
   - name: v1 must skills

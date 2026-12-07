@@ -578,6 +578,10 @@ curl -i "http://localhost:8080/api/v1/jobs?limit=100&skip=200"
 
 # Get job statistics
 curl http://localhost:8080/api/v1/stats/job-categories-counts
+
+# Count jobs whose location contains any q (case-insensitive, literal; 1..10 terms)
+curl "http://localhost:8080/api/v1/stats/location-count?q=zurich&q=z%C3%BCrich"
+# -> {"count":123}
 ```
 
 ## Monitoring & Observability
@@ -678,7 +682,7 @@ The project includes a pre-configured dashboard for job scraping analytics:
 
 1. Go to Dashboards > New > Import
 2. Click "Upload JSON file"
-3. Select `configs/dashboards/job_scaper_dashboard.json`
+3. Select `configs/dashboards/job_scraper_dashboard.json`
 4. Click "Import"
 
 The dashboard includes:
