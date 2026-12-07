@@ -71,8 +71,11 @@ Read these before you update an existing installation.
   message per profile (at most `alerts.max_items`, then "and N more") to ntfy
   (`ALERTS_NTFY_TOPIC`, optional `ALERTS_NTFY_TOKEN`) and/or a JSON webhook
   (`ALERTS_WEBHOOK_URL`, optional `ALERTS_WEBHOOK_SECRET`). Off by default. Each job is
-  reported once per profile (collection `alerts_sent`, TTL 90 days); send failures are
-  retried (network, 429, 5xx), logged and counted but never fail the run. New command
+  reported at most once per profile and channel (collection `alerts_sent`, TTL 90 days;
+  nothing is delivered later); send failures are retried (webhook: network, 429, 5xx;
+  ntfy only where nothing was published: connection errors, 429, 503), logged and counted
+  but never fail the run. Redirects are not followed; channel URLs are logged without path
+  and query. Kubernetes reads the alert variables from optional keys of `app-secrets`. New command
   `job-scraper alerts test --profile NAME [--dry-run] [--days N]`; new metrics
   `jobscraper_alerts_matched_total` and `jobscraper_alerts_sent_total`.
 - Structured salary: jobs carry `salaryMin`/`salaryMax` (gross per year at 100 %),
