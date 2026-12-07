@@ -68,14 +68,15 @@ func TestProcessor_Process(t *testing.T) {
 	defer ts.Close()
 
 	// Create a Processor instance with the mock client and repository
-	processor := NewProcessor(Config{
+	// Set up expectations
+	mockRepo.On("GetPrompt", "job_extraction").Return("Test prompt %s", nil)
+
+	processor, err := NewProcessor(Config{
 		APIURL: ts.URL,
 		APIKey: "test-key",
 	}, mockRepo)
+	assert.NoError(t, err)
 	processor.client = mockClient
-
-	// Set up expectations
-	mockRepo.On("GetPrompt", "job_extraction").Return("Test prompt", nil)
 
 	// Call the Process method
 	ctx := context.Background()
