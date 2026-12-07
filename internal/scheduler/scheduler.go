@@ -52,8 +52,10 @@ func NewScheduler(
 	return s
 }
 
-// Start starts the cron scheduler and returns immediately. Scheduled runs use ctx, so
-// they are cancelled when ctx ends. Start after Stop does nothing.
+// Start starts the cron scheduler and returns immediately. Scheduled runs inherit the
+// values of ctx but not its cancellation: the ScraperService cancels them on shutdown
+// (its base context ends together with the app context), so that they always end as
+// "cancelled: shutdown". Start after Stop does nothing.
 func (s *Scheduler) Start(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -80,7 +82,9 @@ func (s *Scheduler) runScraper(ctx context.Context, scraper scraper.Scraper, scr
 		Int("pages", config.Pages).
 		Msg("Starting scheduled scraping")
 
-	result, err := s.scraperService.ExecuteScraping(ctx, scraperType, scraper, config.Pages)
+	// Without ctx's cancellation: the service's shutdown cause must win over the plain
+	// context.Canceled of the app context.
+	result, err := s.scraperService.ExecuteScraping(context.WithoutCancel(ctx), scraperType, scraper, config.Pages)
 	if errors.Is(err, services.ErrAlreadyRunning) {
 		log.Info().Str("scraper", scraperType).Msg("Scheduled scraping skipped, already running")
 		return
