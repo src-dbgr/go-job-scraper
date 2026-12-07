@@ -5,6 +5,7 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"time"
 
 	"job-scraper/internal/models"
 )
@@ -93,5 +94,63 @@ func TestNewJobsHandlerPanicDoesNotBreakTheService(t *testing.T) {
 	}
 	if err := svc.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown: %v", err)
+	}
+}
+
+// ctxEndHandler records when its context ended.
+type ctxEndHandler struct {
+	started chan struct{}
+	ended   chan time.Time
+}
+
+func (h *ctxEndHandler) NotifyNewJobs(ctx context.Context, _ string, _ []models.Job) {
+	close(h.started)
+	<-ctx.Done()
+	h.ended <- time.Now()
+}
+
+func countersWithJob() *runCounters {
+	c := &runCounters{}
+	c.savedList.add(models.Job{URL: "https://example.test/new"})
+	return c
+}
+
+func TestNewJobsGraceCountsFromShutdownStart(t *testing.T) {
+	const grace = 300 * time.Millisecond
+	h := &ctxEndHandler{started: make(chan struct{}), ended: make(chan time.Time, 1)}
+	svc := NewScraperService(context.Background(), &fakeStorage{}, newScriptedProcessor(), 0, WithNewJobsHandler(h))
+	svc.newJobsGrace = grace
+
+	shutdownAt := time.Now()
+	if err := svc.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond) // a run that ends late in the shutdown
+	svc.notifyNewJobs(context.Background(), "jobsch", countersWithJob())
+	ended := <-h.ended
+	if took := ended.Sub(shutdownAt); took > grace+150*time.Millisecond {
+		t.Errorf("handler ended %v after the shutdown began, want at most about %v", took, grace)
+	}
+}
+
+func TestNewJobsGraceEndsRunningHandler(t *testing.T) {
+	const grace = 200 * time.Millisecond
+	h := &ctxEndHandler{started: make(chan struct{}), ended: make(chan time.Time, 1)}
+	base, cancel := context.WithCancel(context.Background())
+	svc := NewScraperService(base, &fakeStorage{}, newScriptedProcessor(), 0, WithNewJobsHandler(h))
+	svc.newJobsGrace = grace
+
+	done := make(chan struct{})
+	go func() {
+		svc.notifyNewJobs(context.Background(), "jobsch", countersWithJob())
+		close(done)
+	}()
+	<-h.started
+	signalAt := time.Now()
+	cancel() // SIGTERM
+	ended := <-h.ended
+	<-done
+	if took := ended.Sub(signalAt); took < grace-50*time.Millisecond || took > grace+150*time.Millisecond {
+		t.Errorf("handler ended %v after the signal, want about %v", took, grace)
 	}
 }

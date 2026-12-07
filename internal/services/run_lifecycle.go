@@ -211,7 +211,7 @@ func (s *ScraperService) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	s.closing = true
 	s.mu.Unlock()
-	s.cancelBase(ErrShuttingDown)
+	s.stopBase()
 
 	done := make(chan struct{})
 	go func() {
