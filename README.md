@@ -157,9 +157,13 @@ Variables Explanation:
 - MONGODB_URI: MongoDB connection string
 - MONGODB_DATABASE: Database name
 - OPENAI_API_KEY: Your OpenAI API key
-- SCRAPER_JOBSCH_BASE_URL: Base URL for the jobs.ch API
-- SCRAPER_JOBSCH_API_KEY: API key for jobs.ch (if required)
+- SCRAPERS_JOBSCH_BASE_URL: Base URL for the jobs.ch API (default in `config.yaml`)
 - GRAFANA_ADMIN_PASSWORD: Password for Grafana admin user
+
+Defaults live in `configs/config.yaml`. Any key there can be overridden by an environment
+variable named after its path in upper case with dots replaced by underscores
+(`ollama.model` -> `OLLAMA_MODEL`, `scrapers.jobsch.query` -> `SCRAPERS_JOBSCH_QUERY`).
+Empty variables are ignored; `${VAR}` placeholders in the YAML are not expanded.
 
 Example
 ```bash
@@ -179,27 +183,27 @@ api:
   port: 8080  # Default port, overwritten by env var
 
 mongodb:
-  uri: ${MONGODB_URI}
-  database: ${MONGODB_DATABASE}
+  uri: mongodb://localhost:27018  # override with MONGODB_URI
+  database: jobsdb                # override with MONGODB_DATABASE
 
 scrapers:
   jobsch:
     base_url: https://www.jobs.ch/api/v1
-    api_key: ${SCRAPER_JOBSCH_API_KEY}
     default_pages: 5         # Default # of pages for the scheduler
-    max_pages: 20            # No. of jobs per page
+    max_pages: 20            # Max pages per scrape run
+    page_size: 20            # Search hits per page
+    query: software          # Search term; empty = all listed jobs
     schedule: "0 */6 * * *"  # Cron expression for every 6 hours
 
 logging:
   level: "info"
-  file: "logs/job_scraper.log"
 
 prometheus:
   port: 2112
 
 openai:
-  api_key: ${OPENAI_API_KEY}
-  api_url: ${OPENAI_API_URL}
+  api_key: ""  # set OPENAI_API_KEY
+  api_url: https://api.openai.com/v1/chat/completions
   model: gpt-4o-mini
   timeout: 300s
   temperature: 1
