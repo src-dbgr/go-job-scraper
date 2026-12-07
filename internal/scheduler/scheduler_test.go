@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -63,14 +64,17 @@ func newTestScheduler(svc *services.ScraperService, scr *blockingScraper) *Sched
 	)
 }
 
-func TestScheduledRunUsesStartContext(t *testing.T) {
-	svc := services.NewScraperService(context.Background(), fakeStorage{}, nil, 0)
+// On SIGINT/SIGTERM the app context ends; it is both the scheduler's start context and
+// the service's base context. A scheduled run then ends as cancelled by shutdown, not as
+// a plain cancellation.
+func TestScheduledRunStopsOnAppShutdown(t *testing.T) {
+	appCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := services.NewScraperService(appCtx, fakeStorage{}, nil, 0)
 	scr := &blockingScraper{started: make(chan struct{}, 1), ended: make(chan error, 1)}
 	s := newTestScheduler(svc, scr)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	s.Start(ctx) // must not block
+	s.Start(appCtx) // must not block
 	defer s.Stop()
 
 	select {
@@ -86,13 +90,52 @@ func TestScheduledRunUsesStartContext(t *testing.T) {
 			t.Fatalf("want context.Canceled in the run, got %v", err)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("scheduled run did not see the cancelled start context")
+		t.Fatal("scheduled run did not stop after the app context ended")
 	}
 
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), time.Second)
 	defer cancelShutdown()
 	if err := svc.Shutdown(shutdownCtx); err != nil {
 		t.Fatalf("Shutdown: %v", err)
+	}
+	st := svc.Statuses()
+	if len(st) != 1 || st[0].Status != services.StatusCancelled || st[0].Error != "cancelled: shutdown" {
+		t.Fatalf("statuses = %+v, want Cancelled with cancelled: shutdown", st)
+	}
+}
+
+// pageScraper returns no hits (end of results) or, if err is set, that error.
+type pageScraper struct{ err error }
+
+func (p pageScraper) Name() string                                 { return "page" }
+func (p pageScraper) Scrape(context.Context) ([]models.Job, error) { return nil, nil }
+func (p pageScraper) ScrapePage(context.Context, int, map[string]bool) ([]models.Job, int, error) {
+	return nil, 0, p.err
+}
+
+// Scheduled runs show up in the service's status like API-triggered ones.
+func TestScheduledRunStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		scr        pageScraper
+		wantStatus string
+		wantError  string
+	}{
+		{"completed", pageScraper{}, services.StatusCompleted, ""},
+		{"failed", pageScraper{err: fmt.Errorf("portal down: %w", scraper.ErrAbortRun)}, services.StatusFailed, "scrape failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := services.NewScraperService(context.Background(), fakeStorage{}, nil, 0)
+			s := NewScheduler(svc, map[string]scraper.Scraper{"page": tc.scr},
+				[]ScraperConfig{{Type: "page", Schedule: &onceSchedule{}, Pages: 2}})
+			s.runScraper(context.Background(), tc.scr, "page")
+
+			st := svc.Statuses()
+			if len(st) != 1 || st[0].Name != "page" || st[0].Status != tc.wantStatus ||
+				st[0].Error != tc.wantError || st[0].FinishedAt == nil {
+				t.Fatalf("statuses = %+v, want %s/%q", st, tc.wantStatus, tc.wantError)
+			}
+		})
 	}
 }
 
