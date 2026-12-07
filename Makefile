@@ -28,7 +28,7 @@ build:
 
 # Run only unit tests
 test-unit:
-	go test -v $(shell go list ./... | grep -v /tests/integration)
+	go test -v ./...
 
 # Run integration tests
 test-integration:
