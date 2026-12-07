@@ -134,7 +134,9 @@ func warnIfRunsMayTimeOut(cfg *config.Config, llmConfig openai.Config) {
 	if len(slow) == 0 {
 		return
 	}
-	log.Warn().
+	// Info, not Warn: with the shipped defaults (300 s timeout, one Ollama slot) the
+	// worst case always exceeds scrape_run_timeout, while real runs take ~30-45 s per job.
+	log.Info().
 		Strs("scrapers", slow).
 		Str("provider", llmConfig.Provider).
 		Dur("llm_timeout", llmConfig.Timeout).
