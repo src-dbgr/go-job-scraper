@@ -24,9 +24,11 @@ func WithNewJobsHandler(h NewJobsHandler) Option {
 }
 
 // newJobsTimeout bounds the new-jobs handler of one run (job alerts: a few HTTP
-// requests with retries). It is independent of the run's context, which has ended.
-// On shutdown the handler gets newJobsShutdownGrace more, which stays below the 15 s
-// the app waits for runs (internal/app runsShutdownTimeout).
+// requests with retries; config.AlertRunBudget). It is independent of the run's
+// context, which has ended. Once the shutdown has begun, every handler ends at the
+// latest newJobsShutdownGrace after that moment (not after the handler started), so
+// that the wait for runs, cancelled runs and handlers together stays below the 15 s the
+// app waits (internal/app runsShutdownTimeout).
 const (
 	newJobsTimeout       = 30 * time.Second
 	newJobsShutdownGrace = 10 * time.Second
@@ -54,6 +56,14 @@ func (s *savedJobs) take() []models.Job {
 	return jobs
 }
 
+// shutdownDeadline is when new-jobs handlers must end after the shutdown began.
+func (s *ScraperService) shutdownDeadline() time.Time {
+	if at := s.stoppedAt.Load(); at != nil {
+		return at.Add(s.newJobsGrace)
+	}
+	return time.Now().Add(s.newJobsGrace)
+}
+
 // notifyNewJobs calls the new-jobs handler with the jobs of run key, if any. A panic
 // in the handler is logged; it must not take the service down.
 func (s *ScraperService) notifyNewJobs(parent context.Context, key string, c *runCounters) {
@@ -64,7 +74,7 @@ func (s *ScraperService) notifyNewJobs(parent context.Context, key string, c *ru
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), newJobsTimeout)
 	defer cancel()
 	// A grace timer left over after return only cancels a finished context.
-	stop := context.AfterFunc(s.base, func() { time.AfterFunc(newJobsShutdownGrace, cancel) })
+	stop := context.AfterFunc(s.base, func() { time.AfterFunc(time.Until(s.shutdownDeadline()), cancel) })
 	defer stop()
 	defer func() {
 		if r := recover(); r != nil {
