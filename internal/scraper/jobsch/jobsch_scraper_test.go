@@ -11,6 +11,7 @@ import (
 	"job-scraper/internal/scraper"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -283,11 +284,21 @@ func TestFetchJobSetsLinkAndKeepsAPIURL(t *testing.T) {
 	assert.Equal(t, ts.URL+"/de/stellenangebote/detail/abc-1/", job.Link)
 }
 
-// countingObserver counts what a scraper reports through scraper.RunObserver.
-type countingObserver struct{ known, failed atomic.Int32 }
+// countingObserver counts what a scraper reports through scraper.RunObserver and keeps
+// the URLs of the known hits.
+type countingObserver struct {
+	known, failed atomic.Int32
+	mu            sync.Mutex
+	knownURLs     []string
+}
 
-func (o *countingObserver) KnownSkipped() { o.known.Add(1) }
-func (o *countingObserver) FetchFailed()  { o.failed.Add(1) }
+func (o *countingObserver) KnownSkipped(url string) {
+	o.known.Add(1)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.knownURLs = append(o.knownURLs, url)
+}
+func (o *countingObserver) FetchFailed() { o.failed.Add(1) }
 
 // Hits that are not returned as jobs are reported: known ones and failed detail fetches.
 func TestScrapePageReportsKnownAndFailedHits(t *testing.T) {
@@ -306,6 +317,10 @@ func TestScrapePageReportsKnownAndFailedHits(t *testing.T) {
 	}
 	if k, f := obs.known.Load(), obs.failed.Load(); k != 1 || f != 3 {
 		t.Errorf("known/failed = %d/%d, want 1/3", k, f)
+	}
+	// The known hit is reported with its detail URL, so the run can mark it as seen.
+	if want := []string{s.jobFetcher.JobURL("0")}; !slices.Equal(obs.knownURLs, want) {
+		t.Errorf("known URLs = %v, want %v", obs.knownURLs, want)
 	}
 
 	// Without an observer in the context nothing breaks.

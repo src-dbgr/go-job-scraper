@@ -7,6 +7,7 @@ import (
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
 	"job-scraper/internal/storage"
+	"time"
 
 	"github.com/rs/zerolog/log"
 	"go.mongodb.org/mongo-driver/bson"
@@ -187,6 +188,29 @@ func (c *Client) SaveJobSource(ctx context.Context, src models.JobSource) error 
 		return apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to save job source", err)
 	}
 	return nil
+}
+
+// markSeenUpdate returns filter and update of MarkJobsSeen: $max keeps lastSeen
+// monotonic (an older time never overwrites a newer one) and sets it if it is missing;
+// firstSeen is left alone.
+func markSeenUpdate(urls []string, at time.Time) (filter, update bson.D) {
+	filter = bson.D{{Key: "url", Value: bson.D{{Key: "$in", Value: urls}}}}
+	update = bson.D{{Key: "$max", Value: bson.D{{Key: "lastSeen", Value: at.UTC()}}}}
+	return filter, update
+}
+
+// MarkJobsSeen sets lastSeen of the jobs stored under urls to at (see
+// storage.SeenStore) with one UpdateMany, served by the unique url index.
+func (c *Client) MarkJobsSeen(ctx context.Context, urls []string, at time.Time) (int64, error) {
+	if len(urls) == 0 {
+		return 0, nil
+	}
+	filter, update := markSeenUpdate(urls, at)
+	res, err := c.db.Collection(jobsCollection).UpdateMany(ctx, filter, update)
+	if err != nil {
+		return 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to mark jobs as seen", err)
+	}
+	return res.MatchedCount, nil
 }
 
 // jobCountByCategoryPipeline counts jobs per category. jobCategories is an array,

@@ -195,6 +195,26 @@ type fakeUpstream struct {
 
 	portalRequests atomic.Int64 // search and detail requests
 	llmRequests    atomic.Int64
+	// detailRequests and llmJobs count the detail fetches per job ID and the LLM
+	// requests per company.
+	detailRequests map[string]int
+	llmJobs        map[string]int
+}
+
+// requestCounts returns the detail fetches of job id and the LLM requests for company.
+func (f *fakeUpstream) requestCounts(id, company string) (details, llm int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.detailRequests[id], f.llmJobs[company]
+}
+
+func (f *fakeUpstream) countRequest(m *map[string]int, key string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if *m == nil {
+		*m = map[string]int{}
+	}
+	(*m)[key]++
 }
 
 // setLLMReply makes the fake LLM answer reply for postings of company from now on, as a
@@ -250,6 +270,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 	mux.HandleFunc("/api/v1/public/search/job/", func(w http.ResponseWriter, r *http.Request) {
 		f.portalRequests.Add(1)
 		id := path.Base(r.URL.Path)
+		f.countRequest(&f.detailRequests, id)
 		for _, j := range portalJobs() {
 			if j.id == id {
 				writeJSON(w, j.detail)
@@ -280,6 +301,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 		}
 		for _, j := range portalJobs() {
 			if strings.Contains(prompt, j.company) {
+				f.countRequest(&f.llmJobs, j.company)
 				writeJSON(w, map[string]interface{}{
 					"choices": []map[string]interface{}{
 						{"message": map[string]interface{}{"content": f.llmReply(j)}},
@@ -432,6 +454,42 @@ func getJSON(client *http.Client, url string, out interface{}) error {
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+// startScrape starts a jobsch run of one page over the API.
+func startScrape(ctx context.Context, t *testing.T, client *http.Client, baseURL string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/v1/scrape/jobsch?pages=1", nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusAccepted, resp.StatusCode, "scraping request should be accepted")
+}
+
+// waitForRunEnd waits until the jobsch run started after since has ended and returns
+// its skipped_known count.
+func waitForRunEnd(t *testing.T, client *http.Client, baseURL string, since time.Time) (skippedKnown int) {
+	t.Helper()
+	eventually(t, 30*time.Second, 200*time.Millisecond, func() error {
+		var statuses []struct {
+			Name         string    `json:"name"`
+			Status       string    `json:"status"`
+			StartedAt    time.Time `json:"started_at"`
+			SkippedKnown int       `json:"skipped_known"`
+		}
+		if err := getJSON(client, baseURL+"/api/v1/scrapers/status", &statuses); err != nil {
+			return err
+		}
+		for _, st := range statuses {
+			if st.Name == "jobsch" && !st.StartedAt.Before(since.Truncate(time.Second)) && st.Status != "Running" {
+				skippedKnown = st.SkippedKnown
+				return nil
+			}
+		}
+		return fmt.Errorf("jobsch run not finished: %+v", statuses)
+	})
+	return skippedKnown
+}
+
 func validateJobProperties(t *testing.T, job models.Job) {
 	t.Helper()
 
@@ -550,6 +608,50 @@ func TestJobScraper(t *testing.T) {
 			assert.Equal(t, upstream.URL+"/de/stellenangebote/detail/"+id+"/", job.Link, "public posting link")
 		}
 		assert.Empty(t, upstream.unexpectedRequests(), "fake upstream got unexpected requests")
+	})
+
+	t.Run("Second Run Updates LastSeen", func(t *testing.T) {
+		// The jobs saved by the first run carry firstSeen = lastSeen and their scraper.
+		var first []models.Job
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/jobs", &first))
+		require.Len(t, first, len(fakeJobs))
+		firstByURL := map[string]models.Job{}
+		for _, job := range first {
+			require.NotNil(t, job.FirstSeen, "%s has no firstSeen", job.URL)
+			require.NotNil(t, job.LastSeen, "%s has no lastSeen", job.URL)
+			assert.Equal(t, *job.FirstSeen, *job.LastSeen)
+			assert.WithinDuration(t, time.Now(), *job.FirstSeen, time.Minute)
+			assert.Equal(t, "jobsch", job.Source)
+			firstByURL[job.URL] = job
+		}
+		before := map[string][2]int{}
+		for _, j := range fakeJobs {
+			d, l := upstream.requestCounts(j.id, j.company)
+			before[j.id] = [2]int{d, l}
+		}
+
+		// The search page lists the same jobs again: the known ones only get a new
+		// lastSeen, without a detail fetch or an LLM call.
+		time.Sleep(10 * time.Millisecond) // lastSeen must be measurably later
+		started := time.Now()
+		startScrape(ctx, t, client, baseURL)
+		assert.Equal(t, len(fakeJobs), waitForRunEnd(t, client, baseURL, started))
+		for _, j := range fakeJobs {
+			d, l := upstream.requestCounts(j.id, j.company)
+			assert.Equal(t, before[j.id], [2]int{d, l}, "%s: detail fetches/LLM requests changed in the second run", j.id)
+		}
+
+		var second []models.Job
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/jobs", &second))
+		require.Len(t, second, len(fakeJobs), "no job is stored twice")
+		for _, job := range second {
+			prev := firstByURL[job.URL]
+			require.NotNil(t, job.LastSeen)
+			assert.Equal(t, *prev.FirstSeen, *job.FirstSeen, "%s: firstSeen stays", job.URL)
+			assert.True(t, job.LastSeen.After(*prev.LastSeen), "%s: lastSeen %v not after %v", job.URL, job.LastSeen, prev.LastSeen)
+			assert.False(t, job.LastSeen.Before(started.Truncate(time.Millisecond)), "%s: lastSeen %v before the second run", job.URL, job.LastSeen)
+		}
+		assert.Empty(t, upstream.unexpectedRequests())
 	})
 
 	t.Run("Job Sources", func(t *testing.T) {

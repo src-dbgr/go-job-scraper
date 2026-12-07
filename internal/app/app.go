@@ -69,6 +69,9 @@ func New(ctx context.Context) (*App, error) {
 	if sources, ok := store.(storage.SourceStore); ok {
 		serviceOpts = append(serviceOpts, services.WithSourceStore(sources))
 	}
+	if seen, ok := store.(storage.SeenStore); ok {
+		serviceOpts = append(serviceOpts, services.WithSeenStore(seen))
+	}
 	if locks, ok := store.(storage.Locker); ok {
 		serviceOpts = append(serviceOpts, services.WithLocks(locks))
 	}

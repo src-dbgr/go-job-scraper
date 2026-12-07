@@ -27,9 +27,10 @@ type PaginatedScraper interface {
 // run can account for every hit it found. Implementations must be safe for concurrent
 // use.
 type RunObserver interface {
-	// KnownSkipped is called for a hit whose details were not fetched because its URL
-	// is already stored.
-	KnownSkipped()
+	// KnownSkipped is called with the detail URL of a hit whose details were not
+	// fetched because the URL is already stored. The run records that the job is still
+	// listed (lastSeen) from these calls.
+	KnownSkipped(url string)
 	// FetchFailed is called for a hit whose details could not be fetched; a fetch ended
 	// by the cancellation of the run is not reported.
 	FetchFailed()
@@ -53,5 +54,5 @@ func RunObserverFrom(ctx context.Context) RunObserver {
 
 type nopObserver struct{}
 
-func (nopObserver) KnownSkipped() {}
-func (nopObserver) FetchFailed()  {}
+func (nopObserver) KnownSkipped(string) {}
+func (nopObserver) FetchFailed()        {}

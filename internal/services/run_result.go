@@ -62,6 +62,8 @@ type runCounters struct {
 	skippedNonIT atomic.Int64 // jobs the processor skipped as not relevant
 	failed       atomic.Int64 // jobs lost to a fetch, LLM or storage error or a panic
 	panics       atomic.Int64 // jobs whose processing panicked
+
+	seen seenURLs // stored jobs found again, whose lastSeen is still to be updated
 }
 
 // count adds one job with outcome result to n and to the job results metric.
@@ -70,10 +72,12 @@ func (c *runCounters) count(n *atomic.Int64, result string) {
 	domains.ScraperJobResults.WithLabelValues(c.key, result).Inc()
 }
 
-// KnownSkipped counts a hit the scraper did not fetch because it is already stored.
-func (c *runCounters) KnownSkipped() {
+// KnownSkipped counts a hit the scraper did not fetch because it is already stored and
+// keeps its URL for the next lastSeen update.
+func (c *runCounters) KnownSkipped(url string) {
 	c.total.Add(1)
 	c.count(&c.skippedKnown, resultSkippedKnown)
+	c.seen.add(url)
 }
 
 // FetchFailed counts a hit whose details the scraper could not fetch.
