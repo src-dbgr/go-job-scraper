@@ -20,6 +20,8 @@ type Scheduler struct {
 	scrapers       map[string]scraper.Scraper
 	configs        map[string]ScraperConfig
 	cron           *cron.Cron
+	// ctx is the app-wide context handed to Start; scheduled runs derive from it.
+	ctx context.Context
 }
 
 func NewScheduler(
@@ -38,18 +40,23 @@ func NewScheduler(
 		s.configs[config.Type] = config
 		scraper := scrapers[config.Type]
 		s.cron.Schedule(config.Schedule, cron.FuncJob(func() {
-			s.runScraper(context.Background(), scraper, config.Type)
+			s.runScraper(s.ctx, scraper, config.Type)
 		}))
 	}
 
 	return s
 }
 
+// Start runs the cron scheduler until ctx is cancelled. Scheduled runs use ctx, so they
+// are cancelled on shutdown as well.
 func (s *Scheduler) Start(ctx context.Context) {
+	s.ctx = ctx // set before cron.Start, so job goroutines see it
 	s.cron.Start()
 	<-ctx.Done()
 }
 
+// Stop prevents new scheduled runs. Running ones are cancelled and awaited by the
+// ScraperService.
 func (s *Scheduler) Stop() {
 	s.cron.Stop()
 }

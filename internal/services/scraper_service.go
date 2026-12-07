@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"job-scraper/internal/models"
 	"job-scraper/internal/processor"
 	"job-scraper/internal/scraper"
@@ -14,11 +15,22 @@ import (
 
 const defaultProcessWorkers = 3
 
+// ErrShuttingDown is returned by ExecuteScraping once Shutdown has been called.
+var ErrShuttingDown = errors.New("scraper service is shutting down")
+
 // ScraperService kapselt die Scraping-Logik
 type ScraperService struct {
 	storage   storage.Storage
 	processor processor.JobProcessor
 	workers   int
+
+	// base is the app-wide context; every run is cancelled when it ends or Shutdown is called.
+	base       context.Context
+	cancelBase context.CancelFunc
+
+	mu      sync.Mutex
+	closing bool
+	runs    sync.WaitGroup
 }
 
 // ScrapingResult repräsentiert das Ergebnis eines Scraping-Durchlaufs
@@ -29,11 +41,55 @@ type ScrapingResult struct {
 	Error         error
 }
 
-func NewScraperService(storage storage.Storage, processor processor.JobProcessor) *ScraperService {
+// NewScraperService creates the service. ctx is the app-wide base context: when it is
+// cancelled (SIGINT/SIGTERM), all running scrapes are cancelled too.
+func NewScraperService(ctx context.Context, storage storage.Storage, processor processor.JobProcessor) *ScraperService {
+	base, cancel := context.WithCancel(ctx)
 	return &ScraperService{
-		storage:   storage,
-		processor: processor,
-		workers:   defaultProcessWorkers,
+		storage:    storage,
+		processor:  processor,
+		workers:    defaultProcessWorkers,
+		base:       base,
+		cancelBase: cancel,
+	}
+}
+
+// beginRun registers a run and returns its context, which ends when ctx or the base
+// context ends. The returned func must be called when the run is over.
+func (s *ScraperService) beginRun(ctx context.Context) (context.Context, func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing {
+		return nil, nil, ErrShuttingDown
+	}
+	s.runs.Add(1)
+	runCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.base, cancel)
+	return runCtx, func() {
+		stop()
+		cancel()
+		s.runs.Done()
+	}, nil
+}
+
+// Shutdown stops accepting new runs, cancels the running ones and waits until they have
+// returned or ctx ends. It returns ctx.Err() if the runs did not finish in time.
+func (s *ScraperService) Shutdown(ctx context.Context) error {
+	s.mu.Lock()
+	s.closing = true
+	s.mu.Unlock()
+	s.cancelBase()
+
+	done := make(chan struct{})
+	go func() {
+		s.runs.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -44,8 +100,18 @@ type pageScraper interface {
 }
 
 // ExecuteScraping führt den Scraping-Workflow aus (page-by-page, skip known, parallel LLM).
+// The run ends early when ctx or the service's base context is cancelled; after Shutdown
+// it returns ErrShuttingDown without doing any work.
 func (s *ScraperService) ExecuteScraping(ctx context.Context, scr scraper.Scraper, pages int) (*ScrapingResult, error) {
 	result := &ScrapingResult{Status: "Running"}
+
+	ctx, endRun, err := s.beginRun(ctx)
+	if err != nil {
+		result.Status = "Failed"
+		result.Error = err
+		return result, err
+	}
+	defer endRun()
 
 	existingURLs, err := s.storage.GetExistingURLs(ctx)
 	if err != nil {
@@ -89,16 +155,18 @@ func (s *ScraperService) ExecuteScraping(ctx context.Context, scr scraper.Scrape
 			}()
 		}
 
+		cancelled := func() (*ScrapingResult, error) {
+			close(jobsCh)
+			wg.Wait()
+			result.Status = "Cancelled"
+			result.TotalJobs = int(atomic.LoadInt64(&totalAtomic))
+			result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
+			return result, ctx.Err()
+		}
+
 		for page := 1; page <= pages; page++ {
-			select {
-			case <-ctx.Done():
-				close(jobsCh)
-				wg.Wait()
-				result.Status = "Cancelled"
-				result.TotalJobs = int(totalAtomic)
-				result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
-				return result, ctx.Err()
-			default:
+			if ctx.Err() != nil {
+				return cancelled()
 			}
 
 			mu.Lock()
@@ -119,13 +187,18 @@ func (s *ScraperService) ExecuteScraping(ctx context.Context, scr scraper.Scrape
 			}
 			atomic.AddInt64(&totalAtomic, int64(len(pageJobs)))
 			for _, job := range pageJobs {
-				jobsCh <- job
+				// Workers stop on cancel, so a plain send could block forever.
+				select {
+				case jobsCh <- job:
+				case <-ctx.Done():
+					return cancelled()
+				}
 			}
 		}
 
 		close(jobsCh)
 		wg.Wait()
-		result.TotalJobs = int(totalAtomic)
+		result.TotalJobs = int(atomic.LoadInt64(&totalAtomic))
 		result.ProcessedJobs = int(atomic.LoadInt64(&processedAtomic))
 		result.Status = "Completed"
 		return result, nil
