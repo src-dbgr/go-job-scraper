@@ -78,9 +78,10 @@ Read these before you update an existing installation.
   `mongodump` before either command; with Ollama, reprocess takes about jobs × 30 s. See
   README, "Reworking stored jobs". Without a command the binary starts the server as
   before; an unknown command exits with 2.
-- While `reprocess` runs it holds a maintenance lock (collection `locks`, TTL index):
-  scheduled scrapes are skipped and `POST /api/v1/scrape/{scraper}` returns 409 until it
-  ends; the lock of a crashed process expires after 2 minutes.
+- Scrapes and `reprocess` exclude each other through leases in the new collection
+  `locks` (TTL index): while `reprocess` runs, scheduled scrapes are skipped and
+  `POST /api/v1/scrape/{scraper}` returns 409; while a scrape runs, `reprocess` refuses to
+  start. A lease of a crashed process expires after 2 minutes.
 - `ollama.keep_alive` (default `30m`, env `JOBSCRAPER_OLLAMA_KEEP_ALIVE`) keeps the model
   loaded between jobs; reasoning is disabled via `reasoning_effort: "none"`.
 - `ollama.concurrency` / `openai.concurrency`: a limit of LLM requests in flight, shared by

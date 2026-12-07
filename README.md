@@ -419,7 +419,7 @@ docker compose exec -T mongodb mongodump --db jobsdb --archive > backups/jobsdb-
 | Command | What it does |
 |---------|--------------|
 | `job-scraper normalize [--dry-run] [--limit N]` | applies the current normalization rules to every stored job and writes back only what changes in `mustSkills`, `optionalSkills`, `languages`, `benefits`, `jobCategories`, `employmentType` (`workModel`/`remote` are not guessed). Needs no source data, so it also cleans up old jobs; idempotent. A job changed by someone else meanwhile is skipped ("changed concurrently"). `--dry-run` counts the changes and shows examples. Needs no LLM and no lock. |
-| `job-scraper reprocess [--dry-run \| --preview] [--allow-empty] [--limit N] [--since DATE] [--scraper NAME]` | runs the stored source data through the configured LLM again and writes the fields the processor derives (title, description, company, location, dates, skills, categories, languages, benefits, salary, experience, education, company size, work culture, work model, remote, employment type, `isActive`, `sourceTitle`) where they changed. `_id`, `url`, `link` and any other field stay. An empty result (empty text, 0, empty list, no date) does not replace a stored value unless `--allow-empty`. `--limit` takes the newest source data first, `--since` (`YYYY-MM-DD` UTC or RFC 3339) filters on `fetchedAt`, `--scraper` on the scraper key (`jobsch`, `jobup`). Jobs the LLM now marks as not relevant and failed jobs stay unchanged. `--dry-run` only counts the selected jobs (no LLM); `--preview` calls the LLM for 5 jobs (or `--limit`) and prints the changes per job without writing. |
+| `job-scraper reprocess [--dry-run \| --preview] [--allow-empty] [--limit N] [--since DATE] [--scraper NAME]` | runs the stored source data through the configured LLM again and writes the fields the processor derives (title, description, company, location, dates, skills, categories, languages, benefits, salary, experience, education, company size, work culture, work model, remote, employment type, `isActive`, `sourceTitle`) where they changed. `_id`, `url`, `link` and any other field stay. An empty result (empty text, 0, empty list, no date) does not replace a stored value, `isActive` is only written if the source data states `is_active` and `remote` only with a work model, unless `--allow-empty`. `--limit` takes the newest source data first, `--since` (`YYYY-MM-DD` UTC or RFC 3339) filters on `fetchedAt`, `--scraper` on the scraper key (`jobsch`, `jobup`). Jobs the LLM now marks as not relevant and failed jobs stay unchanged. `--dry-run` only counts the selected jobs (no LLM); `--preview` calls the LLM for 5 jobs (or `--limit`) and prints the changes per job without writing. |
 
 ```bash
 go run ./cmd/scraper normalize --dry-run                  # local
@@ -429,17 +429,27 @@ docker compose exec app /app/job-scraper normalize        # in the running conta
 docker compose exec app /app/job-scraper reprocess --scraper jobsch --limit 100
 ```
 
-**Load and the maintenance lock.** `reprocess` loads the local LLM as hard as a large
-scrape: with Ollama it takes about jobs × 30 s (1000 jobs ≈ 8 h at
-`ollama.concurrency: 1`). While it runs (also `--preview`, not `--dry-run`) it holds a lock
-in the collection `locks` (`_id: "maintenance"`, owner, `expiresAt`); the server then starts
-no scrape run: scheduled runs are skipped with the info log "Scheduled scraping skipped,
-maintenance running", `POST /api/v1/scrape/{scraper}` answers 409. A second `reprocess`
-fails at once and names the holder. The lock is renewed every 30 s and expires 2 minutes
-after the last renewal, so after a crash it frees itself (the next `reprocess` takes over
-an expired lock; MongoDB's TTL monitor deletes it within about a minute more). To clear it
-by hand, only if no reprocess runs: `db.locks.deleteOne({_id: "maintenance"})`. Run
-reprocess at a quiet time, try `--preview` and `--limit` first, and use `--since` or
+**Load and locks.** `reprocess` loads the local LLM as hard as a large scrape: with
+Ollama it takes about jobs × 30 s (1000 jobs ≈ 8 h at `ollama.concurrency: 1`). Scrapes
+and reprocess therefore exclude each other through leases in the collection `locks`:
+
+- While `reprocess` runs (also `--preview`, not `--dry-run`) it holds the lock
+  `_id: "maintenance"`. The server starts no scrape run meanwhile: scheduled runs are
+  skipped with the info log "Scheduled scraping skipped, maintenance running",
+  `POST /api/v1/scrape/{scraper}` answers 409. A second `reprocess` fails at once and
+  names the holder.
+- Every scrape run holds the lease `_id: "scrape:<key>"` until it ends. `reprocess`
+  refuses to start while one is active and names the scraper; wait for the run to end.
+  If MongoDB cannot take the lease, the scrape runs anyway (warning in the log).
+- Leases are renewed every 30 s and expire 2 minutes after the last renewal, so after a
+  crash they free themselves (an expired lock is taken over; MongoDB's TTL monitor
+  deletes it within about a minute more). A holder whose renewal fails or hangs until
+  expiry stops (reprocess exits with 1). To clear a lock by hand, only if nothing runs:
+  `db.locks.deleteOne({_id: "maintenance"})`.
+- Lock times come from the clock of the process that writes them: run the commands on the
+  same host as the server, or keep the clocks synchronised (NTP).
+
+Run reprocess at a quiet time, try `--preview` and `--limit` first, and use `--since` or
 `--scraper` to split the work.
 
 Ctrl-C stops a command cleanly: no new job starts, jobs updated so far stay updated, the

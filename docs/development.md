@@ -19,6 +19,7 @@ in seconds and needs no Docker. `make test-integration` runs the testcontainers 
 | `internal/services` | scrape run lifecycle (`scraper_service.go`, `run_*.go`) and statistics services |
 | `internal/storage/mongodb` | MongoDB storage (`jobs`, `job_sources`, `locks`), indexes created at startup |
 | `internal/maintenance` | `normalize` and `reprocess` commands on stored jobs, maintenance lock |
+| `internal/lease` | leases in the `locks` collection (take, heartbeat, release) for scrapes and reprocess |
 | `internal/api` | gorilla/mux router (`api.go`) and handlers |
 | `internal/metrics` | Prometheus metrics (`domains/`) and the job collector |
 | `configs/`, `prompts/` | defaults, Grafana provisioning and dashboards, LLM prompt |
