@@ -42,7 +42,8 @@ func New(ctx context.Context) (*App, error) {
 		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "Failed to initialize storage", err)
 	}
 
-	// From here on, a failure must close the storage opened above.
+	// From here on, a failure must close the storage opened above. The metrics
+	// goroutine and the scraper service context stay behind; the process exits anyway.
 	fail := func(err error) (*App, error) {
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storageShutdownTimeout)
 		defer cancel()

@@ -175,8 +175,9 @@ func TestBaseContextCancelStopsRuns(t *testing.T) {
 
 	select {
 	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("want context.Canceled, got %v", err)
+		// The base context ends on SIGINT/SIGTERM, before Shutdown: that is a shutdown too.
+		if !errors.Is(err, context.Canceled) || !errors.Is(err, ErrShuttingDown) {
+			t.Fatalf("want context.Canceled wrapping ErrShuttingDown, got %v", err)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("run did not stop within 1s after the base context was cancelled")
@@ -343,5 +344,44 @@ func TestFallbackPathReportsCancelled(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("fallback run did not return within 1s after cancel")
+	}
+}
+
+// blockingPageScraper blocks in ScrapePage until ctx ends, then returns ctx's error.
+type blockingPageScraper struct{ started chan struct{} }
+
+func (b *blockingPageScraper) Name() string                                 { return "blocking" }
+func (b *blockingPageScraper) Scrape(context.Context) ([]models.Job, error) { return nil, nil }
+func (b *blockingPageScraper) ScrapePage(ctx context.Context, _ int, _ map[string]bool) ([]models.Job, int, error) {
+	close(b.started)
+	<-ctx.Done()
+	return nil, 0, ctx.Err()
+}
+
+func TestCancelDuringLastPageReportsCancelled(t *testing.T) {
+	svc, _ := newTestService(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	scr := &blockingPageScraper{started: make(chan struct{})}
+	type runResult struct {
+		res *ScrapingResult
+		err error
+	}
+	done := make(chan runResult, 1)
+	go func() {
+		res, err := svc.ExecuteScraping(ctx, scr, 1)
+		done <- runResult{res, err}
+	}()
+	<-scr.started
+	cancel()
+
+	select {
+	case r := <-done:
+		if !errors.Is(r.err, context.Canceled) || r.res.Status != "Cancelled" {
+			t.Fatalf("want Cancelled with context.Canceled, got %q, %v", r.res.Status, r.err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("run did not return within 1s after cancel")
 	}
 }
