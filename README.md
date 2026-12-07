@@ -158,7 +158,8 @@ Variables Explanation:
 - MONGODB_DATABASE: Database name
 - OPENAI_API_KEY: Your OpenAI API key
 - SCRAPERS_JOBSCH_BASE_URL: Base URL for the jobs.ch API (default in `config.yaml`)
-- GRAFANA_ADMIN_PASSWORD: Password for Grafana admin user
+- GRAFANA_ADMIN_PASSWORD: Password for the Grafana admin user. **Required** for
+  `docker compose` (it refuses to start without it); there is no `admin` default anymore.
 
 Defaults live in `configs/config.yaml`. Any key there can be overridden by an environment
 variable named after its path in upper case with dots replaced by underscores
@@ -173,8 +174,8 @@ MONGODB_DATABASE=jobsdb
 OPENAI_API_KEY=<your-openai-api-key>
 OPENAI_API_URL=https://api.openai.com/v1/chat/completions
 
-# Monitoring Settings
-GRAFANA_ADMIN_PASSWORD=admin
+# Monitoring Settings (required by docker compose; pick your own)
+GRAFANA_ADMIN_PASSWORD=<a-strong-password>
 ```
 
 4. Configure application settings if required in `config.yaml`:
@@ -260,6 +261,23 @@ This includes:
 - MongoDB database
 - Prometheus monitoring
 - Grafana dashboards
+
+**Network exposure.** All published ports are bound to `127.0.0.1` only (API 8080, metrics
+2112, MongoDB 27018, Prometheus 9090, Grafana 3001). MongoDB runs without authentication and
+the API is open unless `API_TOKEN` is set, so neither should be reachable from the network.
+Mongo auth is not enabled on purpose: switching an existing `mongodb_data` volume to auth
+needs a manual user migration. If you need remote access, use an SSH tunnel or a reverse
+proxy with authentication instead of changing the bindings to `0.0.0.0`.
+
+> **Breaking change:** `GRAFANA_ADMIN_PASSWORD` must be set (in `.env` or the shell),
+> otherwise `docker compose` aborts with `set GRAFANA_ADMIN_PASSWORD`. Grafana applies the
+> value only when it initialises an empty `grafana_data` volume; for an existing volume
+> change the password once with
+> `docker compose exec grafana grafana cli admin reset-admin-password '<new-password>'`.
+> Anonymous access is disabled (`GF_AUTH_ANONYMOUS_ENABLED=false`).
+
+Prometheus scrapes the `app` service inside the compose network (`app:2112`, see
+`prometheus.yml`). If you run the scraper on the host instead, see the comment there.
 
 #### Kubernetes Deployment (Minikube and MacOS)
 
@@ -499,8 +517,8 @@ This includes:
 After successful deployment, access services at:
 - Job Scraper API: http://localhost:8080
 - Prometheus: http://localhost:9090
-- Grafana: http://localhost:3000
-- MongoDB: localhost:27017
+- Grafana: http://localhost:3000 (docker compose: http://127.0.0.1:3001)
+- MongoDB: localhost:27017 (docker compose: 127.0.0.1:27018)
 
 ### Verification
 Verify the setup with:
@@ -606,7 +624,7 @@ The application uses the following Prometheus config (prometheus.yml) for the K8
 1. Access Grafana at http://localhost:3000
 2. Login with default credentials:
    - Username: `admin`
-   - Password: Value from `GRAFANA_ADMIN_PASSWORD` in your `.env`, default PW `admin`
+   - Password: Value from `GRAFANA_ADMIN_PASSWORD` in your `.env` (required, no default)
 
 #### Setting up the Grafana API Key to Set Up the Data Sources
 Before using the automation scripts, you need to create a Grafana API key:
