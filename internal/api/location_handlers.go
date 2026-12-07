@@ -30,7 +30,7 @@ func (a *API) getLocationCount(w http.ResponseWriter, r *http.Request) {
 		terms[i] = term
 	}
 
-	count, err := a.jobStatsService.CountJobsByLocation(r.Context(), terms)
+	count, err := a.jobStats.CountJobsByLocation(r.Context(), terms)
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to count jobs by location")
 		respondError(w, "Internal server error", http.StatusInternalServerError)

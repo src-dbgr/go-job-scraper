@@ -38,38 +38,38 @@ func matchesKnownPositive(p mongo.Pipeline, field string) bool {
 func TestUnknownValuesAreFilteredBeforeAggregation(t *testing.T) {
 	cases := []struct {
 		name  string
-		run   func(s *JobStatisticsService) error
+		run   func(s *StatsServices) error
 		field string
 	}{
-		{"avg-experience-by-category", func(s *JobStatisticsService) error {
-			_, err := s.GetAvgExperienceByCategory(context.Background())
+		{"avg-experience-by-category", func(s *StatsServices) error {
+			_, err := s.Jobs.GetAvgExperienceByCategory(context.Background())
 			return err
 		}, "yearsOfExperience"},
-		{"skills-by-experience-level", func(s *JobStatisticsService) error {
-			_, err := s.GetSkillsByExperienceLevel(context.Background())
+		{"skills-by-experience-level", func(s *StatsServices) error {
+			_, err := s.Jobs.GetSkillsByExperienceLevel(context.Background())
 			return err
 		}, "yearsOfExperience"},
-		{"benefits-by-company-size", func(s *JobStatisticsService) error {
-			_, err := s.GetBenefitsByCompanySize(context.Background())
+		{"benefits-by-company-size", func(s *StatsServices) error {
+			_, err := s.Jobs.GetBenefitsByCompanySize(context.Background())
 			return err
 		}, "companySize"},
-		{"job-categories-by-company-size", func(s *JobStatisticsService) error {
-			_, err := s.GetJobCategoriesByCompanySize(context.Background())
+		{"job-categories-by-company-size", func(s *StatsServices) error {
+			_, err := s.Jobs.GetJobCategoriesByCompanySize(context.Background())
 			return err
 		}, "companySize"},
-		{"avg-salary-by-education", func(s *JobStatisticsService) error {
-			_, err := s.GetAvgSalaryByEducation(context.Background())
+		{"avg-salary-by-education", func(s *StatsServices) error {
+			_, err := s.Jobs.GetAvgSalaryByEducation(context.Background())
 			return err
 		}, "salaryValue"},
-		{"cohort experience", func(s *JobStatisticsService) error {
-			_, err := s.GetDevCohortExperience(context.Background(), "architect")
+		{"cohort experience", func(s *StatsServices) error {
+			_, err := s.Trends.GetDevCohortExperience(context.Background(), "architect")
 			return err
 		}, "yearsOfExperience"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &aggStorage{}
-			if err := tc.run(NewJobStatisticsService(st)); err != nil {
+			if err := tc.run(NewStatsServices(st)); err != nil {
 				t.Fatal(err)
 			}
 			if !matchesKnownPositive(st.pipeline, tc.field) {
@@ -84,7 +84,7 @@ func TestCohortSummaryAverageExcludesUnknownExperience(t *testing.T) {
 		"total": bson.A{bson.M{"n": int32(3)}},
 		"exp":   bson.A{},
 	}}}
-	got, err := NewJobStatisticsService(st).GetDevCohortSummary(context.Background(), "senior")
+	got, err := NewDevTrendsService(st).GetDevCohortSummary(context.Background(), "senior")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestCohortSummaryAverageExcludesUnknownExperience(t *testing.T) {
 
 func TestCompanySizeDistributionTreatsZeroAsUnknown(t *testing.T) {
 	st := &aggStorage{}
-	if _, err := NewJobStatisticsService(st).GetCompanySizeDistribution(context.Background()); err != nil {
+	if _, err := NewJobStatsService(st).GetCompanySizeDistribution(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	sizes := st.pipeline[0][0].Value.(bson.D)[0].Value.(bson.A)
@@ -130,7 +130,7 @@ func TestCompanySizeDistributionTreatsZeroAsUnknown(t *testing.T) {
 
 func TestCompaniesBySmallExcludesUnknownSize(t *testing.T) {
 	st := &aggStorage{}
-	if _, err := NewJobStatisticsService(st).GetCompaniesBySizeAndType(context.Background(), "small"); err != nil {
+	if _, err := NewJobStatsService(st).GetCompaniesBySizeAndType(context.Background(), "small"); err != nil {
 		t.Fatal(err)
 	}
 	if !matchesKnownPositive(st.pipeline, "companySize") {
@@ -140,7 +140,7 @@ func TestCompaniesBySmallExcludesUnknownSize(t *testing.T) {
 
 func TestCompaniesBySizeIgnoresUnknownSize(t *testing.T) {
 	st := &aggStorage{}
-	if _, err := NewJobStatisticsService(st).GetCompaniesBySize(context.Background()); err != nil {
+	if _, err := NewJobStatsService(st).GetCompaniesBySize(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	group := st.pipeline[0][0].Value.(bson.D)
