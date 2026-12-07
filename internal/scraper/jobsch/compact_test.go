@@ -30,6 +30,7 @@ func TestCompactDetail(t *testing.T) {
 		{name: "template_text missing", in: `{"title":"Go Dev","template":"<p>all</p>"}`},
 		{name: "template_text only tags", in: `{"template_text":"<p> </p>","template":"<p>all</p>"}`},
 		{name: "template_text only a script", in: `{"template_text":"<script>track()</script>","template":"<p>all</p>"}`},
+		{name: "template_text only symbols", in: `{"template_text":"<p>-</p><ul><li>&nbsp;</li><li>•</li></ul>","template":"<p>all</p>"}`},
 		{name: "template_text not a string", in: `{"template_text":5,"template":"<p>all</p>"}`},
 		{name: "not JSON", in: `<p>plain posting</p>`},
 		{name: "JSON array", in: `[1,2]`},
@@ -53,13 +54,15 @@ func TestCompactDetail(t *testing.T) {
 	}
 }
 
-func TestFetchJobCompactsDetail(t *testing.T) {
+func TestFetchJobCompactsDescriptionAndKeepsRawSource(t *testing.T) {
+	const raw = `{"title":"Go Dev","template_text":"<p>Go</p>","template":"<div><p>Go</p></div>"}`
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"title":"Go Dev","template_text":"<p>Go</p>","template":"<div><p>Go</p></div>"}`))
+		_, _ = w.Write([]byte(raw))
 	}))
 	defer ts.Close()
 
 	job, err := NewJobsChFetcher(httpx.New(httpx.Options{}), ts.URL+"/api/v1").FetchJob(context.Background(), "abc-1")
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"title":"Go Dev","template_text":"<p>Go</p>"}`, job.Description)
+	assert.JSONEq(t, `{"title":"Go Dev","template_text":"<p>Go</p>"}`, job.Description, "the processor gets the compact data")
+	assert.Equal(t, raw, job.SourceData, "the source data stays as fetched")
 }

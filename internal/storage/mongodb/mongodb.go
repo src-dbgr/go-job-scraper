@@ -165,22 +165,23 @@ func (c *Client) GetJobByID(ctx context.Context, id string) (*models.Job, error)
 func (c *Client) SaveJob(ctx context.Context, job models.Job) error {
 	_, err := c.db.Collection(jobsCollection).InsertOne(ctx, job)
 	if err != nil {
-		// Never overwrite existing documents; treat duplicate URL as a no-op.
+		// Never overwrite existing documents.
 		if mongo.IsDuplicateKeyError(err) {
 			log.Info().Str("job_url", job.URL).Msg("Job URL already exists, skipping insert")
-			return nil
+			return storage.ErrJobExists
 		}
 		return apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to save job", err)
 	}
 	return nil
 }
 
-// SaveJobSource upserts src by its URL: a job fetched again replaces the older record.
+// SaveJobSource stores src under its URL and replaces an older record of that URL in
+// full (fields empty in src, such as link, do not survive from the old record).
 func (c *Client) SaveJobSource(ctx context.Context, src models.JobSource) error {
-	_, err := c.db.Collection(sourcesCollection).UpdateOne(ctx,
+	_, err := c.db.Collection(sourcesCollection).ReplaceOne(ctx,
 		bson.D{{Key: "url", Value: src.URL}},
-		bson.D{{Key: "$set", Value: src}},
-		options.Update().SetUpsert(true))
+		src,
+		options.Replace().SetUpsert(true))
 	if err != nil {
 		return apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to save job source", err)
 	}

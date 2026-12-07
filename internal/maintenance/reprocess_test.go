@@ -322,6 +322,9 @@ func TestStructuredFieldsCoverAllButIdentity(t *testing.T) {
 	typ := reflect.TypeOf(models.Job{})
 	for i := 0; i < typ.NumField(); i++ {
 		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("bson"), ",")
+		if name == "-" {
+			continue
+		}
 		if keptFields[name] {
 			assert.False(t, got[name], "%s is kept", name)
 		} else {

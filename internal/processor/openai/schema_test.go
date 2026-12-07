@@ -97,7 +97,7 @@ func TestJobSchema_CoversJobFields(t *testing.T) {
 	for i := 0; i < jobType.NumField(); i++ {
 		f := jobType.Field(i)
 		name := strings.Split(f.Tag.Get("json"), ",")[0]
-		if notFromLLM[name] {
+		if notFromLLM[name] || name == "-" { // "-": never serialised (SourceData)
 			continue
 		}
 		prop, ok := props[name].(map[string]interface{})

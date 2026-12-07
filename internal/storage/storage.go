@@ -2,12 +2,16 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"job-scraper/internal/models"
 	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 )
+
+// ErrJobExists is returned by SaveJob for a job whose URL is already stored.
+var ErrJobExists = errors.New("job URL already stored")
 
 // JobListOptions selects one page of jobs for ListJobs. Bounds (default and maximum
 // limit) are enforced by the caller; storage applies the values as given.
@@ -23,6 +27,8 @@ type Storage interface {
 	// job for the full document) and the total number of jobs in the collection.
 	ListJobs(ctx context.Context, opts JobListOptions) ([]models.Job, int64, error)
 	GetJobByID(ctx context.Context, id string) (*models.Job, error)
+	// SaveJob inserts job. If its URL is stored already, it changes nothing and returns
+	// ErrJobExists.
 	SaveJob(ctx context.Context, job models.Job) error
 	GetJobCountByCategory(ctx context.Context) (map[string]int, error)
 	GetTotalJobCount(ctx context.Context) (int, error)
