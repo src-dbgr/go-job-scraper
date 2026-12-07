@@ -277,7 +277,9 @@ func (a *App) Shutdown(ctx context.Context) error {
 }
 
 // shutdown runs every step even if an earlier one fails and returns all errors joined.
+// It ends with one log line: "Shutdown complete" or, on errors, "Shutdown incomplete".
 func shutdown(ctx context.Context, steps shutdownSteps, timeouts shutdownTimeouts) error {
+	start := time.Now()
 	base := context.WithoutCancel(ctx)
 	var errs []error
 
@@ -306,5 +308,11 @@ func shutdown(ctx context.Context, steps shutdownSteps, timeouts shutdownTimeout
 		errs = append(errs, fmt.Errorf("close storage: %w", err))
 	}
 
-	return errors.Join(errs...)
+	err := errors.Join(errs...)
+	if err != nil {
+		log.Error().Err(err).Dur("shutdown_duration", time.Since(start)).Msg("Shutdown incomplete")
+	} else {
+		log.Info().Dur("shutdown_duration", time.Since(start)).Msg("Shutdown complete")
+	}
+	return err
 }

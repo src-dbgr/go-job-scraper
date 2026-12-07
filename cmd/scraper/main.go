@@ -57,8 +57,8 @@ func run() int {
 	stop()
 
 	log.Info().Msg("Shutting down gracefully...")
+	// Shutdown logs its own closing line ("Shutdown complete" or "Shutdown incomplete").
 	if err := application.Shutdown(ctx); err != nil {
-		log.Error().Err(err).Msg("Shutdown incomplete")
 		exitCode = 1
 	}
 	return exitCode
