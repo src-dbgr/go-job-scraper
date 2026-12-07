@@ -18,7 +18,15 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// defaultProcessWorkers is the number of jobs processed at once per run. A processor
+// with a higher Concurrency gets as many workers; the processor itself limits the LLM
+// requests in flight (jobs beyond its limit wait for a slot).
 const defaultProcessWorkers = 3
+
+// concurrencyLimiter is implemented by processors that limit their requests in flight.
+type concurrencyLimiter interface {
+	Concurrency() int
+}
 
 // ErrShuttingDown is returned by ExecuteScraping once Shutdown has been called. It is
 // also the context.Cause of runs cancelled by Shutdown, and the error of such a run
@@ -94,10 +102,14 @@ func NewScraperService(ctx context.Context, storage storage.Storage, processor p
 	// ErrShuttingDown, because the signal context ends before Shutdown is called.
 	base, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	context.AfterFunc(ctx, func() { cancel(ErrShuttingDown) })
+	workers := defaultProcessWorkers
+	if l, ok := processor.(concurrencyLimiter); ok && l.Concurrency() > workers {
+		workers = l.Concurrency()
+	}
 	return &ScraperService{
 		storage:    storage,
 		processor:  processor,
-		workers:    defaultProcessWorkers,
+		workers:    workers,
 		base:       base,
 		cancelBase: cancel,
 		runTimeout: runTimeout,

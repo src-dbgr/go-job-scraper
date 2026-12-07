@@ -21,6 +21,7 @@ func clearEnv(t *testing.T) {
 		"HTTP_CLIENT_TIMEOUT", "HTTP_CLIENT_USER_AGENT", "HTTP_CLIENT_MAX_ATTEMPTS",
 		"HTTP_CLIENT_BACKOFF_BASE", "HTTP_CLIENT_MAX_RETRY_AFTER",
 		"SCRAPERS_JOBSCH_MAX_CONSECUTIVE_FAILURES",
+		"OLLAMA_TIMEOUT", "OLLAMA_CONCURRENCY", "OLLAMA_KEEP_ALIVE", "OPENAI_TIMEOUT", "OPENAI_CONCURRENCY",
 	} {
 		t.Setenv(name, "")
 	}
@@ -166,6 +167,80 @@ func TestShippedConfigDefaults(t *testing.T) {
 	}
 	if cfg.ScrapeRunTimeout != 2*time.Hour {
 		t.Errorf("scrape_run_timeout = %v, want 2h", cfg.ScrapeRunTimeout)
+	}
+	if cfg.Ollama.Timeout != 300*time.Second || cfg.Ollama.Concurrency != 1 || cfg.Ollama.KeepAlive != "30m0s" {
+		t.Errorf("ollama timeout/concurrency/keep_alive = %v/%d/%q, want 300s/1/30m0s",
+			cfg.Ollama.Timeout, cfg.Ollama.Concurrency, cfg.Ollama.KeepAlive)
+	}
+	if cfg.OpenAI.Timeout != 300*time.Second || cfg.OpenAI.Concurrency != 4 {
+		t.Errorf("openai timeout/concurrency = %v/%d, want 300s/4", cfg.OpenAI.Timeout, cfg.OpenAI.Concurrency)
+	}
+}
+
+func TestLoadConfigLLMLimits(t *testing.T) {
+	clearEnv(t)
+	writeConfig(t, testYAML) // no concurrency or keep_alive keys
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Ollama.Timeout != 30*time.Second || cfg.Ollama.Concurrency != 0 || cfg.Ollama.KeepAlive != "" {
+		t.Errorf("unset keys: ollama = %v/%d/%q, want 30s/0/empty",
+			cfg.Ollama.Timeout, cfg.Ollama.Concurrency, cfg.Ollama.KeepAlive)
+	}
+
+	t.Setenv("OLLAMA_CONCURRENCY", "2")
+	t.Setenv("OLLAMA_TIMEOUT", "5m")
+	t.Setenv("OLLAMA_KEEP_ALIVE", "1h")
+	t.Setenv("OPENAI_CONCURRENCY", "8")
+	cfg, err = LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Ollama.Concurrency != 2 || cfg.Ollama.Timeout != 5*time.Minute || cfg.Ollama.KeepAlive != "1h0m0s" ||
+		cfg.OpenAI.Concurrency != 8 {
+		t.Errorf("env overrides: ollama %v/%d/%q, openai concurrency %d",
+			cfg.Ollama.Timeout, cfg.Ollama.Concurrency, cfg.Ollama.KeepAlive, cfg.OpenAI.Concurrency)
+	}
+}
+
+func TestLoadConfigValidatesLLMLimits(t *testing.T) {
+	cases := []struct {
+		env, value string
+		wantErr    bool
+	}{
+		{"OLLAMA_TIMEOUT", "300", true}, // bare number would be 300ns
+		{"OLLAMA_TIMEOUT", "500ms", true},
+		{"OLLAMA_TIMEOUT", "soon", true},
+		{"OLLAMA_TIMEOUT", "1s", false},
+		{"OPENAI_TIMEOUT", "120", true},
+		{"OPENAI_TIMEOUT", "2m", false},
+		{"OLLAMA_CONCURRENCY", "0", true},
+		{"OLLAMA_CONCURRENCY", "-1", true},
+		{"OLLAMA_CONCURRENCY", "65", true},
+		{"OLLAMA_CONCURRENCY", "two", true},
+		{"OLLAMA_CONCURRENCY", "1.5", true},
+		{"OLLAMA_CONCURRENCY", "64", false},
+		{"OPENAI_CONCURRENCY", "0", true},
+		{"OPENAI_CONCURRENCY", "4", false},
+		{"OLLAMA_KEEP_ALIVE", "1800", true},
+		{"OLLAMA_KEEP_ALIVE", "-1", true},
+		{"OLLAMA_KEEP_ALIVE", "500ms", true},
+		{"OLLAMA_KEEP_ALIVE", "10m", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.env+"="+tc.value, func(t *testing.T) {
+			clearEnv(t)
+			writeConfig(t, testYAML)
+			t.Setenv(tc.env, tc.value)
+			_, err := LoadConfig()
+			if tc.wantErr && err == nil {
+				t.Fatal("expected error")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
 	}
 }
 

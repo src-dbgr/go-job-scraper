@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
 	"job-scraper/internal/parser"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -27,11 +29,22 @@ const promptPlaceholder = "%s"
 // maxLoggedResponseRunes caps how much of an unusable LLM response is logged.
 const maxLoggedResponseRunes = 500
 
+// maxAttempts is the number of attempts per job: one retry after a timeout, a 5xx or a
+// connection error. defaultRetryBackoff is the pause before that retry.
+const (
+	maxAttempts         = 2
+	defaultRetryBackoff = 2 * time.Second
+)
+
 type Processor struct {
 	client    HTTPClient
 	config    Config
 	prompt    string
 	jobParser *parser.JobParser
+	// sem limits the LLM requests in flight (Config.Concurrency). Jobs wait for a slot
+	// before the request starts, so the HTTP timeout covers only the request itself.
+	sem          chan struct{}
+	retryBackoff time.Duration
 }
 
 type HTTPClient interface {
@@ -39,10 +52,19 @@ type HTTPClient interface {
 }
 
 type Config struct {
-	APIURL      string
-	APIKey      string
-	Model       string
-	Timeout     time.Duration
+	APIURL string
+	APIKey string
+	Model  string
+	// Timeout bounds one request (headers and body); the wait for a free slot is not
+	// part of it.
+	Timeout time.Duration
+	// Concurrency is the maximum number of requests in flight (< 1 = 1). Ollama serves
+	// one request per loaded model by default (OLLAMA_NUM_PARALLEL=1), so more only
+	// queue up inside Ollama.
+	Concurrency int
+	// KeepAlive is sent as Ollama's keep_alive (e.g. "30m") so the model stays loaded
+	// between jobs; empty = not sent.
+	KeepAlive   string
 	Temperature float64
 	MaxTokens   int
 	TopP        float64
@@ -76,13 +98,22 @@ func NewProcessor(config Config, promptRepo PromptRepository) (*Processor, error
 	if config.Provider == "" {
 		config.Provider = "openai"
 	}
+	if config.Concurrency < 1 {
+		config.Concurrency = 1
+	}
 	return &Processor{
-		client:    &http.Client{Timeout: timeout},
-		config:    config,
-		prompt:    prompt,
-		jobParser: parser.NewJobParser(),
+		// The timeout starts with Do, i.e. after the slot has been acquired.
+		client:       &http.Client{Timeout: timeout},
+		config:       config,
+		prompt:       prompt,
+		jobParser:    parser.NewJobParser(),
+		sem:          make(chan struct{}, config.Concurrency),
+		retryBackoff: defaultRetryBackoff,
 	}, nil
 }
+
+// Concurrency returns the maximum number of LLM requests in flight.
+func (p *Processor) Concurrency() int { return p.config.Concurrency }
 
 func (p *Processor) Process(ctx context.Context, job models.Job) (models.Job, error) {
 	posting := buildLLMInput(job.Description)
@@ -158,6 +189,12 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 	}
 	if p.config.DisableThink {
 		payload["think"] = false
+		// Ollama's OpenAI-compatible endpoint ignores "think" (0.40: the model still
+		// reasons); reasoning_effort "none" turns it off there.
+		payload["reasoning_effort"] = "none"
+	}
+	if p.config.KeepAlive != "" {
+		payload["keep_alive"] = p.config.KeepAlive
 	}
 
 	jsonPayload, err := json.Marshal(payload)
@@ -165,48 +202,10 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 		return nil, apperrors.NewProcessingError("", "Failed marshalling payload", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", p.config.APIURL, bytes.NewBuffer(jsonPayload))
+	content, err := p.complete(ctx, jsonPayload)
 	if err != nil {
-		return nil, apperrors.NewProcessingError("", "Failed to create request", err)
+		return nil, err
 	}
-
-	req.Header.Set("Content-Type", "application/json")
-	if p.config.APIKey != "" {
-		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", p.config.APIKey))
-	}
-
-	response, err := p.client.Do(req)
-	if err != nil {
-		return nil, apperrors.NewProcessingError("", "Failed to make request", err)
-	}
-	defer func() { _ = response.Body.Close() }() // a Close error on a client response body is not actionable
-
-	if response.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(response.Body)
-		return nil, apperrors.NewProcessingError(
-			"",
-			fmt.Sprintf("Unexpected status code: %d", response.StatusCode),
-			fmt.Errorf("body: %s", truncateForLog(string(body), maxLoggedResponseRunes)),
-		)
-	}
-
-	var result struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-
-	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
-		return nil, apperrors.NewProcessingError("", "Error decoding response", err)
-	}
-
-	if len(result.Choices) == 0 {
-		return nil, fmt.Errorf("no choices in response")
-	}
-
-	content := result.Choices[0].Message.Content
 	if strings.TrimSpace(content) == "" {
 		return nil, apperrors.NewProcessingError("", "LLM returned empty content (increase max_tokens or disable thinking)", fmt.Errorf("empty message content"))
 	}
@@ -224,6 +223,146 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 	}
 
 	return job, nil
+}
+
+// requestError is a failed LLM request; kind is its error class (see the errKind
+// constants).
+type requestError struct {
+	kind string
+	err  error
+}
+
+func (e *requestError) Error() string { return e.err.Error() }
+func (e *requestError) Unwrap() error { return e.err }
+
+// Error classes of a failed LLM request.
+const (
+	errKindTimeout    = "timeout"
+	errKindConnection = "connection"
+	errKindHTTP5xx    = "http_5xx"
+	errKindHTTP4xx    = "http_4xx"
+	errKindDecode     = "decode"
+	errKindCancelled  = "cancelled"
+)
+
+// retryable reports whether a failed request is worth one more attempt.
+func retryable(err error) bool {
+	var re *requestError
+	if !errors.As(err, &re) {
+		return false
+	}
+	switch re.kind {
+	case errKindTimeout, errKindConnection, errKindHTTP5xx:
+		return true
+	}
+	return false
+}
+
+// complete sends body to the LLM and returns the message content. After a timeout, a
+// 5xx or a connection error it retries once after retryBackoff; a cancelled ctx ends
+// it at once.
+func (p *Processor) complete(ctx context.Context, body []byte) (string, error) {
+	for attempt := 1; ; attempt++ {
+		content, err := p.request(ctx, body)
+		if err == nil {
+			return content, nil
+		}
+		if ctx.Err() != nil || attempt >= maxAttempts || !retryable(err) {
+			return "", err
+		}
+		log.Warn().Err(err).
+			Str("provider", p.config.Provider).
+			Dur("backoff", p.retryBackoff).
+			Msg("LLM request failed, retrying once")
+		timer := time.NewTimer(p.retryBackoff)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return "", &requestError{kind: errKindCancelled, err: fmt.Errorf("retry of LLM request: %w", ctx.Err())}
+		}
+	}
+}
+
+// acquire waits for a free request slot or the end of ctx.
+func (p *Processor) acquire(ctx context.Context) error {
+	select {
+	case p.sem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return &requestError{kind: errKindCancelled, err: fmt.Errorf("waiting for an LLM slot: %w", ctx.Err())}
+	}
+}
+
+func (p *Processor) release() { <-p.sem }
+
+// request makes one LLM request while holding a slot.
+func (p *Processor) request(ctx context.Context, body []byte) (string, error) {
+	if err := p.acquire(ctx); err != nil {
+		return "", err
+	}
+	defer p.release()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.config.APIURL, bytes.NewReader(body))
+	if err != nil {
+		return "", apperrors.NewProcessingError("", "Failed to create request", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if p.config.APIKey != "" {
+		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", p.config.APIKey))
+	}
+
+	response, err := p.client.Do(req)
+	if err != nil {
+		return "", apperrors.NewProcessingError("", "Failed to make request",
+			&requestError{kind: transportErrorKind(ctx, err), err: err})
+	}
+	defer func() { _ = response.Body.Close() }() // a Close error on a client response body is not actionable
+
+	if response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(response.Body)
+		kind := errKindHTTP4xx
+		if response.StatusCode >= http.StatusInternalServerError {
+			kind = errKindHTTP5xx
+		}
+		return "", apperrors.NewProcessingError(
+			"",
+			fmt.Sprintf("Unexpected status code: %d", response.StatusCode),
+			&requestError{kind: kind, err: fmt.Errorf("body: %s", truncateForLog(string(body), maxLoggedResponseRunes))},
+		)
+	}
+
+	var result struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		// The client timeout also covers reading the body.
+		kind := transportErrorKind(ctx, err)
+		if kind == errKindConnection {
+			kind = errKindDecode
+		}
+		return "", apperrors.NewProcessingError("", "Error decoding response", &requestError{kind: kind, err: err})
+	}
+	if len(result.Choices) == 0 {
+		return "", &requestError{kind: errKindDecode, err: fmt.Errorf("no choices in response")}
+	}
+	return result.Choices[0].Message.Content, nil
+}
+
+// transportErrorKind classifies an error of Do or of reading the body.
+func transportErrorKind(ctx context.Context, err error) string {
+	if ctx.Err() != nil {
+		return errKindCancelled
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return errKindTimeout
+	}
+	return errKindConnection
 }
 
 func (p *Processor) logUnusableResponse(err error, content string) {
