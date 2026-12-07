@@ -35,10 +35,8 @@ A scalable job scraping application written in Go that collects, processes, and 
     - [Prometheus Configuration](#prometheus-configuration)
     - [Grafana Setup and Usage](#grafana-setup-and-usage)
       - [Initial Access](#initial-access)
-      - [Setting up the Grafana API Key to Set Up the Data Sources](#setting-up-the-grafana-api-key-to-set-up-the-data-sources)
-      - [Installing the JSON API Connection to Grafana](#installing-the-json-api-connection-to-grafana)
-      - [Automated Datasource Setup using Scripts](#automated-datasource-setup-using-scripts)
-      - [Importing the Dashboard](#importing-the-dashboard)
+      - [Datasources and Dashboards (provisioned)](#datasources-and-dashboards-provisioned)
+      - [Upgrading an Existing grafana_data Volume](#upgrading-an-existing-grafana_data-volume)
       - [Additional Data Sources (Optional)](#additional-data-sources-optional)
       - [Grafana Dashboard Maintenance](#grafana-dashboard-maintenance)
     - [Troubleshooting](#troubleshooting)
@@ -803,93 +801,66 @@ The application uses the following Prometheus config (prometheus.yml) for the K8
 ### Grafana Setup and Usage
 
 #### Initial Access
-1. Access Grafana at http://localhost:3000
+1. Access Grafana at http://127.0.0.1:3001 (docker compose; http://localhost:3000 elsewhere)
 2. Login with default credentials:
    - Username: `admin`
    - Password: Value from `GRAFANA_ADMIN_PASSWORD` in your `.env` (required, no default)
 
-#### Setting up the Grafana API Key to Set Up the Data Sources
-Before using the automation scripts, you need to create a Grafana API key:
+#### Datasources and Dashboards (provisioned)
 
-1. Go to Administration > Users and access > Service accounts
-2. Click "Add service account"
-3. Display name *: `job-scraper-admin`
-4. Role: `Admin`
-5. Click "Create"
-6. Click "Add service account token"
-7. Add Display name *: `job-scraper-admin`
-8. Choose the Expiration as you like
-9. Click "Generate token"
-10. Copy the token by clicking: "Copy to clipboard and close"
-11. **Important**: Save the generated API key securely, you will need it for the datasource setup script
+With docker compose nothing has to be set up by hand. On start-up Grafana installs the
+[Infinity](https://grafana.com/grafana/plugins/yesoreyeram-infinity-datasource/) plugin
+(pinned in `GF_INSTALL_PLUGINS` in `docker-compose.yml`) and provisions from
+`configs/grafana/provisioning`:
 
-#### Installing the JSON API Connection to Grafana
-1. Go to Connections > Add new connection
-2. Search for `json api`
-3. Choose `JSON API` result
-4. Install
+- **Job Scraper API** (`uid: job-scraper-api`): one Infinity datasource with the base URL
+  `http://app:8080/api/v1`. Each panel query sets only the path (for example
+  `/stats/top-skills` or `/stats/dev/cohort/architect/summary`), optional query parameters and
+  the columns it reads (backend parser, so queries also work in Explore and alerting).
+- **Prometheus** (`uid: prometheus`, default datasource) for the application metrics.
+- The dashboards `configs/dashboards/job_scraper_dashboard.json` and
+  `configs/dashboards/ch_dev_architect_dashboard.json`.
 
-#### Automated Datasource Setup using Scripts
+To add a panel for another endpoint, pick the datasource *Job Scraper API*, type *JSON*,
+parser *Backend*, set *URL* to the path below `/api/v1` and add one column per JSON field.
+The backend parser returns columns sorted by name; tables that need a different order use an
+*Organize fields* transformation.
 
-The project includes an automation script to set up all required datasources:
+> Plugin version: Infinity 3.7.1 is the newest release that supports Grafana 11.2. Newer
+> Infinity releases need Grafana 11.6 or later; bump both together.
 
-```bash
-# Make the script executable
-chmod +x scripts/manage_grafana_v1_datasources.sh
+#### Upgrading an Existing grafana_data Volume
 
-# Run the script (you will be prompted for your Grafana API key)
-./scripts/manage_grafana_v1_datasources.sh
-# Choose option 1 when prompted to create all datasources
-```
+Older setups used the deprecated JSON API plugin (`marcusolsson-json-datasource`) with one
+datasource per endpoint (`v1 jobs`, `v1 top skills`, ...), created by provisioning or by the
+removed script `scripts/manage_grafana_v1_datasources.sh`. After pulling this change:
 
-This script will create all necessary datasources including:
-- Jobs endpoint
-- Job category statistics
-- Salary statistics
-- Various job market analytics endpoints
-
-#### Importing the Dashboard
-
-The project includes a pre-configured dashboard for job scraping analytics:
-
-1. Go to Dashboards > New > Import
-2. Click "Upload JSON file"
-3. Select `configs/dashboards/job_scraper_dashboard.json`
-4. Click "Import"
-
-The dashboard includes:
-- Job scraping overview
-- Category distribution
-- Geographical insights
-- Salary trends
-- Processing metrics
-
-> Note: Your scraping application must be running as it exposes the necessary REST endpoints. Also you need scraped data to be available in your MongoDB in order to visualize anything in grafana
+1. `docker compose up -d grafana` installs Infinity. The datasource provisioning lists every
+   old `v1 ...` datasource under `deleteDatasources`, so Grafana deletes them on start-up
+   (also the ones the script created, as they have the same names).
+2. The provisioned dashboards are replaced from `configs/dashboards` within 30 seconds. Copies
+   you imported or saved under another UID still point to the deleted datasources; delete them
+   or re-import the files from `configs/dashboards`.
+3. The old plugin stays installed in the volume until you remove it:
+   ```bash
+   docker compose exec grafana grafana cli plugins remove marcusolsson-json-datasource
+   docker compose restart grafana
+   ```
 
 #### Additional Data Sources (Optional)
 
-While the main dashboard uses the JSON API datasources, you can optionally add Prometheus as an additional data source for system metrics:
+Prometheus is provisioned as well (`http://prometheus:9090`) and can be used for system
+metrics like scraping performance and API response times alongside the job market analytics.
 
-1. Go to Configuration > Data Sources
-2. Add Prometheus
-3. URL: `http://prometheus:9090`
-4. Click "Save & Test"
-
-This allows monitoring of system-level metrics like scraping performance and API response times alongside the job market analytics.
+> Note: Your scraping application must be running as it exposes the necessary REST endpoints. Also you need scraped data to be available in your MongoDB in order to visualize anything in grafana
 
 #### Grafana Dashboard Maintenance
 
 Check the dashboard's health:
 1. Verify all panels are loading data correctly
-2. Check API endpoint connectivity
+2. Check API endpoint connectivity (*Connections > Data sources > Job Scraper API > Save & test*)
 3. Review any error messages in panel queries
 4. Update time ranges for relevant insights
-
-If you need to reset or recreate the datasources, you can use the script with the delete option:
-```bash
-./scripts/manage_grafana_v1_datasources.sh
-# Choose option 2 when prompted to delete all datasources
-```
 
 ### Troubleshooting
 
