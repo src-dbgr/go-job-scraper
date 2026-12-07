@@ -8,6 +8,9 @@ kind: Kustomization
 #
 # The Secrets app-secrets and mongodb-secrets are not part of this build; create them
 # first (see secrets.example.yaml and the README).
+#
+# ingress.yaml is optional and left out on purpose: GET endpoints need no token, so an
+# Ingress publishes all job data. Apply it separately if wanted (see the file and README).
 
 namespace: job-scraper
 
