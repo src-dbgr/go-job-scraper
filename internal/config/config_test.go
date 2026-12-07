@@ -14,6 +14,7 @@ func clearEnv(t *testing.T) {
 		"API_PORT", "MONGODB_URI", "MONGODB_DATABASE", "PROCESSOR_TYPE", "PROMETHEUS_PORT",
 		"OLLAMA_MODEL", "OLLAMA_API_URL", "OLLAMA_API_KEY",
 		"SCRAPERS_JOBSCH_QUERY", "SCRAPERS_JOBSCH_PAGE_SIZE", "SCRAPERS_JOBSCH_API_KEY",
+		"PROCESSOR_PROMPT_DIR", "JOBSCRAPER_PROMPT_PATH",
 	} {
 		t.Setenv(name, "")
 	}
@@ -134,6 +135,40 @@ func TestShippedConfigDefaults(t *testing.T) {
 	}
 	if cfg.Ollama.Model == "" || cfg.Ollama.APIURL == "" || cfg.OpenAI.APIURL == "" {
 		t.Errorf("ollama/openai defaults missing: %+v %+v", cfg.Ollama, cfg.OpenAI)
+	}
+	if cfg.Processor.PromptDir != "prompts" {
+		t.Errorf("processor.prompt_dir = %q, want prompts", cfg.Processor.PromptDir)
+	}
+}
+
+// Precedence: PROCESSOR_PROMPT_DIR > JOBSCRAPER_PROMPT_PATH > config.yaml.
+func TestPromptDirPrecedence(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("JOBSCRAPER_CONFIG_PATH", filepath.Join("..", "..", "configs"))
+	t.Setenv("JOBSCRAPER_PROMPT_PATH", "/from/container-env")
+	t.Setenv("PROCESSOR_PROMPT_DIR", "/from/processor-env")
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Processor.PromptDir != "/from/processor-env" {
+		t.Errorf("processor.prompt_dir = %q, want /from/processor-env", cfg.Processor.PromptDir)
+	}
+}
+
+// Dockerfile, docker-compose and Kubernetes set JOBSCRAPER_PROMPT_PATH.
+func TestPromptDirFromContainerEnv(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("JOBSCRAPER_CONFIG_PATH", filepath.Join("..", "..", "configs"))
+	t.Setenv("JOBSCRAPER_PROMPT_PATH", "/app/prompts")
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Processor.PromptDir != "/app/prompts" {
+		t.Errorf("processor.prompt_dir = %q, want /app/prompts", cfg.Processor.PromptDir)
 	}
 }
 

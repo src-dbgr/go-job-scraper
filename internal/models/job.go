@@ -10,6 +10,7 @@ type Job struct {
 	ID                primitive.ObjectID `bson:"_id,omitempty" json:"id,omitempty"`
 	URL               string             `bson:"url" json:"url"`
 	Title             string             `bson:"title" json:"title"`
+	SourceTitle       string             `bson:"sourceTitle,omitempty" json:"sourceTitle,omitempty"` // title as published on the portal
 	Description       string             `bson:"description" json:"description"`
 	Company           string             `bson:"company" json:"company"`
 	Location          string             `bson:"location" json:"location"`

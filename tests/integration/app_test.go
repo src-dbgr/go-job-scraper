@@ -284,6 +284,7 @@ func startMongo(ctx context.Context, t *testing.T) string {
 // otherwise let values from the developer's shell override the file.
 func writeTestConfig(t *testing.T, mongoURI, upstreamURL string, apiPort, promPort int) {
 	t.Helper()
+	t.Setenv("JOBSCRAPER_PROMPT_PATH", filepath.Join("..", "..", "prompts"))
 	dir := t.TempDir()
 	portalURL := upstreamURL + "/api/v1"
 	llmURL := upstreamURL + "/chat/completions"
