@@ -13,7 +13,7 @@ import (
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{
-		"API_PORT", "API_TOKEN", "SCRAPE_RUN_TIMEOUT", "SCRAPE_FAILURE_THRESHOLD", "SCRAPE_FAILURE_MIN_JOBS", "LISTING_STALE_AFTER", "MONGODB_URI", "MONGODB_DATABASE", "PROCESSOR_TYPE", "PROMETHEUS_PORT",
+		"API_PORT", "API_TOKEN", "SCRAPE_RUN_TIMEOUT", "SCRAPE_FAILURE_THRESHOLD", "SCRAPE_FAILURE_MIN_JOBS", "LISTING_STALE_AFTER", "LISTING_SAFE_PAGE_MARGIN", "MONGODB_URI", "MONGODB_DATABASE", "PROCESSOR_TYPE", "PROMETHEUS_PORT",
 		"OLLAMA_MODEL", "OLLAMA_API_URL", "OLLAMA_API_KEY",
 		"SCRAPERS_JOBSCH_QUERY", "SCRAPERS_JOBSCH_PAGE_SIZE", "SCRAPERS_JOBSCH_API_KEY",
 		"PROCESSOR_PROMPT_DIR", "JOBSCRAPER_PROMPT_PATH", "PROCESSOR_STRUCTURED_OUTPUT",
@@ -190,6 +190,9 @@ func TestShippedConfigDefaults(t *testing.T) {
 	}
 	if cfg.ListingStaleAfter != 7*24*time.Hour {
 		t.Errorf("listing_stale_after = %v, want 7d", cfg.ListingStaleAfter)
+	}
+	if cfg.ListingSafePageMargin != 1 || DefaultListingSafePageMargin != 1 {
+		t.Errorf("listing_safe_page_margin = %d (fallback %d), want 1", cfg.ListingSafePageMargin, DefaultListingSafePageMargin)
 	}
 	if DefaultListingStaleAfter != 7*24*time.Hour {
 		t.Errorf("config.yaml and the listing_stale_after fallback differ")
@@ -546,6 +549,42 @@ func TestLoadConfigListingStaleAfter(t *testing.T) {
 		_, err := LoadConfig()
 		if err == nil || !strings.Contains(err.Error(), "listing_stale_after") {
 			t.Errorf("LISTING_STALE_AFTER=%q: err = %v, want a listing_stale_after error", bad, err)
+		}
+	}
+}
+
+func TestLoadConfigListingSafePageMargin(t *testing.T) {
+	clearEnv(t)
+	writeConfig(t, testYAML)
+	if cfg, err := LoadConfig(); err != nil || cfg.ListingSafePageMargin != DefaultListingSafePageMargin {
+		t.Fatalf("unset key: %v, %v", cfg, err)
+	}
+	writeConfig(t, testYAML+"listing_safe_page_margin: 2\n")
+	if cfg, err := LoadConfig(); err != nil || cfg.ListingSafePageMargin != 2 {
+		t.Errorf("yaml value 2: %v, %v", cfg, err)
+	}
+	t.Setenv("LISTING_SAFE_PAGE_MARGIN", "0")
+	if cfg, err := LoadConfig(); err != nil || cfg.ListingSafePageMargin != 0 {
+		t.Errorf("env 0: %v, %v", cfg, err)
+	}
+	for _, bad := range []string{"-1", "1.5", "one", "101"} {
+		t.Setenv("LISTING_SAFE_PAGE_MARGIN", bad)
+		_, err := LoadConfig()
+		if err == nil || !strings.Contains(err.Error(), "listing_safe_page_margin") {
+			t.Errorf("LISTING_SAFE_PAGE_MARGIN=%q: err = %v", bad, err)
+		}
+	}
+}
+
+func TestParseDaysOrDuration(t *testing.T) {
+	for raw, want := range map[string]time.Duration{"180d": 180 * 24 * time.Hour, "36h": 36 * time.Hour} {
+		if d, err := ParseDaysOrDuration(raw); err != nil || d != want {
+			t.Errorf("%q = %v, %v; want %v", raw, d, err, want)
+		}
+	}
+	for _, bad := range []string{"180", "0d", "1.5d", "3651d", "half a year", ""} {
+		if _, err := ParseDaysOrDuration(bad); err == nil {
+			t.Errorf("%q accepted", bad)
 		}
 	}
 }

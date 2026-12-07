@@ -20,14 +20,14 @@ type StatsServices struct {
 	Listing *ListingStatsService
 }
 
-// NewStatsServices creates all statistics services over one storage; staleAfter is
-// listing_stale_after (see ListingStatsService).
-func NewStatsServices(st storage.Storage, staleAfter time.Duration) *StatsServices {
+// NewStatsServices creates all statistics services over one storage; listing
+// configures the listing statistics (see ListingStatsService).
+func NewStatsServices(st storage.Storage, listing ListingOptions) *StatsServices {
 	return &StatsServices{
 		Jobs:    NewJobStatsService(st),
 		Dev:     NewDevStatsService(st),
 		Trends:  NewDevTrendsService(st),
-		Listing: NewListingStatsService(st, staleAfter),
+		Listing: NewListingStatsService(st, listing),
 	}
 }
 

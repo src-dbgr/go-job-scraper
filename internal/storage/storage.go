@@ -23,10 +23,8 @@ type JobListOptions struct {
 	SortBy string
 	// Ascending sorts oldest first; the default is newest first.
 	Ascending bool
-	// Listed selects jobs by whether they are still listed (lastSeen at or after
-	// ListedCutoff); ListedAny (the zero value) selects all jobs.
-	Listed       ListedFilter
-	ListedCutoff time.Time
+	// Filter selects the jobs (e.g. by listing status); nil = all jobs.
+	Filter bson.D
 }
 
 // Sort fields of JobListOptions.
@@ -36,21 +34,9 @@ const (
 	SortFirstSeen   = "firstSeen"
 )
 
-// ListedFilter selects jobs by lastSeen (see JobListOptions).
-type ListedFilter int
-
-const (
-	ListedAny ListedFilter = iota
-	// ListedActive: lastSeen at or after the cutoff.
-	ListedActive
-	// ListedInactive: lastSeen before the cutoff. Jobs without lastSeen are in neither
-	// set: whether they are listed is unknown.
-	ListedInactive
-)
-
 type Storage interface {
 	// ListJobs returns one page of jobs without the description field (fetch a single
-	// job for the full document) and the number of all jobs that match opts.Listed.
+	// job for the full document) and the number of all jobs that match opts.Filter.
 	ListJobs(ctx context.Context, opts JobListOptions) ([]models.Job, int64, error)
 	GetJobByID(ctx context.Context, id string) (*models.Job, error)
 	// SaveJob inserts job. If its URL is stored already, it changes nothing and returns

@@ -37,12 +37,9 @@ func TestJobListSortFields(t *testing.T) {
 }
 
 func TestJobListFilter(t *testing.T) {
-	cutoff := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
-	assert.Equal(t, bson.D{}, jobListFilter(storage.JobListOptions{ListedCutoff: cutoff}))
-	assert.Equal(t, bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$gte", Value: cutoff}}}},
-		jobListFilter(storage.JobListOptions{Listed: storage.ListedActive, ListedCutoff: cutoff}))
-	assert.Equal(t, bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$lt", Value: cutoff}}}},
-		jobListFilter(storage.JobListOptions{Listed: storage.ListedInactive, ListedCutoff: cutoff}))
+	assert.Equal(t, bson.D{}, jobListFilter(storage.JobListOptions{}))
+	f := bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$gte", Value: time.Now()}}}}
+	assert.Equal(t, f, jobListFilter(storage.JobListOptions{Filter: f}))
 }
 
 // Every sort of ListJobs must be served by an index, or Mongo sorts the whole

@@ -5,6 +5,11 @@
         {
           "$match": {
             "lastSeen": {
+              "$gte": {
+                "$date": {
+                  "$numberLong": "1793448000000"
+                }
+              },
               "$lt": {
                 "$date": {
                   "$numberLong": "1796040000000"
@@ -21,22 +26,194 @@
             "_id": {
               "$numberInt": "0"
             },
-            "days": {
-              "$divide": [
+            "jobCategories": {
+              "$numberInt": "1"
+            },
+            "bucket": {
+              "$round": [
                 {
-                  "$subtract": [
-                    "$lastSeen",
-                    "$firstSeen"
+                  "$divide": [
+                    {
+                      "$subtract": [
+                        "$lastSeen",
+                        "$firstSeen"
+                      ]
+                    },
+                    {
+                      "$numberInt": "86400000"
+                    }
                   ]
                 },
                 {
-                  "$numberInt": "86400000"
+                  "$numberInt": "1"
                 }
               ]
             },
-            "jobCategories": {
-              "$numberInt": "1"
+            "class": {
+              "$switch": {
+                "branches": [
+                  {
+                    "case": {
+                      "$not": [
+                        {
+                          "$or": [
+                            {
+                              "$and": [
+                                {
+                                  "$eq": [
+                                    "$source",
+                                    "jobsch"
+                                  ]
+                                },
+                                {
+                                  "$gte": [
+                                    "$lastSeenPage",
+                                    {
+                                      "$numberInt": "1"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "$lte": [
+                                    "$lastSeenPage",
+                                    {
+                                      "$numberInt": "3"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "$and": [
+                                {
+                                  "$eq": [
+                                    "$source",
+                                    "jobup"
+                                  ]
+                                },
+                                {
+                                  "$gte": [
+                                    "$lastSeenPage",
+                                    {
+                                      "$numberInt": "1"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "$lte": [
+                                    "$lastSeenPage",
+                                    {
+                                      "$numberInt": "3"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": "uncertain"
+                  },
+                  {
+                    "case": {
+                      "$eq": [
+                        "$lastSeen",
+                        "$firstSeen"
+                      ]
+                    },
+                    "then": "seenOnce"
+                  },
+                  {
+                    "case": {
+                      "$and": [
+                        {
+                          "$gt": [
+                            "$postingDate",
+                            {
+                              "$date": {
+                                "$numberLong": "946684800000"
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "$lt": [
+                            "$postingDate",
+                            {
+                              "$subtract": [
+                                "$firstSeen",
+                                {
+                                  "$numberInt": "172800000"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": "leftCensored"
+                  }
+                ],
+                "default": "counted"
+              }
             }
+          }
+        },
+        {
+          "$facet": {
+            "classes": [
+              {
+                "$group": {
+                  "_id": "$class",
+                  "n": {
+                    "$sum": {
+                      "$numberInt": "1"
+                    }
+                  }
+                }
+              }
+            ],
+            "total": [
+              {
+                "$match": {
+                  "class": "counted"
+                }
+              },
+              {
+                "$group": {
+                  "_id": "$bucket",
+                  "n": {
+                    "$sum": {
+                      "$numberInt": "1"
+                    }
+                  }
+                }
+              }
+            ],
+            "byCategory": [
+              {
+                "$match": {
+                  "class": "counted"
+                }
+              },
+              {
+                "$unwind": "$jobCategories"
+              },
+              {
+                "$group": {
+                  "_id": {
+                    "category": "$jobCategories",
+                    "bucket": "$bucket"
+                  },
+                  "n": {
+                    "$sum": {
+                      "$numberInt": "1"
+                    }
+                  }
+                }
+              }
+            ]
           }
         }
       ]
@@ -44,8 +221,12 @@
   ],
   "result": {
     "staleAfterDays": 7,
+    "windowDays": 30,
+    "since": "2026-10-31T12:00:00Z",
     "cutoff": "2026-11-30T12:00:00Z",
+    "uncertain": 0,
     "seenOnce": 0,
+    "leftCensored": 0,
     "count": 0,
     "medianDays": null,
     "p75Days": null,

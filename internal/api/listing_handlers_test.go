@@ -17,19 +17,25 @@ func getRequest(t *testing.T, st *fakeStorage, path string) *httptest.ResponseRe
 }
 
 func TestListingDurationEndpoint(t *testing.T) {
-	st := &fakeStorage{aggResult: []bson.M{
-		{"days": 4.0, "jobCategories": bson.A{"SOFTWARE_DEVELOPER"}},
-		{"days": 8.0, "jobCategories": bson.A{"SOFTWARE_DEVELOPER", "DEVOPS_ENGINEER"}},
-		{"days": 0.0},
-	}}
+	st := &fakeStorage{aggResult: []bson.M{{
+		"classes": bson.A{bson.M{"_id": "counted", "n": int32(2)}, bson.M{"_id": "uncertain", "n": int32(3)}, bson.M{"_id": "seenOnce", "n": int32(1)}},
+		"total":   bson.A{bson.M{"_id": 4.0, "n": int32(1)}, bson.M{"_id": 8.0, "n": int32(1)}},
+		"byCategory": bson.A{
+			bson.M{"_id": bson.M{"category": "SOFTWARE_DEVELOPER", "bucket": 4.0}, "n": int32(1)},
+			bson.M{"_id": bson.M{"category": "SOFTWARE_DEVELOPER", "bucket": 8.0}, "n": int32(1)},
+			bson.M{"_id": bson.M{"category": "DEVOPS_ENGINEER", "bucket": 8.0}, "n": int32(1)},
+		},
+	}}}
 	rec := getRequest(t, st, "/api/v1/stats/listing-duration")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d; body: %s", rec.Code, rec.Body.String())
 	}
 	var got struct {
 		StaleAfterDays float64  `json:"staleAfterDays"`
+		WindowDays     float64  `json:"windowDays"`
 		Count          int      `json:"count"`
 		SeenOnce       int      `json:"seenOnce"`
+		Uncertain      int      `json:"uncertain"`
 		MedianDays     *float64 `json:"medianDays"`
 		ByCategory     []struct {
 			Category   string   `json:"category"`
@@ -40,7 +46,8 @@ func TestListingDurationEndpoint(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got.StaleAfterDays != 7 || got.Count != 2 || got.SeenOnce != 1 || got.MedianDays == nil || *got.MedianDays != 6 {
+	if got.StaleAfterDays != 7 || got.WindowDays != 180 || got.Count != 2 || got.SeenOnce != 1 || got.Uncertain != 3 ||
+		got.MedianDays == nil || *got.MedianDays != 6 {
 		t.Errorf("result = %+v", got)
 	}
 	if len(got.ByCategory) != 2 || got.ByCategory[0].Category != "SOFTWARE_DEVELOPER" || got.ByCategory[0].Count != 2 {
@@ -51,14 +58,23 @@ func TestListingDurationEndpoint(t *testing.T) {
 	}
 }
 
-func TestListingDurationWithoutJobsHasNullPercentiles(t *testing.T) {
-	rec := getRequest(t, &fakeStorage{}, "/api/v1/stats/listing-duration")
+func TestListingDurationWindow(t *testing.T) {
+	rec := getRequest(t, &fakeStorage{}, "/api/v1/stats/listing-duration?window=30d")
 	var got map[string]any
 	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
+	if rec.Code != http.StatusOK || got["windowDays"] != 30.0 || got["since"] != "2026-10-31T12:00:00Z" {
+		t.Errorf("window=30d: %d %v", rec.Code, got)
+	}
 	if got["count"] != 0.0 || got["medianDays"] != nil || got["byCategory"] == nil {
 		t.Errorf("empty result = %v, want count 0, null percentiles and byCategory []", got)
+	}
+	for _, q := range []string{"window=180", "window=0d", "window=12h", "window=3651d", "window=half", "window=", "window=30d&window=60d"} {
+		rec := getRequest(t, &fakeStorage{}, "/api/v1/stats/listing-duration?"+q)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", q, rec.Code)
+		}
 	}
 }
 
