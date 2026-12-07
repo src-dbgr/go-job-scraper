@@ -5,13 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"job-scraper/internal/metrics/domains"
 	"job-scraper/internal/models"
 	"job-scraper/internal/scraper"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 )
@@ -640,10 +643,6 @@ type panickingScraper struct{}
 func (panickingScraper) Name() string                                 { return "panic" }
 func (panickingScraper) Scrape(context.Context) ([]models.Job, error) { panic("boom") }
 
-type panickingProcessor struct{}
-
-func (panickingProcessor) Process(context.Context, models.Job) (models.Job, error) { panic("boom") }
-
 func TestPanicFailsRunAndFreesKey(t *testing.T) {
 	svc := NewScraperService(context.Background(), &fakeStorage{}, quickProcessor{}, 0)
 
@@ -669,10 +668,84 @@ func TestPanicFailsRunAndFreesKey(t *testing.T) {
 }
 
 // A panic while processing one job is logged; the workers and the run carry on.
-func TestPanicInJobProcessingDoesNotStopRun(t *testing.T) {
-	svc := NewScraperService(context.Background(), &fakeStorage{}, panickingProcessor{}, 0)
+// A panic while processing one job is logged and counted; the workers carry on with the
+// other jobs, but the run ends as failed, so that a processor bug is not hidden.
+func TestPanicInJobProcessingFailsRun(t *testing.T) {
+	st := &fakeStorage{}
+	proc := &sometimesPanickingProcessor{}
+	svc := NewScraperService(context.Background(), st, proc, 0)
+	panics := domains.ScraperErrors.WithLabelValues("aborting", "panic")
+	before := testutil.ToFloat64(panics)
+
 	res, err := svc.ExecuteScraping(context.Background(), "a", &abortingPageScraper{}, 2)
-	if err != nil || res.Status != StatusCompleted || res.TotalJobs != 4 || res.ProcessedJobs != 0 {
-		t.Fatalf("want Completed with 4 found, 0 processed, got %+v, %v", res, err)
+	if !errors.Is(err, errRunPanicked) || res.Status != StatusFailed {
+		t.Fatalf("want Failed with errRunPanicked, got %+v, %v", res, err)
 	}
+	// Jobs ending in /a panic (one per page); the jobs ending in /b are saved.
+	if res.TotalJobs != 4 || res.ProcessedJobs != 2 || st.saved.Load() != 2 || proc.calls.Load() != 4 {
+		t.Fatalf("total/processed/saved/calls = %d/%d/%d/%d, want 4/2/2/4",
+			res.TotalJobs, res.ProcessedJobs, st.saved.Load(), proc.calls.Load())
+	}
+	if s := svc.Statuses()[0]; s.Status != StatusFailed || s.Error != "scrape failed" || s.Jobs != 2 {
+		t.Fatalf("status = %+v", s)
+	}
+	if got := testutil.ToFloat64(panics) - before; got != 2 {
+		t.Fatalf("panic metric rose by %v, want 2", got)
+	}
+}
+
+// sometimesPanickingProcessor panics for job URLs ending in /a.
+type sometimesPanickingProcessor struct{ calls atomic.Int64 }
+
+func (p *sometimesPanickingProcessor) Process(_ context.Context, job models.Job) (models.Job, error) {
+	p.calls.Add(1)
+	if strings.HasSuffix(job.URL, "/a") {
+		panic("boom")
+	}
+	return job, nil
+}
+
+// panicOnPage2Scraper returns two jobs on page 1 and panics on page 2.
+type panicOnPage2Scraper struct{}
+
+func (panicOnPage2Scraper) Name() string                                 { return "panic-page" }
+func (panicOnPage2Scraper) Scrape(context.Context) ([]models.Job, error) { return nil, nil }
+func (panicOnPage2Scraper) ScrapePage(_ context.Context, page int, _ map[string]bool) ([]models.Job, int, error) {
+	if page == 2 {
+		panic("boom in ScrapePage")
+	}
+	return []models.Job{{URL: "https://example.test/p/1"}, {URL: "https://example.test/p/2"}}, 20, nil
+}
+
+// A panic in the page producer must not leave the workers behind, and the counts reached
+// before it stay in the result and the status.
+func TestPanicInScrapePageStopsWorkers(t *testing.T) {
+	before := runtime.NumGoroutine()
+	panics := domains.ScraperErrors.WithLabelValues("panic-page", "panic")
+	metricBefore := testutil.ToFloat64(panics)
+
+	svc := NewScraperService(context.Background(), &fakeStorage{}, quickProcessor{}, 0)
+	res, err := svc.ExecuteScraping(context.Background(), "a", panicOnPage2Scraper{}, 3)
+	if !errors.Is(err, errRunPanicked) || res.Status != StatusFailed {
+		t.Fatalf("ExecuteScraping: want Failed with errRunPanicked, got %+v, %v", res, err)
+	}
+	if res.TotalJobs != 2 || res.ProcessedJobs != 2 {
+		t.Fatalf("total/processed = %d/%d, want 2/2", res.TotalJobs, res.ProcessedJobs)
+	}
+	if s := svc.Statuses()[0]; s.TotalJobs != 2 || s.Jobs != 2 || s.Error != "scrape failed" {
+		t.Fatalf("status = %+v", s)
+	}
+
+	wait, err := svc.StartScraping(context.Background(), "a", panicOnPage2Scraper{}, 3)
+	if err != nil {
+		t.Fatalf("StartScraping: %v", err)
+	}
+	if res, err := wait(); !errors.Is(err, errRunPanicked) || res.TotalJobs != 2 {
+		t.Fatalf("StartScraping: want errRunPanicked with 2 jobs, got %+v, %v", res, err)
+	}
+
+	if got := testutil.ToFloat64(panics) - metricBefore; got != 2 {
+		t.Fatalf("panic metric rose by %v, want 2", got)
+	}
+	waitForGoroutines(t, before)
 }
