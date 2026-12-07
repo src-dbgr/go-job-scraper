@@ -122,16 +122,12 @@ func (c *Client) GetMongoClient() *mongo.Client {
 	return c.client
 }
 
-// jobListFilter returns the filter of ListJobs: all jobs, or those still listed
-// (lastSeen >= cutoff) or no longer listed (lastSeen < cutoff).
+// jobListFilter returns the filter of ListJobs: opts.Filter, or all jobs.
 func jobListFilter(opts storage.JobListOptions) bson.D {
-	switch opts.Listed {
-	case storage.ListedActive:
-		return bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$gte", Value: opts.ListedCutoff}}}}
-	case storage.ListedInactive:
-		return bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$lt", Value: opts.ListedCutoff}}}}
+	if opts.Filter == nil {
+		return bson.D{}
 	}
-	return bson.D{}
+	return opts.Filter
 }
 
 // jobListFindOptions turns a page request into Mongo find options: sort by the date

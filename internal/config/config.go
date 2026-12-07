@@ -65,6 +65,10 @@ type Config struct {
 	// ListingStaleAfter is how long a job may go unseen by the scrape runs (lastSeen)
 	// before it counts as no longer listed (GET /jobs?active=, /stats/listing-duration).
 	ListingStaleAfter time.Duration
+	// ListingSafePageMargin is how many pages before the last page of a scraper's
+	// window (default_pages) a job must have been last seen on to count as safely
+	// delisted rather than uncertain; >= 0.
+	ListingSafePageMargin int
 
 	Processor struct {
 		Type      string // "openai", "ollama", etc.
@@ -159,6 +163,9 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	if config.ListingStaleAfter, err = loadListingStaleAfter(v); err != nil {
+		return nil, err
+	}
+	if config.ListingSafePageMargin, err = loadSafePageMargin(v); err != nil {
 		return nil, err
 	}
 
@@ -274,7 +281,25 @@ const (
 	DefaultScrapeFailureThreshold = 0.2
 	DefaultScrapeFailureMinJobs   = 5
 	DefaultListingStaleAfter      = 7 * 24 * time.Hour
+	DefaultListingSafePageMargin  = 1
 )
+
+// maxSafePageMargin caps listing_safe_page_margin (max_pages is at most a few dozen).
+const maxSafePageMargin = 100
+
+// loadSafePageMargin reads listing_safe_page_margin, an integer 0..maxSafePageMargin.
+// An unset or empty key yields DefaultListingSafePageMargin.
+func loadSafePageMargin(v *viper.Viper) (int, error) {
+	raw := strings.TrimSpace(v.GetString("listing_safe_page_margin"))
+	if raw == "" {
+		return DefaultListingSafePageMargin, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 || n > maxSafePageMargin {
+		return 0, fmt.Errorf("listing_safe_page_margin must be an integer between 0 and %d, got %q", maxSafePageMargin, raw)
+	}
+	return n, nil
+}
 
 // minListingStaleAfter is the smallest listing_stale_after: below it a single late or
 // failed run would mark every job as no longer listed.
@@ -288,7 +313,7 @@ func loadListingStaleAfter(v *viper.Viper) (time.Duration, error) {
 	if raw == "" {
 		return DefaultListingStaleAfter, nil
 	}
-	d, err := parseDaysOrDuration(raw)
+	d, err := ParseDaysOrDuration(raw)
 	if err != nil || d < minListingStaleAfter {
 		return 0, fmt.Errorf("listing_stale_after must be whole days (e.g. 7d) or a duration with unit (e.g. 36h), at least %v, got %q",
 			minListingStaleAfter, raw)
@@ -296,9 +321,9 @@ func loadListingStaleAfter(v *viper.Viper) (time.Duration, error) {
 	return d, nil
 }
 
-// parseDaysOrDuration parses "<n>d" (n whole days, n >= 1) or a time.ParseDuration
-// value.
-func parseDaysOrDuration(raw string) (time.Duration, error) {
+// ParseDaysOrDuration parses "<n>d" (n whole days, 1..3650) or a time.ParseDuration
+// value (a unit is required; a bare number is an error).
+func ParseDaysOrDuration(raw string) (time.Duration, error) {
 	if days, ok := strings.CutSuffix(raw, "d"); ok {
 		n, err := strconv.Atoi(days)
 		if err != nil || n < 1 || n > 3650 {

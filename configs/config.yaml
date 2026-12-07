@@ -50,6 +50,11 @@ scrape_failure_min_jobs: 5     # override with SCRAPE_FAILURE_MIN_JOBS
 # Only the scraped search pages are seen: a job that is still online but beyond
 # max_pages/default_pages of its query counts as not listed.
 listing_stale_after: 7d  # override with LISTING_STALE_AFTER
+# A job not seen for listing_stale_after only counts as delisted if it was last seen on
+# a page at least this many pages before the last page a scheduled run scrapes
+# (lastSeenPage <= default_pages - 1 - margin, per scraper); otherwise, or on an unknown
+# page, it is "uncertain": it may just have slid beyond the scraped pages. 0..100.
+listing_safe_page_margin: 1  # override with LISTING_SAFE_PAGE_MARGIN
 
 scrapers:
   jobsch:

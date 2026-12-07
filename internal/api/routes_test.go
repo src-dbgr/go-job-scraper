@@ -73,11 +73,16 @@ func (f *fakeStorage) AggregateJobs(ctx context.Context, pipeline mongo.Pipeline
 // testStaleAfter is listing_stale_after in the tests (the shipped default).
 const testStaleAfter = 7 * 24 * time.Hour
 
+// testListing are the listing settings of newTestAPI: the shipped defaults.
+var testListing = services.ListingOptions{
+	StaleAfter: testStaleAfter, SafePageMargin: 1, Pages: map[string]int{"jobsch": 5},
+}
+
 // testNow is the clock of newTestAPI.
 var testNow = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
 func newTestAPI(st *fakeStorage) *API {
-	a := NewAPI(nil, st, nil, nil, services.NewStatsServices(st, testStaleAfter), Options{})
+	a := NewAPI(nil, st, nil, nil, services.NewStatsServices(st, testListing), Options{})
 	a.now = func() time.Time { return testNow }
 	return a
 }

@@ -14,7 +14,8 @@
             "_id": {
               "$dateToString": {
                 "format": "%Y-%m-%d",
-                "date": "$firstSeen"
+                "date": "$firstSeen",
+                "timezone": "Europe/Zurich"
               }
             },
             "count": {

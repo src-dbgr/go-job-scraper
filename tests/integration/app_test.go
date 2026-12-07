@@ -405,8 +405,8 @@ scrapers:
   jobsch:
     base_url: %[3]q
     api_key: test-key
-    default_pages: 1
-    max_pages: 1
+    default_pages: 5
+    max_pages: 5
     schedule: "0 0 1 1 *"
 logging:
   level: info
@@ -959,77 +959,102 @@ func TestJobScraper(t *testing.T) {
 	})
 
 	t.Run("Listing Lifecycle", func(t *testing.T) {
-		// Jobs with known listing times: two delisted (lastSeen older than the default
-		// listing_stale_after of 7 days), one still listed.
+		// Jobs with known listing times. default_pages is 5 and listing_safe_page_margin
+		// 1, so a job last seen on page 1..3 and not for 7 days is safely delisted; one
+		// last seen on page 4..5 or on an unknown page is uncertain.
 		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
 		jobs := mc.Database("jobsdb_test").Collection("jobs")
 		now := time.Now().UTC().Truncate(time.Millisecond)
 		days := func(n float64) time.Time { return now.Add(-time.Duration(n * 24 * float64(time.Hour))) }
+		job := func(title string, cats []string, first, last float64, page int, posted float64) bson.M {
+			doc := bson.M{"title": title, "url": upstream.URL + "/lifecycle-" + title, "source": "jobsch",
+				"jobCategories": cats, "firstSeen": days(first), "lastSeen": days(last), "postingDate": days(posted)}
+			if page > 0 {
+				doc["lastSeenPage"] = page
+			}
+			return doc
+		}
+		sw, ops := []string{"SOFTWARE_DEVELOPER"}, []string{"DEVOPS_ENGINEER"}
 		docs := []interface{}{
-			bson.M{"title": "Gone A", "url": upstream.URL + "/lifecycle-a", "jobCategories": []string{"SOFTWARE_DEVELOPER"},
-				"firstSeen": days(40), "lastSeen": days(30)},
-			bson.M{"title": "Gone B", "url": upstream.URL + "/lifecycle-b", "jobCategories": []string{"SOFTWARE_DEVELOPER", "DEVOPS_ENGINEER"},
-				"firstSeen": days(50), "lastSeen": days(20)},
-			bson.M{"title": "Listed C", "url": upstream.URL + "/lifecycle-c", "jobCategories": []string{"DEVOPS_ENGINEER"},
-				"firstSeen": days(3), "lastSeen": days(0.05)},
+			job("A", sw, 40, 30, 1, 40), // delisted, 10 days
+			job("B", []string{"SOFTWARE_DEVELOPER", "DEVOPS_ENGINEER"}, 50, 20, 3, 51), // delisted, 30 days
+			job("C", ops, 3, 0.05, 5, 3),   // still listed
+			job("D", sw, 30, 15, 5, 30),    // uncertain: last page
+			job("E", sw, 30, 15, 0, 30),    // uncertain: page unknown
+			job("F", sw, 60, 25, 2, 70),    // left-censored: posted 10 days before firstSeen
+			job("G", sw, 12, 12, 2, 12),    // seen once
+			job("H", sw, 110, 100, 1, 110), // delisted 10 days, outside a 30d window
 		}
 		ins, err := jobs.InsertMany(ctx, docs)
 		require.NoError(t, err)
 		t.Cleanup(func() { _, _ = jobs.DeleteMany(context.Background(), bson.M{"_id": bson.M{"$in": ins.InsertedIDs}}) })
 
-		// Expected sets from the database itself: every other job of the earlier
-		// subtests was seen just now, except the backfilled legacy job (2025).
 		cutoff := now.Add(-7 * 24 * time.Hour)
 		wantActive, err := jobs.CountDocuments(ctx, bson.M{"lastSeen": bson.M{"$gte": cutoff}})
 		require.NoError(t, err)
-		wantInactive, err := jobs.CountDocuments(ctx, bson.M{"lastSeen": bson.M{"$lt": cutoff}})
-		require.NoError(t, err)
-		require.Equal(t, int64(2), wantInactive, "Gone A and Gone B; the backfilled legacy job has no lastSeen")
-
 		for _, tc := range []struct {
 			query string
-			want  int64
-		}{{"active=true", wantActive}, {"active=false", wantInactive}} {
+			want  []string // titles of the inserted jobs; nil = check the count only
+			count int64
+		}{
+			{"active=true", nil, wantActive},
+			{"active=false", []string{"G", "A", "B", "F", "H"}, 5},
+			{"active=uncertain", []string{"D", "E"}, 2},
+		} {
 			resp, err := client.Get(baseURL + "/api/v1/jobs?" + tc.query + "&sort=-lastSeen&limit=500")
 			require.NoError(t, err)
 			var page []models.Job
 			require.NoError(t, json.NewDecoder(resp.Body).Decode(&page))
 			_ = resp.Body.Close()
 			require.Equal(t, http.StatusOK, resp.StatusCode)
-			assert.Equal(t, strconv.FormatInt(tc.want, 10), resp.Header.Get("X-Total-Count"), tc.query)
-			require.Len(t, page, int(tc.want), tc.query)
-			for i, job := range page {
-				require.NotNil(t, job.LastSeen, tc.query)
-				if tc.query == "active=true" {
-					assert.False(t, job.LastSeen.Before(cutoff), "%s listed in %s", job.Title, tc.query)
-				} else {
-					assert.True(t, job.LastSeen.Before(cutoff), "%s listed in %s", job.Title, tc.query)
-				}
+			assert.Equal(t, strconv.FormatInt(tc.count, 10), resp.Header.Get("X-Total-Count"), tc.query)
+			require.Len(t, page, int(tc.count), tc.query)
+			var titles []string
+			for i, j := range page {
+				require.NotNil(t, j.LastSeen, tc.query)
+				assert.Equal(t, tc.query == "active=true", !j.LastSeen.Before(cutoff), "%s in %s", j.Title, tc.query)
 				if i > 0 {
-					assert.False(t, job.LastSeen.After(*page[i-1].LastSeen), "sorted by lastSeen, newest first")
+					assert.False(t, j.LastSeen.After(*page[i-1].LastSeen), "sorted by lastSeen, newest first")
 				}
+				titles = append(titles, j.Title)
+			}
+			if tc.want != nil {
+				assert.ElementsMatch(t, tc.want, titles, tc.query)
 			}
 		}
 
-		var dur struct {
-			StaleAfterDays float64  `json:"staleAfterDays"`
-			Count          int      `json:"count"`
-			SeenOnce       int      `json:"seenOnce"`
-			MedianDays     *float64 `json:"medianDays"`
-			P90Days        *float64 `json:"p90Days"`
-			ByCategory     []struct {
+		type durStats struct {
+			Count        int      `json:"count"`
+			MedianDays   *float64 `json:"medianDays"`
+			P90Days      *float64 `json:"p90Days"`
+			WindowDays   float64  `json:"windowDays"`
+			Uncertain    int      `json:"uncertain"`
+			SeenOnce     int      `json:"seenOnce"`
+			LeftCensored int      `json:"leftCensored"`
+			ByCategory   []struct {
 				Category   string   `json:"category"`
 				Count      int      `json:"count"`
 				MedianDays *float64 `json:"medianDays"`
 			} `json:"byCategory"`
 		}
+		var dur durStats
 		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/listing-duration", &dur))
-		t.Logf("listing duration: %+v", dur)
-		assert.Equal(t, 7.0, dur.StaleAfterDays)
-		assert.Equal(t, 2, dur.Count, "Gone A (10 days) and Gone B (30 days)")
-		assert.Equal(t, 0, dur.SeenOnce, "the backfilled legacy job has no lastSeen and is not delisted")
+		t.Logf("listing duration (180d): %+v", dur)
+		assert.Equal(t, 180.0, dur.WindowDays)
+		assert.Equal(t, 3, dur.Count, "A (10), B (30), H (10)")
+		assert.Equal(t, 2, dur.Uncertain, "D and E")
+		assert.Equal(t, 1, dur.SeenOnce, "G")
+		assert.Equal(t, 1, dur.LeftCensored, "F")
+		require.NotNil(t, dur.MedianDays)
+		assert.Equal(t, 10.0, *dur.MedianDays)
+		assert.Equal(t, 26.0, *dur.P90Days)
+
+		dur = durStats{}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/listing-duration?window=30d", &dur))
+		t.Logf("listing duration (30d): %+v", dur)
+		assert.Equal(t, 2, dur.Count, "H was last seen before the window")
 		require.NotNil(t, dur.MedianDays)
 		assert.Equal(t, 20.0, *dur.MedianDays)
 		assert.Equal(t, 28.0, *dur.P90Days)
@@ -1039,6 +1064,11 @@ func TestJobScraper(t *testing.T) {
 			cats[c.Category] = *c.MedianDays
 		}
 		assert.Equal(t, map[string]float64{"SOFTWARE_DEVELOPER": 20, "DEVOPS_ENGINEER": 30}, cats)
+
+		resp, err := client.Get(baseURL + "/api/v1/stats/listing-duration?window=180")
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "a window without unit is rejected")
 
 		var perDay []struct {
 			Day   string `json:"day"`
@@ -1050,7 +1080,9 @@ func TestJobScraper(t *testing.T) {
 			got[d.Day] = d.Count
 			sum += d.Count
 		}
-		assert.Equal(t, 1, got[days(40).Format(time.DateOnly)], "Gone A by its firstSeen day: %v", perDay)
+		zurich, err := time.LoadLocation("Europe/Zurich")
+		require.NoError(t, err)
+		assert.Equal(t, 1, got[days(110).In(zurich).Format(time.DateOnly)], "H by its firstSeen day in Zurich: %v", perDay)
 		assert.Equal(t, 1, got["2025-05-06"], "the backfilled legacy job by its ObjectID day")
 		withFirstSeen, err := jobs.CountDocuments(ctx, bson.M{"firstSeen": bson.M{"$type": "date"}})
 		require.NoError(t, err)

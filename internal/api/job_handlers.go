@@ -10,6 +10,7 @@ import (
 
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
+	"job-scraper/internal/services"
 	"job-scraper/internal/storage"
 
 	"github.com/gorilla/mux"
@@ -29,21 +30,22 @@ const (
 // active filter (all jobs without it).
 //
 // Query: limit (1..500, default 50), skip or offset (>= 0), sort ([-]postingDate,
-// [-]lastSeen or [-]firstSeen), active (true | false: lastSeen within
-// listing_stale_after or not).
+// [-]lastSeen or [-]firstSeen), active (true: still listed; false: safely delisted;
+// uncertain: not seen lately, but last seen near the end of the scraped pages; see
+// services.ListingStatsService).
 func (a *API) getJobs(w http.ResponseWriter, r *http.Request) {
-	opts, err := parseJobListOptions(r.URL.Query())
+	opts, status, err := parseJobListOptions(r.URL.Query())
 	if err != nil {
 		respondError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if opts.Listed != storage.ListedAny {
+	if status != 0 {
 		if a.listing == nil {
 			log.Error().Msg("active filter without listing statistics service")
 			respondError(w, "Internal server error", http.StatusInternalServerError)
 			return
 		}
-		opts.ListedCutoff = a.listing.CutoffAt(a.now())
+		opts.Filter = a.listing.ListingFilter(status, a.now())
 	}
 
 	jobs, total, err := a.storage.ListJobs(r.Context(), opts)
@@ -60,42 +62,45 @@ func (a *API) getJobs(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, jobs)
 }
 
-func parseJobListOptions(q url.Values) (storage.JobListOptions, error) {
+// parseJobListOptions reads the query of GET /jobs; status is the listing status the
+// active parameter asks for (0 = all jobs).
+func parseJobListOptions(q url.Values) (storage.JobListOptions, services.ListingStatus, error) {
+	var status services.ListingStatus
 	opts := storage.JobListOptions{Limit: defaultJobsLimit}
 
 	limit, ok, err := intParam(q, "limit")
 	if err != nil {
-		return opts, err
+		return opts, status, err
 	}
 	if ok {
 		if limit < 1 || limit > maxJobsLimit {
-			return opts, fmt.Errorf("limit must be between 1 and %d", maxJobsLimit)
+			return opts, status, fmt.Errorf("limit must be between 1 and %d", maxJobsLimit)
 		}
 		opts.Limit = limit
 	}
 
 	skip, hasSkip, err := intParam(q, "skip")
 	if err != nil {
-		return opts, err
+		return opts, status, err
 	}
 	offset, hasOffset, err := intParam(q, "offset")
 	if err != nil {
-		return opts, err
+		return opts, status, err
 	}
 	if hasSkip && hasOffset {
-		return opts, errors.New("use either skip or offset, not both")
+		return opts, status, errors.New("use either skip or offset, not both")
 	}
 	if hasOffset {
 		skip = offset
 	}
 	if skip < 0 {
-		return opts, errors.New("skip/offset must not be negative")
+		return opts, status, errors.New("skip/offset must not be negative")
 	}
 	opts.Skip = skip
 
 	if vals, ok := q["sort"]; ok {
 		if len(vals) != 1 {
-			return opts, errors.New("sort must be given once")
+			return opts, status, errors.New("sort must be given once")
 		}
 		field, desc := strings.CutPrefix(vals[0], "-")
 		switch field {
@@ -103,25 +108,27 @@ func parseJobListOptions(q url.Values) (storage.JobListOptions, error) {
 		case storage.SortLastSeen, storage.SortFirstSeen:
 			opts.SortBy = field
 		default:
-			return opts, errors.New("sort must be postingDate, lastSeen or firstSeen, optionally with a leading - (newest first)")
+			return opts, status, errors.New("sort must be postingDate, lastSeen or firstSeen, optionally with a leading - (newest first)")
 		}
 		opts.Ascending = !desc
 	}
 
 	if vals, ok := q["active"]; ok {
 		if len(vals) != 1 {
-			return opts, errors.New("active must be given once")
+			return opts, status, errors.New("active must be given once")
 		}
 		switch vals[0] {
 		case "true":
-			opts.Listed = storage.ListedActive
+			status = services.ListingActive
 		case "false":
-			opts.Listed = storage.ListedInactive
+			status = services.ListingDelisted
+		case "uncertain":
+			status = services.ListingUncertain
 		default:
-			return opts, errors.New("active must be true or false")
+			return opts, status, errors.New("active must be true, false or uncertain")
 		}
 	}
-	return opts, nil
+	return opts, status, nil
 }
 
 // intParam reads an optional integer query parameter that may appear at most once.
