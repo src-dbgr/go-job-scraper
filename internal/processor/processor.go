@@ -2,14 +2,33 @@ package processor
 
 import (
 	"context"
+	"errors"
 	"job-scraper/internal/models"
 	"sync"
 	"time"
 )
 
+// JobProcessor structures one scraped job. An error that wraps ErrSkipped means the job
+// was deliberately left out (e.g. not an IT job); it is not a failure.
 type JobProcessor interface {
 	Process(ctx context.Context, job models.Job) (models.Job, error)
 }
+
+// ErrSkipped marks a job a processor deliberately does not return because it is not
+// relevant (the prompt skips non-IT postings, apprenticeships and internships). Test
+// with errors.Is; a *SkipError carries the details.
+var ErrSkipped = errors.New("job skipped as not relevant")
+
+// SkipError is the error of a deliberately skipped job; it matches ErrSkipped.
+type SkipError struct {
+	Reason      string // why the job was skipped, for logs
+	SourceTitle string // the job title from the source data, if known
+}
+
+func (e *SkipError) Error() string { return ErrSkipped.Error() + ": " + e.Reason }
+
+// Is makes errors.Is(err, ErrSkipped) true for every *SkipError.
+func (e *SkipError) Is(target error) bool { return target == ErrSkipped }
 
 // RunStats sums the LLM requests of one scrape run. A processor adds to the RunStats
 // in the context of Process (see WithRunStats). Safe for concurrent use.

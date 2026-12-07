@@ -22,5 +22,5 @@ Fields to extract:
 - **remote**: Whether the job allows remote work (yes/no)
 - **languages**: Languages required (e.g., English, German)
 
-If the job is not in the IT field, skip it. Also, skip any apprenticeships or internships.
+If the job is not in the IT field, or it is an apprenticeship or internship, skip it: return exactly {"relevant": false} and nothing else.
 Provide the extracted information in valid JSON format. Do not add anything else to the response. If a job category does not perfectly match, select the closest relevant category.
