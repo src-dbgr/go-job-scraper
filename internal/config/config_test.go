@@ -13,7 +13,7 @@ import (
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{
-		"API_PORT", "API_TOKEN", "SCRAPE_RUN_TIMEOUT", "SCRAPE_FAILURE_THRESHOLD", "MONGODB_URI", "MONGODB_DATABASE", "PROCESSOR_TYPE", "PROMETHEUS_PORT",
+		"API_PORT", "API_TOKEN", "SCRAPE_RUN_TIMEOUT", "SCRAPE_FAILURE_THRESHOLD", "SCRAPE_FAILURE_MIN_JOBS", "MONGODB_URI", "MONGODB_DATABASE", "PROCESSOR_TYPE", "PROMETHEUS_PORT",
 		"OLLAMA_MODEL", "OLLAMA_API_URL", "OLLAMA_API_KEY",
 		"SCRAPERS_JOBSCH_QUERY", "SCRAPERS_JOBSCH_PAGE_SIZE", "SCRAPERS_JOBSCH_API_KEY",
 		"PROCESSOR_PROMPT_DIR", "JOBSCRAPER_PROMPT_PATH",
@@ -168,8 +168,11 @@ func TestShippedConfigDefaults(t *testing.T) {
 	if cfg.ScrapeRunTimeout != 2*time.Hour {
 		t.Errorf("scrape_run_timeout = %v, want 2h", cfg.ScrapeRunTimeout)
 	}
-	if cfg.ScrapeFailureThreshold == nil || *cfg.ScrapeFailureThreshold != 0.2 {
-		t.Errorf("scrape_failure_threshold = %v, want 0.2", cfg.ScrapeFailureThreshold)
+	if cfg.ScrapeFailureThreshold != 0.2 || cfg.ScrapeFailureMinJobs != 5 {
+		t.Errorf("scrape_failure_threshold/min_jobs = %v/%d, want 0.2/5", cfg.ScrapeFailureThreshold, cfg.ScrapeFailureMinJobs)
+	}
+	if cfg.ScrapeFailureThreshold != DefaultScrapeFailureThreshold || cfg.ScrapeFailureMinJobs != DefaultScrapeFailureMinJobs {
+		t.Errorf("config.yaml and the code fallbacks differ")
 	}
 	if cfg.Ollama.Timeout != 300*time.Second || cfg.Ollama.Concurrency != 1 || cfg.Ollama.KeepAlive != "30m0s" {
 		t.Errorf("ollama timeout/concurrency/keep_alive = %v/%d/%q, want 300s/1/30m0s",
@@ -444,12 +447,13 @@ func TestLoadConfigScrapeFailureThreshold(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if cfg.ScrapeFailureThreshold != nil {
-		t.Errorf("unset scrape_failure_threshold = %v, want nil (no check)", *cfg.ScrapeFailureThreshold)
+	if cfg.ScrapeFailureThreshold != 0.2 || cfg.ScrapeFailureMinJobs != 5 {
+		t.Errorf("unset keys: threshold/min_jobs = %v/%d, want the fallbacks 0.2/5",
+			cfg.ScrapeFailureThreshold, cfg.ScrapeFailureMinJobs)
 	}
 
 	writeConfig(t, testYAML+"scrape_failure_threshold: 0.35\n")
-	if cfg, err := LoadConfig(); err != nil || cfg.ScrapeFailureThreshold == nil || *cfg.ScrapeFailureThreshold != 0.35 {
+	if cfg, err := LoadConfig(); err != nil || cfg.ScrapeFailureThreshold != 0.35 {
 		t.Errorf("yaml value: %v, %v", cfg, err)
 	}
 
@@ -459,7 +463,7 @@ func TestLoadConfigScrapeFailureThreshold(t *testing.T) {
 	}{{"0", 0}, {"1", 1}, {"0.5", 0.5}, {" 0.1 ", 0.1}} {
 		t.Setenv("SCRAPE_FAILURE_THRESHOLD", tc.raw)
 		cfg, err := LoadConfig()
-		if err != nil || cfg.ScrapeFailureThreshold == nil || *cfg.ScrapeFailureThreshold != tc.want {
+		if err != nil || cfg.ScrapeFailureThreshold != tc.want {
 			t.Errorf("SCRAPE_FAILURE_THRESHOLD=%q: %v, %v", tc.raw, cfg, err)
 		}
 	}
@@ -468,6 +472,25 @@ func TestLoadConfigScrapeFailureThreshold(t *testing.T) {
 		_, err := LoadConfig()
 		if err == nil || !strings.Contains(err.Error(), "scrape_failure_threshold") {
 			t.Errorf("SCRAPE_FAILURE_THRESHOLD=%q: err = %v, want a scrape_failure_threshold error", bad, err)
+		}
+	}
+}
+
+func TestLoadConfigScrapeFailureMinJobs(t *testing.T) {
+	clearEnv(t)
+	writeConfig(t, testYAML+"scrape_failure_min_jobs: 12\n")
+	if cfg, err := LoadConfig(); err != nil || cfg.ScrapeFailureMinJobs != 12 {
+		t.Errorf("yaml value: %v, %v", cfg, err)
+	}
+	t.Setenv("SCRAPE_FAILURE_MIN_JOBS", "1")
+	if cfg, err := LoadConfig(); err != nil || cfg.ScrapeFailureMinJobs != 1 {
+		t.Errorf("env override: %v, %v", cfg, err)
+	}
+	for _, bad := range []string{"0", "-3", "2.5", "five"} {
+		t.Setenv("SCRAPE_FAILURE_MIN_JOBS", bad)
+		_, err := LoadConfig()
+		if err == nil || !strings.Contains(err.Error(), "scrape_failure_min_jobs") {
+			t.Errorf("SCRAPE_FAILURE_MIN_JOBS=%q: err = %v, want a scrape_failure_min_jobs error", bad, err)
 		}
 	}
 }

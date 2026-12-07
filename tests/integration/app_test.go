@@ -141,9 +141,8 @@ var fakeJobs = []fakeJob{
 	},
 }
 
-// nonITJobs are listed by the fake portal as well, but the LLM skips them as the prompt
-// asks: one with the explicit {"relevant": false} of the current prompt, one with the
-// empty title of older prompts and models. They count as skipped_non_it, not as failed,
+// nonITJobs are listed by the fake portal as well, but the LLM skips them with the
+// {"relevant": false} the prompt asks for. They count as skipped_non_it, not as failed,
 // and are not stored.
 var nonITJobs = []fakeJob{
 	{
@@ -157,6 +156,11 @@ var nonITJobs = []fakeJob{
 		},
 		llmReply: `{"relevant": false}`,
 	},
+}
+
+// brokenJobs are listed by the fake portal, but the LLM answers without a title and
+// without the relevant flag: an unusable result, counted as failed and not stored.
+var brokenJobs = []fakeJob{
 	{
 		id:      "care-1",
 		company: "Pflegeheim Abendrot",
@@ -171,7 +175,9 @@ var nonITJobs = []fakeJob{
 }
 
 // portalJobs are all postings the fake portal lists.
-func portalJobs() []fakeJob { return append(append([]fakeJob(nil), fakeJobs...), nonITJobs...) }
+func portalJobs() []fakeJob {
+	return append(append(append([]fakeJob(nil), fakeJobs...), nonITJobs...), brokenJobs...)
+}
 
 // fakeUpstream is an httptest server standing in for the JobCloud API and the LLM.
 type fakeUpstream struct {
@@ -337,7 +343,8 @@ mongodb:
 processor:
   type: openai
 scrape_run_timeout: 1m
-scrape_failure_threshold: 0
+scrape_failure_threshold: 0.2
+scrape_failure_min_jobs: 1
 scrapers:
   jobsch:
     base_url: %[3]q
@@ -366,6 +373,7 @@ openai:
 	t.Setenv("API_TOKEN", "") // the API stays open in this test
 	t.Setenv("SCRAPE_RUN_TIMEOUT", "")
 	t.Setenv("SCRAPE_FAILURE_THRESHOLD", "")
+	t.Setenv("SCRAPE_FAILURE_MIN_JOBS", "")
 	t.Setenv("MONGODB_URI", mongoURI)
 	t.Setenv("MONGODB_DATABASE", "jobsdb_test")
 	t.Setenv("PROCESSOR_TYPE", "openai")
@@ -453,8 +461,8 @@ func TestJobScraper(t *testing.T) {
 		require.Equal(t, http.StatusAccepted, resp.StatusCode, "scraping request should be accepted")
 
 		// The run ends in the background; its final status stays on the status endpoint.
-		// With scrape_failure_threshold 0 any failed job would end it as
-		// CompletedWithErrors; the skipped non-IT postings must not.
+		// The skipped non-IT posting is no failure; the broken one is: 1 of 4 relevant
+		// jobs failed, 25% > scrape_failure_threshold 0.2, so CompletedWithErrors.
 		type runCounts struct {
 			Jobs         int `json:"jobs"`
 			TotalJobs    int `json:"total_jobs"`
@@ -464,6 +472,7 @@ func TestJobScraper(t *testing.T) {
 			Failed       int `json:"failed"`
 		}
 		var final runCounts
+		var finalError string
 		eventually(t, 30*time.Second, 200*time.Millisecond, func() error {
 			var statuses []struct {
 				Name, Status, Error string
@@ -477,10 +486,10 @@ func TestJobScraper(t *testing.T) {
 					continue
 				}
 				if st.Status != "Running" {
-					if st.Status != "Completed" {
+					if st.Status != "CompletedWithErrors" {
 						return fmt.Errorf("jobsch status %q (error %q) %+v", st.Status, st.Error, st.runCounts)
 					}
-					final = st.runCounts
+					final, finalError = st.runCounts, st.Error
 					return nil
 				}
 				return fmt.Errorf("jobsch still running: %+v", st.runCounts)
@@ -489,10 +498,12 @@ func TestJobScraper(t *testing.T) {
 		})
 		assert.Equal(t, runCounts{
 			Jobs:         len(fakeJobs),
-			TotalJobs:    len(fakeJobs) + len(nonITJobs),
+			TotalJobs:    len(fakeJobs) + len(nonITJobs) + len(brokenJobs),
 			Saved:        len(fakeJobs),
 			SkippedNonIT: len(nonITJobs),
+			Failed:       len(brokenJobs),
 		}, final)
+		assert.Equal(t, "partial failure", finalError)
 
 		var jobs []models.Job
 		require.NoError(t, getJSON(client, baseURL+"/api/v1/jobs", &jobs))

@@ -29,9 +29,12 @@ scrape_run_timeout: 2h  # override with SCRAPE_RUN_TIMEOUT
 
 # Share of failed jobs (LLM or storage errors, failed detail fetches) above which a run
 # ends as CompletedWithErrors instead of Completed, or as Failed if it saved no job.
-# Counted against the jobs found minus those already in the database and those skipped
-# as not relevant (non-IT). 0..1; 0 = any failure counts; unset = no check.
+# Counted against the relevant jobs: those found minus those already in the database
+# and those skipped as not relevant (non-IT). 0..1; 0 = any failure counts.
 scrape_failure_threshold: 0.2  # override with SCRAPE_FAILURE_THRESHOLD
+# The share is judged from this many relevant jobs on (>= 1); with fewer, any failed
+# job ends the run as CompletedWithErrors, never as Failed.
+scrape_failure_min_jobs: 5     # override with SCRAPE_FAILURE_MIN_JOBS
 
 scrapers:
   jobsch:
