@@ -137,6 +137,12 @@ func (p *Processor) Concurrency() int { return p.config.Concurrency }
 func (p *Processor) Process(ctx context.Context, job models.Job) (models.Job, error) {
 	posting := buildLLMInput(job.Description)
 	updatedJob, err := p.extractJobInfo(ctx, posting.Input)
+	var skip *processor.SkipError
+	if errors.As(err, &skip) {
+		// A deliberate skip, not a failure: the caller counts and logs it.
+		skip.SourceTitle = posting.Title
+		return job, skip
+	}
 	if err != nil {
 		return job, apperrors.NewProcessingError(
 			job.ID.Hex(),
@@ -236,18 +242,24 @@ func (p *Processor) extractJobInfo(ctx context.Context, posting string) (*models
 		return nil, apperrors.NewProcessingError("", "LLM returned empty content (increase max_tokens or disable thinking)", fmt.Errorf("empty message content"))
 	}
 
-	job, err := p.jobParser.ParseJob([]byte(extractJSONFromContent(content)))
+	raw := []byte(extractJSONFromContent(content))
+	job, err := p.jobParser.ParseJob(raw)
 	if err != nil {
 		p.countError(errKindParse)
 		p.logUnusableResponse(err, content)
 		return nil, apperrors.NewProcessingError("", "Failed to parse job information", err)
 	}
+	if markedNotRelevant(raw) {
+		p.countError(errKindNotRelevant)
+		return nil, &processor.SkipError{Reason: "LLM marked the job as not relevant"}
+	}
 	if strings.TrimSpace(job.Title) == "" {
 		p.countError(errKindNoTitle)
-		// The prompt asks the LLM to skip non-IT jobs; without a title the result is unusable.
-		err := fmt.Errorf("LLM result has no title (job skipped by the prompt or unusable)")
+		// The prompt asks the LLM to skip non-IT jobs; older prompts and models signal
+		// that with an empty title, so a result without a title counts as skipped.
+		err := &processor.SkipError{Reason: "LLM result has no title (not an IT job, or unusable)"}
 		p.logUnusableResponse(err, content)
-		return nil, apperrors.NewProcessingError("", "Failed to parse job information", err)
+		return nil, err
 	}
 
 	return job, nil
@@ -278,7 +290,10 @@ const (
 	errKindEmpty      = "empty"
 	errKindParse      = "parse"
 	errKindNoTitle    = "no_title" // the prompt skipped the job (mostly non-IT postings)
-	errKindCancelled  = "cancelled"
+	// errKindNotRelevant: the LLM answered {"relevant": false} (non-IT posting,
+	// apprenticeship, internship).
+	errKindNotRelevant = "not_relevant"
+	errKindCancelled   = "cancelled"
 )
 
 func (p *Processor) countError(kind string) {
@@ -523,6 +538,18 @@ func (p *Processor) logUnusableResponse(err error, content string) {
 		Str("provider", p.config.Provider).
 		Str("llm_response", truncateForLog(content, maxLoggedResponseRunes)).
 		Msg("Unusable LLM response")
+}
+
+// markedNotRelevant reports whether the LLM result raw carries "relevant": false. A
+// missing or non-boolean flag does not count: then the title decides.
+func markedNotRelevant(raw []byte) bool {
+	var flag struct {
+		Relevant *bool `json:"relevant"`
+	}
+	if err := json.Unmarshal(raw, &flag); err != nil || flag.Relevant == nil {
+		return false
+	}
+	return !*flag.Relevant
 }
 
 // extractJSONFromContent returns the outermost {...} of the response, dropping code
