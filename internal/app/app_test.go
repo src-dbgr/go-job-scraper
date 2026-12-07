@@ -1,12 +1,17 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 // recorder records the order of shutdown steps and checks each step's context.
@@ -90,5 +95,41 @@ func TestShutdownRunsAllStepsAndJoinsErrors(t *testing.T) {
 	want := []string{"scheduler", "runs", "server", "storage"}
 	if !slices.Equal(r.steps, want) {
 		t.Fatalf("order = %v, want %v", r.steps, want)
+	}
+}
+
+// captureLog sends the global logger to a buffer for the rest of the test.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	old := log.Logger
+	log.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { log.Logger = old })
+	return &buf
+}
+
+func TestShutdownLogsClosingLine(t *testing.T) {
+	ok := func(context.Context) error { return nil }
+	steps := shutdownSteps{stopScheduler: func() {}, awaitRuns: ok, stopServer: ok, closeStorage: ok}
+
+	buf := captureLog(t)
+	if err := shutdown(context.Background(), steps, testTimeouts); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, `"level":"info"`) || !strings.Contains(out, `"message":"Shutdown complete"`) ||
+		!strings.Contains(out, `"shutdown_duration"`) {
+		t.Errorf("log = %s, want an info line \"Shutdown complete\" with shutdown_duration", out)
+	}
+
+	steps.closeStorage = func(context.Context) error { return errors.New("storage failed") }
+	buf.Reset()
+	if err := shutdown(context.Background(), steps, testTimeouts); err == nil {
+		t.Fatal("shutdown: err = nil, want the storage error")
+	}
+	out = buf.String()
+	if strings.Contains(out, "Shutdown complete") ||
+		!strings.Contains(out, `"message":"Shutdown incomplete"`) || !strings.Contains(out, "storage failed") {
+		t.Errorf("log = %s, want an error line \"Shutdown incomplete\" with the error", out)
 	}
 }
