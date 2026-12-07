@@ -44,6 +44,15 @@ type SourceStore interface {
 	SaveJobSource(ctx context.Context, src models.JobSource) error
 }
 
+// SeenStore records that stored jobs are still listed on their portal. It is separate
+// from Storage, so that fakes of Storage need not implement it.
+type SeenStore interface {
+	// MarkJobsSeen sets lastSeen of the jobs stored under urls to at, unless their
+	// lastSeen is later already, in one bulk update. It returns the number of stored
+	// jobs among urls. URLs that are not stored are ignored.
+	MarkJobsSeen(ctx context.Context, urls []string, at time.Time) (matched int64, err error)
+}
+
 // SourceFilter selects stored job sources (see models.JobSource).
 type SourceFilter struct {
 	Source string    // scraper key; empty = all

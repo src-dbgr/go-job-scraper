@@ -33,6 +33,17 @@ type Job struct {
 	WorkModel string   `bson:"workModel,omitempty" json:"workModel,omitempty"`
 	Languages []string `bson:"languages" json:"languages"`
 
+	// Source is the key of the scraper that found the job (e.g. jobsch); empty for jobs
+	// stored before it existed until backfill-seen derives it from the URL.
+	Source string `bson:"source,omitempty" json:"source,omitempty"`
+	// FirstSeen and LastSeen are when a scrape run first and last found the job among
+	// its search hits (UTC). A run updates LastSeen of every known hit without fetching
+	// its details again. Nil for jobs stored before they existed until backfill-seen
+	// fills them. Whether a job is still listed is derived from LastSeen and the config
+	// key listing_stale_after, not stored.
+	FirstSeen *time.Time `bson:"firstSeen,omitempty" json:"firstSeen,omitempty"`
+	LastSeen  *time.Time `bson:"lastSeen,omitempty" json:"lastSeen,omitempty"`
+
 	// SourceData is the scraped source data as fetched (for JobCloud the full detail
 	// JSON). It is never stored with the job or sent by the API; the scrape run keeps it
 	// in job_sources (see JobSource) once the job is saved.

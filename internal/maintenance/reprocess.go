@@ -71,8 +71,13 @@ type concurrencyLimiter interface {
 	Concurrency() int
 }
 
-// keptFields are the job fields Reprocess never writes: the identity of the job.
-var keptFields = map[string]bool{"_id": true, "url": true, "link": true}
+// keptFields are the job fields Reprocess never writes: the identity of the job and
+// what the scrape runs observed about it (source, firstSeen, lastSeen), which the
+// source data does not hold.
+var keptFields = map[string]bool{
+	"_id": true, "url": true, "link": true,
+	"source": true, "firstSeen": true, "lastSeen": true,
+}
 
 // reprocessedFields are the job fields Reprocess writes: everything the processor
 // derives from the source data. A field added to models.Job must be put here or in

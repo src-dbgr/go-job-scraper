@@ -175,6 +175,19 @@ func (d *MetricsDecorator) SaveJobSource(ctx context.Context, src models.JobSour
 	return err
 }
 
+// MarkJobsSeen forwards to the wrapped storage if it records seen jobs (see
+// storage.SeenStore); otherwise it does nothing.
+func (d *MetricsDecorator) MarkJobsSeen(ctx context.Context, urls []string, at time.Time) (int64, error) {
+	store, ok := d.storage.(storage.SeenStore)
+	if !ok {
+		return 0, nil
+	}
+	start := time.Now()
+	n, err := store.MarkJobsSeen(ctx, urls, at)
+	observeOp("mark_jobs_seen", start, err)
+	return n, err
+}
+
 // errNoLocks is returned by the lock methods if the wrapped storage keeps no locks.
 var errNoLocks = errors.New("storage keeps no locks")
 
@@ -186,8 +199,8 @@ func (d *MetricsDecorator) locker() (storage.Locker, error) {
 	return l, nil
 }
 
-// observeLock records one lock operation.
-func observeLock(op string, start time.Time, err error) {
+// observeOp records one storage operation (locks, seen jobs).
+func observeOp(op string, start time.Time, err error) {
 	status := "success"
 	if err != nil {
 		status = "error"
@@ -204,7 +217,7 @@ func (d *MetricsDecorator) ActiveLocks(ctx context.Context, id string) ([]storag
 	}
 	start := time.Now()
 	locks, err := l.ActiveLocks(ctx, id)
-	observeLock("active_locks", start, err)
+	observeOp("active_locks", start, err)
 	return locks, err
 }
 
@@ -216,7 +229,7 @@ func (d *MetricsDecorator) AcquireLock(ctx context.Context, id, owner string, tt
 	}
 	start := time.Now()
 	ok, holder, err := l.AcquireLock(ctx, id, owner, ttl)
-	observeLock("acquire_lock", start, err)
+	observeOp("acquire_lock", start, err)
 	return ok, holder, err
 }
 
@@ -228,7 +241,7 @@ func (d *MetricsDecorator) RenewLock(ctx context.Context, id, owner string, ttl 
 	}
 	start := time.Now()
 	ok, err := l.RenewLock(ctx, id, owner, ttl)
-	observeLock("renew_lock", start, err)
+	observeOp("renew_lock", start, err)
 	return ok, err
 }
 
@@ -240,6 +253,6 @@ func (d *MetricsDecorator) ReleaseLock(ctx context.Context, id, owner string) er
 	}
 	start := time.Now()
 	err = l.ReleaseLock(ctx, id, owner)
-	observeLock("release_lock", start, err)
+	observeOp("release_lock", start, err)
 	return err
 }
