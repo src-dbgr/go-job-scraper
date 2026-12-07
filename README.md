@@ -725,16 +725,16 @@ func (s *NewPortalScraper) Scrape(ctx context.Context) ([]models.Job, error) {
 }
 ```
 
-2. Register the scraper in the factory:
+2. Register the scraper in `initScrapers` (`internal/app/scraper.go`):
 ```go
-// internal/scraper/factory.go
+// internal/app/scraper.go
 
-func NewScraper(name string, config map[string]string) (Scraper, error) {
-    switch name {
-    case "newportal":
-        return newNewPortalScraper(config)
+func initScrapers(cfg *config.Config) map[string]scraper.Scraper {
     // ...
+    if sc := cfg.Scrapers["newportal"]; sc != nil {
+        scrapers["newportal"] = newportal.NewNewPortalScraper(newportal.Config{BaseURL: sc.BaseURL})
     }
+    // ...
 }
 ```
 

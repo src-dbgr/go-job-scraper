@@ -2,7 +2,6 @@ package app
 
 import (
 	"job-scraper/internal/config"
-	"job-scraper/internal/models"
 	"job-scraper/internal/scraper"
 	"job-scraper/internal/scraper/jobsch"
 	"net/http"
@@ -52,9 +51,6 @@ func buildJobCloudScraper(
 		Query:       defaultQuery,
 		DisplayName: displayName,
 		JobFetcher:  fetcher,
-		ParseFunc: func(data []byte) (*models.Job, error) {
-			return &models.Job{}, nil
-		},
 	}
 
 	baseScraper := jobsch.NewJobsChScraper(jobsChConfig)
