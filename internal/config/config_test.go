@@ -16,7 +16,7 @@ func clearEnv(t *testing.T) {
 		"API_PORT", "API_TOKEN", "SCRAPE_RUN_TIMEOUT", "SCRAPE_FAILURE_THRESHOLD", "SCRAPE_FAILURE_MIN_JOBS", "MONGODB_URI", "MONGODB_DATABASE", "PROCESSOR_TYPE", "PROMETHEUS_PORT",
 		"OLLAMA_MODEL", "OLLAMA_API_URL", "OLLAMA_API_KEY",
 		"SCRAPERS_JOBSCH_QUERY", "SCRAPERS_JOBSCH_PAGE_SIZE", "SCRAPERS_JOBSCH_API_KEY",
-		"PROCESSOR_PROMPT_DIR", "JOBSCRAPER_PROMPT_PATH",
+		"PROCESSOR_PROMPT_DIR", "JOBSCRAPER_PROMPT_PATH", "PROCESSOR_STRUCTURED_OUTPUT",
 		"SCRAPERS_JOBSCH_REQUEST_DELAY", "SCRAPERS_JOBUP_REQUEST_DELAY",
 		"HTTP_CLIENT_TIMEOUT", "HTTP_CLIENT_USER_AGENT", "HTTP_CLIENT_MAX_ATTEMPTS",
 		"HTTP_CLIENT_BACKOFF_BASE", "HTTP_CLIENT_MAX_RETRY_AFTER",
@@ -110,6 +110,20 @@ func TestLoadConfigEnvOverridesYAML(t *testing.T) {
 	}
 }
 
+func TestLoadConfigStructuredOutputEnvOverride(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("JOBSCRAPER_CONFIG_PATH", filepath.Join("..", "..", "configs"))
+	t.Setenv("PROCESSOR_STRUCTURED_OUTPUT", "false")
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Processor.StructuredOutput {
+		t.Errorf("processor.structured_output = true, want false from PROCESSOR_STRUCTURED_OUTPUT")
+	}
+}
+
 func TestLoadConfigEmptyEnvKeepsYAMLValue(t *testing.T) {
 	clearEnv(t) // sets OLLAMA_MODEL="" among others, like docker-compose's ${VAR:-}
 	writeConfig(t, testYAML)
@@ -146,6 +160,9 @@ func TestShippedConfigDefaults(t *testing.T) {
 	}
 	if cfg.Processor.PromptDir != "prompts" {
 		t.Errorf("processor.prompt_dir = %q, want prompts", cfg.Processor.PromptDir)
+	}
+	if !cfg.Processor.StructuredOutput {
+		t.Errorf("processor.structured_output = false, want true")
 	}
 	for _, name := range []string{"jobsch", "jobup"} {
 		if d := cfg.Scrapers[name].RequestDelay; d != 500*time.Millisecond {

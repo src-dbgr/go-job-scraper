@@ -66,6 +66,9 @@ type Config struct {
 	Processor struct {
 		Type      string // "openai", "ollama", etc.
 		PromptDir string // directory holding job_extraction.txt; relative to the working dir
+		// StructuredOutput sends the result's JSON schema as response_format json_schema;
+		// false = the plain json_object mode.
+		StructuredOutput bool
 	}
 	OpenAI struct {
 		APIKey  string
@@ -159,6 +162,7 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("bind processor.prompt_dir: %w", err)
 	}
 	config.Processor.PromptDir = v.GetString("processor.prompt_dir")
+	config.Processor.StructuredOutput = v.GetBool("processor.structured_output")
 
 	config.OpenAI.APIKey = v.GetString("openai.api_key")
 	config.OpenAI.APIURL = v.GetString("openai.api_url")
