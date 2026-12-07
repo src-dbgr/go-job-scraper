@@ -110,14 +110,16 @@ type Locker interface {
 	ReleaseLock(ctx context.Context, id, owner string) error
 }
 
-// AlertStore records which jobs were reported for which alert profile, so that a job
-// is reported at most once per profile, also across restarts and several instances.
-// It is separate from Storage, so that fakes of Storage need not implement it.
+// AlertStore records which jobs were reported for which alert profile on which
+// channel, so that a job is reported at most once per profile and channel, also across
+// restarts and several instances. It is separate from Storage, so that fakes of
+// Storage need not implement it.
 type AlertStore interface {
-	// ClaimAlert records that the job stored under url is reported for profile at at.
-	// It returns false, changing nothing, if that was recorded before.
-	ClaimAlert(ctx context.Context, profile, url string, at time.Time) (bool, error)
-	// ReleaseAlert removes the record of ClaimAlert, e.g. when no channel could send
-	// the message.
-	ReleaseAlert(ctx context.Context, profile, url string) error
+	// ClaimAlerts records that the jobs stored under urls are reported for profile on
+	// channel at at, and returns the URLs it recorded: those not recorded before. On an
+	// error, claimed holds the URLs recorded nonetheless.
+	ClaimAlerts(ctx context.Context, profile, channel string, urls []string, at time.Time) (claimed []string, err error)
+	// ReleaseAlerts removes records of ClaimAlerts, e.g. when the channel could not
+	// send the message.
+	ReleaseAlerts(ctx context.Context, profile, channel string, urls []string) error
 }

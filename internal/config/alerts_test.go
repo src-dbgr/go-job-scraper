@@ -184,6 +184,7 @@ func TestLoadConfigRejectsInvalidAlertChannels(t *testing.T) {
 		{"max items", "max_items: 0", "alerts.max_items must be"},
 		{"max attempts", "max_attempts: 11", "alerts.max_attempts must be"},
 		{"timeout without unit", "timeout: 10", "alerts.timeout"},
+		{"attempts exceed the budget", "timeout: 11s\n  max_attempts: 3", "must not exceed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

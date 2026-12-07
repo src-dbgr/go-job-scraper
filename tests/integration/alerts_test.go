@@ -129,6 +129,17 @@ func TestJobAlerts(t *testing.T) {
 	}
 
 	// First instance: the run saves the three IT jobs and reports them.
+	// The unique index of the first version (without channel) is dropped at startup.
+	mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+	db := mc.Database("jobsdb_test")
+	_, err = db.Collection("alerts_sent").Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{Key: "profile", Value: 1}, {Key: "url", Value: 1}},
+		Options: options.Index().SetUnique(true).SetName("uniq_profile_url"),
+	})
+	require.NoError(t, err)
+
 	apiURL, stop := startApp()
 	started := time.Now()
 	startScrape(ctx, t, client, apiURL)
@@ -175,13 +186,12 @@ func TestJobAlerts(t *testing.T) {
 		assert.Equal(t, "hook_integration_test", r.header.Get("X-Job-Scraper-Secret"))
 	}
 
-	mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
-	db := mc.Database("jobsdb_test")
 	sent, err := db.Collection("alerts_sent").CountDocuments(ctx, bson.D{})
 	require.NoError(t, err)
-	assert.Equal(t, int64(4), sent, "go-dev: 1 job, it-all: 3 jobs")
+	assert.Equal(t, int64(4), sent, "ntfy: go-dev 1 job, it-all 3 jobs; the failed webhook's records are released")
+	webhookRecords, err := db.Collection("alerts_sent").CountDocuments(ctx, bson.D{{Key: "channel", Value: "webhook"}})
+	require.NoError(t, err)
+	assert.Zero(t, webhookRecords)
 	assertTTLIndex(ctx, t, db)
 
 	// The CLI: a dry run lists the stored matches and sends nothing; without it, one
@@ -216,7 +226,9 @@ func TestJobAlerts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(len(fakeJobs)), saved, "the second run saved the jobs again")
 	assert.Len(t, ntfy.got(), 3, "no second alert for jobs already reported")
-	assert.Len(t, hook.got(), hookBefore, "no second webhook attempt either")
+	// The webhook never delivered them, so its records were released: the jobs saved
+	// anew are new for it and tried again (2 profiles x 2 attempts).
+	assert.Len(t, hook.got(), hookBefore+4, "the failed channel is tried again for jobs saved anew")
 }
 
 // assertTTLIndex checks that alerts_sent expires its records after 90 days.
@@ -227,11 +239,15 @@ func assertTTLIndex(ctx context.Context, t *testing.T, db *mongo.Database) {
 	var indexes []bson.M
 	require.NoError(t, cur.All(ctx, &indexes))
 	found := false
+	names := map[any]bool{}
 	for _, idx := range indexes {
+		names[idx["name"]] = true
 		if idx["name"] == "sent_at_ttl" {
 			found = true
 			assert.EqualValues(t, 90*24*3600, idx["expireAfterSeconds"])
 		}
 	}
 	assert.True(t, found, "TTL index sent_at_ttl missing: %v", indexes)
+	assert.True(t, names["uniq_profile_channel_url"], "unique index per channel missing: %v", indexes)
+	assert.False(t, names["uniq_profile_url"], "old unique index not dropped: %v", indexes)
 }

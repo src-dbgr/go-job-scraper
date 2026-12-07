@@ -102,11 +102,16 @@ const (
 // configs/config.yaml and match these.
 const (
 	DefaultAlertMaxItems    = 10
-	DefaultAlertTimeout     = 10 * time.Second
+	DefaultAlertTimeout     = 5 * time.Second
 	DefaultAlertMaxAttempts = 3
 	DefaultWebhookHeader    = "X-Job-Scraper-Secret"
 	maxAlertMaxItems        = 50
 )
+
+// AlertRunBudget is the time the alerts of one scrape run may take in all (shared by
+// the profiles with matches; internal/services newJobsTimeout). One message on one
+// channel may take up to alerts.timeout x alerts.max_attempts, which must fit in it.
+const AlertRunBudget = 30 * time.Second
 
 var (
 	ntfyTopicRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -147,6 +152,11 @@ func loadAlerts(v *viper.Viper, scrapers map[string]*ScraperConfig) (AlertsConfi
 			return a, fmt.Errorf("alerts.max_attempts must be an integer between 1 and 10, got %q", raw)
 		}
 		a.MaxAttempts = n
+	}
+
+	if time.Duration(a.MaxAttempts)*a.Timeout > AlertRunBudget {
+		return a, fmt.Errorf("alerts.timeout x alerts.max_attempts (%v x %d) must not exceed the %v the alerts of a run may take",
+			a.Timeout, a.MaxAttempts, AlertRunBudget)
 	}
 
 	a.Ntfy = NtfyConfig{
