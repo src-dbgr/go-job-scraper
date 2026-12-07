@@ -21,9 +21,9 @@ var (
 	)
 
 	// ProcessorErrors counts failed LLM requests and unusable results by error_type:
-	// timeout, connection, http_5xx, http_4xx, decode (response not readable), empty
-	// (no content), parse (content is no valid job JSON), no_title (the prompt skipped
-	// the job, mostly non-IT postings).
+	// timeout, connection, http_5xx, http_429, http_4xx, http_status (other non-2xx),
+	// decode (response not readable), empty (no content), parse (content is no valid job
+	// JSON), no_title (the prompt skipped the job, mostly non-IT postings).
 	ProcessorErrors = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: "jobscraper",
@@ -40,7 +40,7 @@ var (
 			Namespace: "jobscraper",
 			Subsystem: "processor",
 			Name:      "retries_total",
-			Help:      "LLM requests retried after a timeout, connection error or 5xx",
+			Help:      "LLM requests retried after a connection error, 5xx or 429",
 		},
 		[]string{"processor"},
 	)

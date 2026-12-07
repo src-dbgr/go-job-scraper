@@ -64,6 +64,7 @@ func newTestProcessor(t *testing.T, llm *fakeLLM, repo PromptRepository) *Proces
 	t.Helper()
 	p, err := NewProcessor(Config{APIURL: llm.server(t).URL, Timeout: 5 * time.Second}, repo)
 	require.NoError(t, err)
+	p.retryBackoff = time.Millisecond
 	return p
 }
 
@@ -331,6 +332,7 @@ func TestProcess_TruncatesErrorBody(t *testing.T) {
 	t.Cleanup(ts.Close)
 	p, err := NewProcessor(Config{APIURL: ts.URL, Timeout: 5 * time.Second}, &countingPromptRepo{prompt: "%s"})
 	require.NoError(t, err)
+	p.retryBackoff = time.Millisecond // the 502 is retried once
 
 	_, err = p.Process(context.Background(), models.Job{Description: "job"})
 	require.Error(t, err)
