@@ -54,7 +54,7 @@ func (f *fakeStorage) AggregateJobs(ctx context.Context, pipeline mongo.Pipeline
 }
 
 func newTestAPI(st *fakeStorage) *API {
-	return NewAPI(nil, st, nil, nil, nil)
+	return NewAPI(nil, st, nil, nil, nil, Options{})
 }
 
 func TestGetJobUrlsRoute(t *testing.T) {

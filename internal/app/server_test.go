@@ -143,3 +143,24 @@ func TestShutdownServerClosesConnectionsAfterTimeout(t *testing.T) {
 		t.Fatal("connection still open after shutdown timeout")
 	}
 }
+
+func TestExposedWithoutToken(t *testing.T) {
+	for _, tc := range []struct {
+		addr, token string
+		want        bool
+	}{
+		{":8080", "", true},
+		{"0.0.0.0:8080", "", true},
+		{"[::]:8080", "", true},
+		{"192.168.1.5:8080", "", true},
+		{"example.test:8080", "", true},
+		{"127.0.0.1:8080", "", false},
+		{"[::1]:8080", "", false},
+		{"localhost:8080", "", false},
+		{":8080", "secret", false},
+	} {
+		if got := exposedWithoutToken(tc.addr, tc.token); got != tc.want {
+			t.Errorf("exposedWithoutToken(%q, token set=%v) = %v, want %v", tc.addr, tc.token != "", got, tc.want)
+		}
+	}
+}
