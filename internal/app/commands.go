@@ -120,6 +120,6 @@ func RunAlertTest(ctx context.Context, opts alerts.TestOptions, out io.Writer) e
 	}
 	defer env.close(ctx)
 	a := env.cfg.Alerts
-	notifier := alerts.New(a, alerts.NewChannels(a, alerts.NewHTTPClient(env.cfg)), nil)
+	notifier := alerts.New(a, alerts.NewChannels(env.cfg), nil)
 	return alerts.RunTest(ctx, env.store, notifier, opts, time.Now(), out)
 }

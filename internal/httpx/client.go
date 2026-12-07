@@ -8,10 +8,13 @@ package httpx
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -46,9 +49,18 @@ type Options struct {
 	RequestDelay  time.Duration // minimum gap between requests of this client
 	Name          string        // for log lines, e.g. the scraper key
 	Transport     http.RoundTripper
-	// RetryServerErrors retries every 5xx status, not only 502, 503 and 504 (for
-	// receivers such as webhooks, where a 500 is usually transient too).
-	RetryServerErrors bool
+	// RetryStatus, if set, decides which statuses are retried instead of the default
+	// (429, 502, 503, 504).
+	RetryStatus func(status int) bool
+	// RetryError, if set, decides which network errors are retried (default: all), e.g.
+	// only errors before the request was sent, for a receiver that cannot drop a
+	// duplicate.
+	RetryError func(err error) bool
+	// RedactURL keeps path and query of the request URL out of logs and returned
+	// errors (only scheme and host remain): the URL may carry a secret.
+	RedactURL bool
+	// NoRedirects returns 3xx responses to the caller instead of following them.
+	NoRedirects bool
 }
 
 // Client sends requests with identification headers, retries and a request delay.
@@ -61,7 +73,9 @@ type Client struct {
 	maxRetryAfter time.Duration
 	name          string
 	limiter       *limiter
-	retryAll5xx   bool
+	retryStatus   func(int) bool
+	retryError    func(error) bool
+	redactURL     bool
 }
 
 // StatusError reports a retryable status that persisted through all attempts.
@@ -108,15 +122,21 @@ func New(opts Options) *Client {
 	if opts.Transport == nil {
 		opts.Transport = NewTransport()
 	}
+	hc := &http.Client{Timeout: opts.Timeout, Transport: opts.Transport}
+	if opts.NoRedirects {
+		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	return &Client{
-		http:          &http.Client{Timeout: opts.Timeout, Transport: opts.Transport},
+		http:          hc,
 		userAgent:     strings.ReplaceAll(opts.UserAgent, "{version}", buildVersion()),
 		maxAttempts:   opts.MaxAttempts,
 		backoffBase:   opts.BackoffBase,
 		maxRetryAfter: opts.MaxRetryAfter,
 		name:          opts.Name,
 		limiter:       &limiter{delay: opts.RequestDelay},
-		retryAll5xx:   opts.RetryServerErrors,
+		retryStatus:   opts.RetryStatus,
+		retryError:    opts.RetryError,
+		redactURL:     opts.RedactURL,
 	}
 }
 
@@ -148,13 +168,16 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 
 		resp, err := c.http.Do(attemptReq)
 		last := attempt >= c.maxAttempts || !c.canRetry(req)
+		if err != nil {
+			err = c.redact(err)
+		}
 
 		switch {
 		case err != nil:
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			if last {
+			if last || (c.retryError != nil && !c.retryError(err)) {
 				return nil, err
 			}
 		case !c.retryable(resp.StatusCode):
@@ -162,12 +185,12 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 		default:
 			drain(resp)
 			if last {
-				return nil, &StatusError{StatusCode: resp.StatusCode, Attempts: attempt, URL: req.URL.String()}
+				return nil, &StatusError{StatusCode: resp.StatusCode, Attempts: attempt, URL: c.logURL(req.URL)}
 			}
 		}
 
 		delay := c.retryDelay(attempt, resp)
-		event := log.Warn().Str("client", c.name).Str("url", req.URL.String()).
+		event := log.Warn().Str("client", c.name).Str("url", c.logURL(req.URL)).
 			Int("attempt", attempt).Dur("retry_in", delay)
 		if err != nil {
 			event = event.Err(err)
@@ -242,7 +265,44 @@ func parseRetryAfter(v string, limit time.Duration) (time.Duration, bool) {
 
 // retryable reports whether status code is retried by c.
 func (c *Client) retryable(code int) bool {
-	return retryableStatus(code) || (c.retryAll5xx && code >= 500 && code <= 599)
+	if c.retryStatus != nil {
+		return c.retryStatus(code)
+	}
+	return retryableStatus(code)
+}
+
+// logURL is u as it may appear in logs and errors: only scheme and host with
+// RedactURL.
+func (c *Client) logURL(u *url.URL) string {
+	if !c.redactURL {
+		return u.String()
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// redact replaces the URL of a *url.Error by logURL (with RedactURL); the inner error
+// stays.
+func (c *Client) redact(err error) error {
+	var ue *url.Error
+	if !c.redactURL || !errors.As(err, &ue) {
+		return err
+	}
+	if u, perr := url.Parse(ue.URL); perr == nil {
+		return &url.Error{Op: ue.Op, URL: c.logURL(u), Err: ue.Err}
+	}
+	return &url.Error{Op: ue.Op, URL: "(redacted)", Err: ue.Err}
+}
+
+// SentNothing reports whether err happened before the request could be sent: the
+// connection could not be established (dial or DNS error). Use it as RetryError for a
+// receiver that cannot drop a duplicate.
+func SentNothing(err error) bool {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return true
+	}
+	var dns *net.DNSError
+	return errors.As(err, &dns)
 }
 
 func retryableStatus(code int) bool {

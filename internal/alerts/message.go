@@ -30,8 +30,8 @@ type Message struct {
 	More    int
 	// Test marks a message sent by "alerts test", not by a scrape run.
 	Test bool
-	// key identifies the reported jobs (see IdempotencyKey).
-	key string
+	// urls are the URLs of all reported jobs (see IdempotencyKey).
+	urls []string
 }
 
 // Total is the number of jobs the message reports.
@@ -43,28 +43,31 @@ func BuildMessage(profile string, jobs []models.Job, maxItems int) Message {
 		maxItems = 1
 	}
 	msg := Message{Profile: profile}
-	h := sha256.New()
-	h.Write([]byte(profile))
 	for i := range jobs {
-		h.Write([]byte{0})
-		h.Write([]byte(jobs[i].URL))
+		msg.urls = append(msg.urls, jobs[i].URL)
 		if len(msg.Items) == maxItems {
 			msg.More++
 			continue
 		}
 		msg.Items = append(msg.Items, itemOf(&jobs[i]))
 	}
-	msg.key = hex.EncodeToString(h.Sum(nil))[:32]
 	return msg
 }
 
-// IdempotencyKey is the same for the same profile and jobs: receivers may use it to
-// drop a message delivered twice (a retry after a lost response).
+// IdempotencyKey is the same for the same profile, jobs and test flag: a webhook
+// receiver may use it to drop a message delivered twice (a retry after a lost
+// response).
 func (m Message) IdempotencyKey() string {
-	if m.key == "" {
-		return "empty-" + m.Profile
+	h := sha256.New()
+	h.Write([]byte(m.Profile))
+	if m.Test {
+		h.Write([]byte{0, 't'})
 	}
-	return m.key
+	for _, u := range m.urls {
+		h.Write([]byte{0})
+		h.Write([]byte(u))
+	}
+	return hex.EncodeToString(h.Sum(nil))[:32]
 }
 
 func itemOf(job *models.Job) Item {
