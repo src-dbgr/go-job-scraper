@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -50,7 +51,7 @@ func New(ctx context.Context) (*App, error) {
 		return nil, apperrors.NewBaseError(apperrors.ErrCodeProcessing, "Failed to initialize processor", err)
 	}
 
-	scraperService := services.NewScraperService(storage, processor)
+	scraperService := services.NewScraperService(ctx, storage, processor)
 
 	sched, err := initScheduler(ctx, scraperService, scrapers, cfg)
 	if err != nil {
@@ -163,17 +164,41 @@ func (a *App) verifyAPIServer(ctx context.Context) error {
 	return nil
 }
 
-// Shutdown gracefully
-func (a *App) Shutdown(ctx context.Context) {
-	if err := a.storage.Close(ctx); err != nil {
-		log.Error().Err(err).Msg("Failed to close storage")
-	}
+const (
+	runsShutdownTimeout    = 15 * time.Second
+	serverShutdownTimeout  = 5 * time.Second
+	storageShutdownTimeout = 5 * time.Second
+)
+
+// Shutdown stops the app in dependency order: no new scheduled runs, cancel and await
+// running scrapes, stop the HTTP server, close storage last. ctx may already be
+// cancelled (it usually is the signal context); each step gets its own timeout.
+func (a *App) Shutdown(ctx context.Context) error {
+	base := context.WithoutCancel(ctx)
+	var errs []error
+
 	a.scheduler.Stop()
 
-	shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	if err := a.server.Shutdown(shutdownCtx); err != nil {
-		log.Error().Err(err).Msg("Failed to shutdown API server gracefully")
+	runsCtx, cancelRuns := context.WithTimeout(base, runsShutdownTimeout)
+	defer cancelRuns()
+	if err := a.scraperService.Shutdown(runsCtx); err != nil {
+		log.Error().Err(err).Msg("Running scrapes did not finish before the shutdown timeout")
+		errs = append(errs, fmt.Errorf("wait for running scrapes: %w", err))
 	}
+
+	serverCtx, cancelServer := context.WithTimeout(base, serverShutdownTimeout)
+	defer cancelServer()
+	if err := a.server.Shutdown(serverCtx); err != nil {
+		log.Error().Err(err).Msg("Failed to shutdown API server gracefully")
+		errs = append(errs, fmt.Errorf("shutdown API server: %w", err))
+	}
+
+	storageCtx, cancelStorage := context.WithTimeout(base, storageShutdownTimeout)
+	defer cancelStorage()
+	if err := a.storage.Close(storageCtx); err != nil {
+		log.Error().Err(err).Msg("Failed to close storage")
+		errs = append(errs, fmt.Errorf("close storage: %w", err))
+	}
+
+	return errors.Join(errs...)
 }
