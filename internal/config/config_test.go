@@ -11,7 +11,7 @@ import (
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{
-		"API_PORT", "MONGODB_URI", "MONGODB_DATABASE", "PROCESSOR_TYPE", "PROMETHEUS_PORT",
+		"API_PORT", "API_TOKEN", "MONGODB_URI", "MONGODB_DATABASE", "PROCESSOR_TYPE", "PROMETHEUS_PORT",
 		"OLLAMA_MODEL", "OLLAMA_API_URL", "OLLAMA_API_KEY",
 		"SCRAPERS_JOBSCH_QUERY", "SCRAPERS_JOBSCH_PAGE_SIZE", "SCRAPERS_JOBSCH_API_KEY",
 	} {
@@ -134,6 +134,26 @@ func TestShippedConfigDefaults(t *testing.T) {
 	}
 	if cfg.Ollama.Model == "" || cfg.Ollama.APIURL == "" || cfg.OpenAI.APIURL == "" {
 		t.Errorf("ollama/openai defaults missing: %+v %+v", cfg.Ollama, cfg.OpenAI)
+	}
+	if cfg.API.Token != "" {
+		t.Errorf("api.token must ship empty, got a value")
+	}
+}
+
+func TestLoadConfigAPITokenFromEnv(t *testing.T) {
+	clearEnv(t)
+	writeConfig(t, testYAML)
+	if cfg, err := LoadConfig(); err != nil || cfg.API.Token != "" {
+		t.Fatalf("without API_TOKEN: token set=%v, err=%v", cfg != nil && cfg.API.Token != "", err)
+	}
+
+	t.Setenv("API_TOKEN", "env-secret")
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.API.Token != "env-secret" {
+		t.Errorf("api.token not taken from API_TOKEN")
 	}
 }
 

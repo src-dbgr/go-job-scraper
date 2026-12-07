@@ -6,6 +6,7 @@ data:
   config.yaml: |
     api:
       port: 8080
+      token: ""  # set API_TOKEN from the app-secrets Secret
     # Env variables override any key (MONGODB_URI, OPENAI_API_KEY, ...); ${VAR} is not expanded.
     mongodb:
       uri: mongodb://mongodb:27017
