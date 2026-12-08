@@ -251,7 +251,7 @@ func TestErrTooManyFailuresAbortsRun(t *testing.T) {
 }
 
 func TestJobLink(t *testing.T) {
-	// IDs in the format of real JobCloud job IDs (see README log sample).
+	// IDs in the format of real JobCloud job IDs.
 	const id = "3b711e5a-f0e6-40b8-a8c8-df1c5bea1458"
 	tests := []struct {
 		name, baseURL, want string

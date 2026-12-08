@@ -18,7 +18,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
-// Page bounds of GET /api/v1/jobs. They are part of the API contract (README), not
+// Page bounds of GET /api/v1/jobs. They are part of the API contract (docs/api.md), not
 // deployment configuration.
 const (
 	defaultJobsLimit = 50

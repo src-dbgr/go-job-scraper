@@ -1,7 +1,80 @@
-# API details
+# API reference
 
-The route table lives in the [README](../README.md#api-reference). This page describes the
-behaviour behind it. All examples assume the API on `http://127.0.0.1:8080`.
+Base path `/api/v1` (except `/health`). All responses are JSON; errors are
+`{"error": "...", "code": "..."}`. Machine-readable contract (OpenAPI 3.1, parameters and response
+schemas, usable for generated clients): [openapi.yaml](openapi.yaml); a unit test
+keeps its paths in line with the registered routes.
+
+This page lists the routes and describes the behaviour behind them. All examples assume
+the API on `http://127.0.0.1:8080`.
+
+## Routes
+
+| Method | Path | Parameters | Returns |
+|--------|------|------------|---------|
+| GET | `/health` | | `{"status":"healthy"}` |
+| POST | `/api/v1/scrape/{scraper}` | `{scraper}` = `jobsch` \| `jobup`; `pages` 1..`max_pages` (default `default_pages`); bearer token if configured | 202, or 400/401/404/409/503 |
+| GET | `/api/v1/scrapers/status` | | Current or last run per scraper with counts |
+| GET | `/api/v1/jobs` | `limit` 1..500 (50), `skip`/`offset`, `sort` `-postingDate` \| `postingDate` \| `-lastSeen` \| `lastSeen` \| `-firstSeen` \| `firstSeen`, `active` `true` \| `false` \| `uncertain` | Page of jobs without `description`; header `X-Total-Count` (jobs matching `active`) |
+| GET | `/api/v1/jobs/urls` | | URLs of all stored jobs |
+| GET | `/api/v1/jobs/{id}` | `{id}` = 24-char hex ObjectID | Full job |
+| GET | `/api/v1/stats/top-job-categories` | | Most frequent categories |
+| GET | `/api/v1/stats/avg-experience-by-category` | | Average years of experience per category |
+| GET | `/api/v1/stats/remote-vs-onsite` | | Remote vs on-site counts |
+| GET | `/api/v1/stats/top-skills` | | Most frequent must-have skills |
+| GET | `/api/v1/stats/top-optional-skills` | | Most frequent optional skills |
+| GET | `/api/v1/stats/benefits-by-company-size` | | Benefits per company size |
+| GET | `/api/v1/stats/avg-salary-by-education` | | Average numeric salary per education level |
+| GET | `/api/v1/stats/job-postings-trend` | | Postings over time |
+| GET | `/api/v1/stats/languages-by-location` | | Required languages per location |
+| GET | `/api/v1/stats/employment-types` | | Employment type counts |
+| GET | `/api/v1/stats/remote-work-by-category` | | Remote share per category |
+| GET | `/api/v1/stats/technology-trends` | | Skill counts over time |
+| GET | `/api/v1/stats/job-requirements-by-location` | | Requirements per location |
+| GET | `/api/v1/stats/remote-vs-onsite-by-industry` | | Remote vs on-site per industry |
+| GET | `/api/v1/stats/job-categories-by-company-size` | | Categories per company size |
+| GET | `/api/v1/stats/skills-by-experience-level` | | Skills per experience level |
+| GET | `/api/v1/stats/companies-by-size` | | Companies with their largest known size |
+| GET | `/api/v1/stats/companies-by-size/{sizeType}` | `{sizeType}` = `small` \| `medium` \| `large` | Companies of that size |
+| GET | `/api/v1/stats/company-size-distribution` | | Jobs per size bucket incl. `Unknown` |
+| GET | `/api/v1/stats/job-postings-per-day` | | Postings per day |
+| GET | `/api/v1/stats/job-postings-per-month` | | Postings per month |
+| GET | `/api/v1/stats/job-postings-per-company` | | Postings per company |
+| GET | `/api/v1/stats/mustskills/{skill}` | `{skill}` literal, case-insensitive; synonyms included (`golang` = `Go`) | Daily frequency as must-have skill |
+| GET | `/api/v1/stats/optionalskills/{skill}` | `{skill}` | Daily frequency as optional skill |
+| GET | `/api/v1/stats/job-categories-counts` | | Jobs per category |
+| GET | `/api/v1/stats/location-count` | `q` 1..10 times, 1..100 chars | `{"count": n}` of jobs whose location contains any `q` |
+| GET | `/api/v1/stats/new-postings-per-day` | | Jobs per calendar day (Europe/Zurich) of `firstSeen` (first found by a scrape run) |
+| GET | `/api/v1/stats/listing-duration` | `window` (`180d`): jobs last seen within it | Median, p75, p90 of the days delisted jobs (safely or verified) were listed (`lastSeen - firstSeen`), overall and per category; counts of `uncertain`, `seenOnce`, `leftCensored` |
+| GET | `/api/v1/stats/active-jobs` | | Number of jobs `active`, `delisted`, `uncertain` and `unknown` (no `lastSeen`), with the rules of `/jobs?active=`; plus `staleAfterDays` |
+| GET | `/api/v1/stats/salary-bands` | optional `category`, `experienceMin` (0..50), `location` (1..10 times, literal) | p25, median, p75 of the yearly CHF salary midpoint (ranges per year or month), overall and per category; groups below 5 jobs or 3 companies without percentiles or left out |
+| GET | `/api/v1/stats/salary-coverage` | | Jobs with a structured salary, with a salary text and with an hourly/daily rate, overall, per category and per month |
+| GET | `/api/v1/stats/dev/role-mix` | | Dev/Architect role mix |
+| GET | `/api/v1/stats/dev/top-skills` | | Top whitelist must-have skills of Dev jobs |
+| GET | `/api/v1/stats/dev/top-optional-skills` | | Top whitelist optional skills of Dev jobs |
+| GET | `/api/v1/stats/dev/remote-vs-onsite` | | Remote vs on-site for Dev jobs |
+| GET | `/api/v1/stats/dev/remote-by-role` | | Remote share per role |
+| GET | `/api/v1/stats/dev/postings-per-month` | | Dev postings per month |
+| GET | `/api/v1/stats/dev/postings-per-day` | | Dev postings per day |
+| GET | `/api/v1/stats/dev/employers` | | Top Dev employers |
+| GET | `/api/v1/stats/dev/by-metro` | | Dev jobs per metro area |
+| GET | `/api/v1/stats/dev/languages-by-metro` | | Required languages per metro area |
+| GET | `/api/v1/stats/dev/skills-by-metro` | | Skills per metro area |
+| GET | `/api/v1/stats/dev/mustskills/{skill}` | `{skill}` | Daily frequency in Dev jobs |
+| GET | `/api/v1/stats/dev/skill-movers` | `months` 1..36 (6), or `fromA`, `toA`, `fromB`, `toB` (`YYYY-MM-DD`) | Skill share change between two windows |
+| GET | `/api/v1/stats/dev/skill-share-by-month` | | Monthly skill shares |
+| GET | `/api/v1/stats/dev/skill-share/{skill}` | `{skill}` | Monthly share of one skill |
+| GET | `/api/v1/stats/dev/role-share-by-month` | | Monthly role shares |
+| GET | `/api/v1/stats/dev/remote-share-by-month` | | Monthly remote share |
+| GET | `/api/v1/stats/dev/contract-share-by-month` | | Monthly contract share |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/summary` | `{cohort}` = `dev` \| `architect` \| `senior` | Cohort summary |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/top-skills` | `{cohort}` | Top skills of the cohort |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/remote` | `{cohort}` | Remote share of the cohort |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/languages` | `{cohort}` | Languages of the cohort |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/metros` | `{cohort}` | Metro areas of the cohort |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/employers` | `{cohort}` | Employers of the cohort |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/employment-types` | `{cohort}` | Employment types of the cohort |
+| GET | `/api/v1/stats/dev/cohort/{cohort}/experience` | `{cohort}` | Experience distribution of the cohort |
 
 ## Conventions
 
@@ -28,7 +101,7 @@ behaviour behind it. All examples assume the API on `http://127.0.0.1:8080`.
   GET endpoints are always open. The comparison is constant-time.
 
 Job alerts (saved searches) are configured in `config.yaml` only and add no endpoint; see
-[Job alerts](../README.md#job-alerts).
+[Job alerts](alerts.md).
 
 ## Jobs
 
@@ -43,7 +116,7 @@ number of all jobs.
 | `limit` | 1..500 | 50 |
 | `skip` or `offset` | >= 0 (not both) | 0 |
 | `sort` | `postingDate`, `lastSeen` or `firstSeen`; with a leading `-` newest first | `-postingDate` |
-| `active` | `true`: still listed (`lastSeen` within `listing_stale_after` of now); `false`: safely delisted, or verified as delisted by `verify-listings` (`delistedAt`); `uncertain`: not seen lately, but last seen near the end of the scraped pages or on an unknown page (see README, "Listing lifecycle") | all jobs |
+| `active` | `true`: still listed (`lastSeen` within `listing_stale_after` of now); `false`: safely delisted, or verified as delisted by `verify-listings` (`delistedAt`); `uncertain`: not seen lately, but last seen near the end of the scraped pages or on an unknown page (see [Listing lifecycle](job-data.md#listing-lifecycle-firstseen-lastseen)) | all jobs |
 
 Invalid or repeated parameters return 400. Ties are ordered by `_id`. With `active`,
 `X-Total-Count` counts the matching jobs. Jobs without `lastSeen` (stored before it
@@ -62,8 +135,8 @@ curl -i "http://127.0.0.1:8080/api/v1/jobs?limit=100&skip=200"
 
 A job with a structured salary carries `salaryMin`/`salaryMax` (gross per year at 100 %,
 missing = bound unknown), `salaryCurrency`, `salaryPeriod` (how the posting stated it) and
-`salarySource` (`source`, `llm` or `parsed`) next to the free text `salary`; see README,
-"Structured salary".
+`salarySource` (`source`, `llm` or `parsed`) next to the free text `salary`; see
+[Structured salary](job-data.md#structured-salary).
 
 Each job carries `url` (the portal API URL, the unique key) and `link` (the public posting
 page on jobs.ch or jobup.ch), and, once scraped or backfilled, `source` (scraper key),
@@ -221,7 +294,7 @@ curl "http://127.0.0.1:8080/api/v1/stats/listing-duration?window=90d"
 | `since`, `cutoff` | bounds of `lastSeen` of the jobs looked at |
 
 Only the first class that applies counts (uncertain, seenOnce, leftCensored). The numbers
-lag by `listing_stale_after`; see README, "Listing lifecycle", for the limits of the
+lag by `listing_stale_after`; see [Listing lifecycle](job-data.md#listing-lifecycle-firstseen-lastseen) for the limits of the
 classification.
 
 ### `GET /api/v1/stats/active-jobs`
