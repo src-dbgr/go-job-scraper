@@ -60,7 +60,8 @@ in seconds and needs no Docker. `make test-integration` runs the testcontainers 
    Report a hit skipped as known with its URL (`KnownSkipped(url)`): the run updates its
    `lastSeen` from these reports, one bulk write per page.
 2. Register it in `initScrapers` (`internal/app/scraper.go`) and wrap it with
-   `scraper.NewPaginatedMetricsDecorator`, as the JobCloud scrapers are.
+   `scraper.NewPaginatedMetricsDecorator(key, ...)`, as the JobCloud scrapers are: the
+   metrics are labelled with the config key, not with `Name()`.
 3. Add a `scrapers.<name>` section to `configs/config.yaml` (at least `base_url`,
    `schedule`, `default_pages`, `max_pages`, `request_delay`) and document it in the README.
 

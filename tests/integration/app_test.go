@@ -1152,6 +1152,26 @@ func TestJobScraper(t *testing.T) {
 			}
 		}
 
+		// /stats/active-jobs counts with the same filters; jobs without lastSeen (the
+		// backfilled legacy job) are unknown.
+		var counts struct {
+			Active, Delisted, Uncertain, Unknown int
+			StaleAfterDays                       float64
+		}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/active-jobs", &counts))
+		t.Logf("active jobs: %+v", counts)
+		withoutLastSeen, err := jobs.CountDocuments(ctx, bson.M{"lastSeen": bson.M{"$not": bson.M{"$type": "date"}}})
+		require.NoError(t, err)
+		all, err := jobs.CountDocuments(ctx, bson.M{})
+		require.NoError(t, err)
+		assert.Equal(t, int(wantActive), counts.Active)
+		assert.Equal(t, 5, counts.Delisted)
+		assert.Equal(t, 2, counts.Uncertain)
+		assert.Equal(t, int(withoutLastSeen), counts.Unknown)
+		assert.Positive(t, counts.Unknown, "the backfilled legacy job has no lastSeen")
+		assert.Equal(t, int(all), counts.Active+counts.Delisted+counts.Uncertain+counts.Unknown)
+		assert.Equal(t, 7.0, counts.StaleAfterDays)
+
 		type durStats struct {
 			Count        int      `json:"count"`
 			MedianDays   *float64 `json:"medianDays"`

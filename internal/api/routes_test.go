@@ -31,8 +31,9 @@ type fakeStorage struct {
 	listErr  error
 	listOpts []storage.JobListOptions
 
-	// AggregateJobs: aggResult is returned, pipelines records the calls.
+	// AggregateJobs: aggResult (or aggErr) is returned, pipelines records the calls.
 	aggResult []bson.M
+	aggErr    error
 	pipelines []mongo.Pipeline
 }
 
@@ -67,7 +68,7 @@ func (f *fakeStorage) Close(ctx context.Context) error { return nil }
 
 func (f *fakeStorage) AggregateJobs(ctx context.Context, pipeline mongo.Pipeline) ([]bson.M, error) {
 	f.pipelines = append(f.pipelines, pipeline)
-	return f.aggResult, nil
+	return f.aggResult, f.aggErr
 }
 
 // testStaleAfter is listing_stale_after in the tests (the shipped default).
@@ -179,6 +180,7 @@ func TestRouteMatching(t *testing.T) {
 		{http.MethodGet, "/api/v1/stats/dev/cohort/senior/experience", "/api/v1/stats/dev/cohort/{cohort}/experience"},
 		{http.MethodGet, "/api/v1/stats/new-postings-per-day", "/api/v1/stats/new-postings-per-day"},
 		{http.MethodGet, "/api/v1/stats/listing-duration", "/api/v1/stats/listing-duration"},
+		{http.MethodGet, "/api/v1/stats/active-jobs", "/api/v1/stats/active-jobs"},
 		{http.MethodGet, "/api/v1/stats/salary-bands", "/api/v1/stats/salary-bands"},
 		{http.MethodGet, "/api/v1/stats/salary-coverage", "/api/v1/stats/salary-coverage"},
 		{http.MethodGet, "/health", "/health"},

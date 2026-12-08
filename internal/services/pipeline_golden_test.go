@@ -211,6 +211,18 @@ func goldenCases() []goldenCase {
 				return s.Listing.GetListingDuration(ctx, listingNow, 30*24*time.Hour)
 			}},
 
+		{"active-jobs", [][]bson.M{{{
+			"active":    bson.A{bson.M{"n": int32(412)}},
+			"delisted":  bson.A{bson.M{"n": int32(1290)}},
+			"uncertain": bson.A{bson.M{"n": int64(57)}},
+			"unknown":   bson.A{}, // $count emits no document for 0 jobs
+		}}}, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+			return s.Listing.GetActiveJobCounts(ctx, listingNow)
+		}},
+		{"active-jobs-empty", nil, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+			return s.Listing.GetActiveJobCounts(ctx, listingNow)
+		}},
+
 		{"dev-role-mix", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
 			return s.Dev.GetDevRoleMix(ctx)
 		}},

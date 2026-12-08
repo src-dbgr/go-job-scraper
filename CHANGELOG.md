@@ -120,6 +120,9 @@ Read these before you update an existing installation.
   `GET /api/v1/stats/listing-duration?window=180d` (median, p75, p90 of the listing
   duration of safely delisted jobs from 0.1-day histograms, overall and per category;
   uncertain, seen-once and left-censored jobs only counted).
+- `GET /api/v1/stats/active-jobs`: number of jobs `active`, `delisted`, `uncertain` and
+  `unknown` (no `lastSeen`) plus `staleAfterDays`, counted in one aggregation with the
+  filters of `GET /api/v1/jobs?active=`.
 - Command `job-scraper backfill-seen [--dry-run] [--limit N]`: fills `firstSeen` and
   `source` of jobs stored before they existed (ObjectID time, base URL; `lastSeen` stays
   unknown); no LLM, idempotent. `reprocess` never writes the lifecycle fields.
@@ -186,6 +189,12 @@ Read these before you update an existing installation.
 
 ### Changed
 
+- **Breaking for dashboards and alert rules:** the `scraper` label of
+  `jobscraper_scraper_errors_total`, `jobscraper_scraper_operation_duration_seconds` and
+  `jobscraper_scraper_jobs_total` is now the config key (`jobsch`, `jobup`) instead of the
+  display name (`Jobs.ch`, `Jobup.ch`), as in the run metrics
+  (`jobscraper_scraper_run_duration_seconds`, `jobscraper_scraper_job_results_total`).
+  Queries such as `{scraper="Jobs.ch"}` need `{scraper="jobsch"}`; the old series stop.
 - Grafana overview: the three location panels with fixed places are replaced by one
   *Postings by location* panel for the terms in the new *Location* variable
   (comma-separated, empty by default); the dashboard links to *Job Market Insights*.
@@ -215,6 +224,10 @@ Read these before you update an existing installation.
 
 ### Fixed
 
+- A scrape run in which no search page could be fetched (portal unreachable, DNS error,
+  5xx after the retries) ended as `Completed` with 0 jobs; it now ends as `Failed`
+  (`scrape failed`). `GET /api/v1/scrapers/status` reports lost search pages in the new
+  field `failed_pages`.
 - `GET /api/v1/jobs/urls` was answered by `/jobs/{id}`.
 - Skill path parameters are escaped in MongoDB regex queries (`C++`, `C#`, `.NET` work;
   no regex injection).

@@ -69,13 +69,16 @@ type RunStatus struct {
 	Jobs   int    `json:"jobs"` // jobs processed and saved; same as Saved, kept for compatibility
 	// TotalJobs counts the jobs found: SkippedKnown + SkippedNonIT + Saved + Failed, plus
 	// jobs not yet done (still running, or dropped by a cancellation).
-	TotalJobs    int        `json:"total_jobs"`
-	Saved        int        `json:"saved"`          // processed and saved
-	SkippedKnown int        `json:"skipped_known"`  // already stored (before processing, or meanwhile)
-	SkippedNonIT int        `json:"skipped_non_it"` // skipped as not relevant (non-IT, apprenticeship, ...)
-	Failed       int        `json:"failed"`         // detail fetch, LLM or storage error, or a panic
-	StartedAt    time.Time  `json:"started_at"`
-	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	TotalJobs    int `json:"total_jobs"`
+	Saved        int `json:"saved"`          // processed and saved
+	SkippedKnown int `json:"skipped_known"`  // already stored (before processing, or meanwhile)
+	SkippedNonIT int `json:"skipped_non_it"` // skipped as not relevant (non-IT, apprenticeship, ...)
+	Failed       int `json:"failed"`         // detail fetch, LLM or storage error, or a panic
+	// FailedPages counts the search pages that could not be fetched. If no page could be
+	// fetched at all, the run fails ("scrape failed").
+	FailedPages int        `json:"failed_pages"`
+	StartedAt   time.Time  `json:"started_at"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
 	// Error is a coarse category ("storage error", "scrape failed", "partial failure",
 	// "all jobs failed", "cancelled: shutdown", "cancelled", "timeout"); the details are
 	// only logged.
@@ -169,6 +172,7 @@ type ScrapingResult struct {
 	SkippedKnown  int
 	SkippedNonIT  int
 	FailedJobs    int
+	FailedPages   int // search pages that could not be fetched
 	Status        string
 	Error         error
 }
@@ -224,7 +228,7 @@ func (s *ScraperService) ExecuteScraping(ctx context.Context, key string, scr sc
 		return &ScrapingResult{Status: StatusFailed, Error: err}, err
 	}
 	defer func() { endRun(result, err) }()
-	defer recoverRun(scr.Name(), counters, &result, &err) // runs first: a panic ends the run as failed
+	defer recoverRun(counters, &result, &err) // runs first: a panic ends the run as failed
 	return s.run(ctx, scr, pages, counters)
 }
 
@@ -248,7 +252,7 @@ func (s *ScraperService) StartScraping(ctx context.Context, key string, scr scra
 	go func() {
 		defer close(done)
 		defer func() { endRun(result, runErr) }()
-		defer recoverRun(scr.Name(), counters, &result, &runErr) // runs first: a panic ends the run as failed
+		defer recoverRun(counters, &result, &runErr) // runs first: a panic ends the run as failed
 		result, runErr = s.run(runCtx, scr, pages, counters)
 	}()
 	return func() (*ScrapingResult, error) {

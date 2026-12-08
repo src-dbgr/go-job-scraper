@@ -60,7 +60,7 @@ func buildJobCloudScraper(
 	}
 
 	baseScraper := jobsch.NewJobsChScraper(jobsChConfig)
-	return scraper.NewPaginatedMetricsDecorator(baseScraper)
+	return scraper.NewPaginatedMetricsDecorator(key, baseScraper)
 }
 
 func newScraperHTTPClient(

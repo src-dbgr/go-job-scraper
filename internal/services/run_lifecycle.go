@@ -182,7 +182,8 @@ func logRunFinished(st RunStatus, duration time.Duration) {
 		Int("saved", st.Saved).
 		Int("skipped_known", st.SkippedKnown).
 		Int("skipped_non_it", st.SkippedNonIT).
-		Int("failed", st.Failed)
+		Int("failed", st.Failed).
+		Int("failed_pages", st.FailedPages)
 	if st.Error != "" {
 		ev = ev.Str("error_category", st.Error)
 	}

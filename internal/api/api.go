@@ -126,6 +126,7 @@ func (a *API) setupRoutes() {
 	v1Router.HandleFunc("/stats/location-count", a.getLocationCount).Methods("GET")
 	v1Router.HandleFunc("/stats/new-postings-per-day", a.getNewPostingsPerDay).Methods("GET")
 	v1Router.HandleFunc("/stats/listing-duration", a.getListingDuration).Methods("GET")
+	v1Router.HandleFunc("/stats/active-jobs", a.getActiveJobs).Methods("GET")
 	v1Router.HandleFunc("/stats/salary-bands", a.getSalaryBands).Methods("GET")
 	v1Router.HandleFunc("/stats/salary-coverage", a.getSalaryCoverage).Methods("GET")
 

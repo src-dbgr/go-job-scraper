@@ -10,23 +10,29 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// MetricsDecorator records the scraper metrics of every fetch operation. Their scraper
+// label is the scraper's config key (e.g. "jobsch"), as in the run metrics of the
+// ScraperService, not its display name.
 type MetricsDecorator struct {
 	scraper Scraper
+	key     string // scraper label of the metrics
 }
 
-func NewMetricsDecorator(scraper Scraper) Scraper {
-	return &MetricsDecorator{scraper: scraper}
+// NewMetricsDecorator wraps scraper; key is its config key, the scraper label.
+func NewMetricsDecorator(key string, scraper Scraper) Scraper {
+	return &MetricsDecorator{scraper: scraper, key: key}
 }
 
 func (d *MetricsDecorator) Scrape(ctx context.Context) ([]models.Job, error) {
 	start := time.Now()
 	log.Info().Msg("Scraper started successfully")
 	jobs, err := d.scraper.Scrape(ctx)
-	recordScrape(d.scraper.Name(), "scrape_error", start, len(jobs), err)
+	recordScrape(d.key, "scrape_error", start, len(jobs), err)
 	return jobs, err
 }
 
-// recordScrape records duration, job count and errors for one scrape operation.
+// recordScrape records duration, job count and errors for one scrape operation of the
+// scraper with config key name.
 func recordScrape(name, errorType string, start time.Time, jobCount int, err error) {
 	duration := time.Since(start).Seconds()
 
@@ -50,9 +56,10 @@ type PaginatedMetricsDecorator struct {
 	scraper PaginatedScraper
 }
 
-func NewPaginatedMetricsDecorator(scraper PaginatedScraper) PaginatedScraper {
+// NewPaginatedMetricsDecorator wraps scraper; key is its config key, the scraper label.
+func NewPaginatedMetricsDecorator(key string, scraper PaginatedScraper) PaginatedScraper {
 	return &PaginatedMetricsDecorator{
-		MetricsDecorator: MetricsDecorator{scraper: scraper},
+		MetricsDecorator: MetricsDecorator{scraper: scraper, key: key},
 		scraper:          scraper,
 	}
 }
@@ -60,7 +67,7 @@ func NewPaginatedMetricsDecorator(scraper PaginatedScraper) PaginatedScraper {
 func (d *PaginatedMetricsDecorator) ScrapePages(ctx context.Context, pages int) ([]models.Job, error) {
 	start := time.Now()
 	jobs, err := d.scraper.ScrapePages(ctx, pages)
-	recordScrape(d.scraper.Name(), "scrape_pages_error", start, len(jobs), err)
+	recordScrape(d.key, "scrape_pages_error", start, len(jobs), err)
 	return jobs, err
 }
 
@@ -76,6 +83,6 @@ func (d *PaginatedMetricsDecorator) ScrapePage(ctx context.Context, page int, sk
 	}
 	start := time.Now()
 	jobs, hitCount, err := ps.ScrapePage(ctx, page, skipURLs)
-	recordScrape(d.scraper.Name(), "scrape_page_error", start, len(jobs), err)
+	recordScrape(d.key, "scrape_page_error", start, len(jobs), err)
 	return jobs, hitCount, err
 }

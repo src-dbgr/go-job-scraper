@@ -619,6 +619,26 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/v1/stats/active-jobs:
+    get:
+      operationId: getActiveJobs
+      tags: [Statistics]
+      summary: Number of jobs per listing state (active, delisted, uncertain, unknown)
+      description: |
+        Counts the jobs with the same rules as the `active` parameter of
+        `GET /api/v1/jobs`: `active` (`lastSeen` within `listing_stale_after` of now),
+        `delisted` (`active=false`), `uncertain` (`active=uncertain`) and `unknown` (no
+        `lastSeen`). The four counts add up to all jobs.
+      responses:
+        '200':
+          description: Jobs per listing state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActiveJobCounts'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/v1/stats/salary-bands:
     get:
       operationId: getSalaryBands
@@ -1492,7 +1512,7 @@ components:
     RunStatus:
       type: object
       description: Current or last run of one scraper.
-      required: [name, status, pages, jobs, total_jobs, saved, skipped_known, skipped_non_it, failed, started_at]
+      required: [name, status, pages, jobs, total_jobs, saved, skipped_known, skipped_non_it, failed, failed_pages, started_at]
       properties:
         name:
           type: string
@@ -1528,6 +1548,10 @@ components:
           type: integer
           minimum: 0
           description: Lost to a failed detail fetch, an LLM or storage error, or a panic
+        failed_pages:
+          type: integer
+          minimum: 0
+          description: Search pages that could not be fetched. If no page could be fetched at all, the run ends as `Failed` (`scrape failed`).
         started_at:
           type: string
           format: date-time
@@ -1713,6 +1737,32 @@ components:
           properties:
             category:
               type: string
+
+    ActiveJobCounts:
+      type: object
+      required: [active, delisted, uncertain, unknown, staleAfterDays]
+      properties:
+        active:
+          type: integer
+          minimum: 0
+          description: Still listed (`lastSeen` within `listing_stale_after`)
+        delisted:
+          type: integer
+          minimum: 0
+          description: Safely delisted (not seen lately, last seen well inside the scraped pages)
+        uncertain:
+          type: integer
+          minimum: 0
+          description: Not seen lately, but last seen near the end of the scraped pages or on an unknown page
+        unknown:
+          type: integer
+          minimum: 0
+          description: Without `lastSeen` (stored before it existed, or never found again)
+        staleAfterDays:
+          type: number
+          description: '`listing_stale_after` in days'
+      examples:
+        - {active: 412, delisted: 1290, uncertain: 57, unknown: 3, staleAfterDays: 7}
 
     ListingDuration:
       allOf:
