@@ -66,7 +66,8 @@ Read these before you update an existing installation.
 - Grafana dashboard *Job Market Insights* (`configs/dashboards/job_market_insights.json`,
   provisioned, default range 90 days): salary bands overall and per category with the
   variables category, minimum experience and location (empty = no filter), salary
-  coverage overall, per category and per month, new postings per day, listing duration
+  coverage overall, per category and per month, jobs per listing state (active, delisted,
+  uncertain, without `lastSeen`), new postings per day, listing duration
   with its uncertain/seen-once/left-censored counts, and run, LLM and alert metrics from
   Prometheus. See [docs/grafana.md](docs/grafana.md#job-market-insights).
 - Local config overrides: an optional, git-ignored `configs/config.local.yaml` next to

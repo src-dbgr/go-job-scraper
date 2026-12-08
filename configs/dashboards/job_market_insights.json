@@ -58,7 +58,7 @@
           "showLineNumbers": false,
           "showMiniMap": false
         },
-        "content": "Evaluations of the REST API that otherwise need curl, plus run metrics from Prometheus. **Salaries** use the structured salary (`salaryMin`/`salaryMax`): per job the midpoint of a CHF range stated per year or month, as yearly gross. A group needs at least **5 jobs from at least 3 companies**; below that the percentiles stay empty and small categories are left out (counted in *Hidden categories*). The variables *category*, *experienceMin* and *location* filter only the salary bands; *location* takes one or more comma-separated terms (case-insensitive substring, e.g. both spellings of a city), empty = all locations. **Listing duration** looks at the jobs last seen in the last 90 days, independent of the time picker. A count of currently active jobs is not shown: the API returns it only in the `X-Total-Count` header of `/jobs?active=true`, which the Infinity datasource cannot read. Prometheus keeps 15 days by default, so the operations panels may cover less than the 90-day range. Details: `docs/api.md` and `docs/grafana.md`.",
+        "content": "Evaluations of the REST API that otherwise need curl, plus run metrics from Prometheus. **Salaries** use the structured salary (`salaryMin`/`salaryMax`): per job the midpoint of a CHF range stated per year or month, as yearly gross. A group needs at least **5 jobs from at least 3 companies**; below that the percentiles stay empty and small categories are left out (counted in *Hidden categories*). The variables *category*, *experienceMin* and *location* filter only the salary bands; *location* takes one or more comma-separated terms (case-insensitive substring, e.g. both spellings of a city), empty = all locations. **Listing duration** looks at the jobs last seen in the last 90 days, independent of the time picker. **Listing state** (active, delisted, uncertain, without lastSeen) counts all stored jobs now, also independent of the time picker. Prometheus keeps 15 days by default, so the operations panels may cover less than the 90-day range. Details: `docs/api.md` and `docs/grafana.md`.",
         "mode": "markdown"
       },
       "title": "About this dashboard",
@@ -1400,6 +1400,322 @@
         "type": "yesoreyeram-infinity-datasource",
         "uid": "job-scraper-api"
       },
+      "description": "Jobs still listed now: last seen within listing_stale_after (the active=true filter of /jobs). Not tied to the time picker.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 35
+      },
+      "id": 38,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "columns": [
+            {
+              "selector": "active",
+              "text": "Active",
+              "type": "number"
+            }
+          ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
+          "refId": "A",
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/active-jobs",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
+        }
+      ],
+      "title": "Active jobs",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
+      },
+      "description": "Jobs no longer listed: not seen since, and last seen well inside the scraped pages (active=false).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 35
+      },
+      "id": 39,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "columns": [
+            {
+              "selector": "delisted",
+              "text": "Delisted",
+              "type": "number"
+            }
+          ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
+          "refId": "A",
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/active-jobs",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
+        }
+      ],
+      "title": "Delisted jobs",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
+      },
+      "description": "Not seen since, but last seen near the end of the scraped pages or on an unknown page (active=uncertain).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 35
+      },
+      "id": 40,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "columns": [
+            {
+              "selector": "uncertain",
+              "text": "Uncertain",
+              "type": "number"
+            }
+          ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
+          "refId": "A",
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/active-jobs",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
+        }
+      ],
+      "title": "Uncertain listing state",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
+      },
+      "description": "Jobs stored before lastSeen existed or never found again since backfill-seen; they match no active filter.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 35
+      },
+      "id": 41,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "columns": [
+            {
+              "selector": "unknown",
+              "text": "Unknown",
+              "type": "number"
+            }
+          ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "job-scraper-api"
+          },
+          "filters": [],
+          "format": "table",
+          "global_query_id": "",
+          "parser": "backend",
+          "refId": "A",
+          "root_selector": "",
+          "source": "url",
+          "type": "json",
+          "url": "/stats/active-jobs",
+          "url_options": {
+            "data": "",
+            "method": "GET"
+          }
+        }
+      ],
+      "title": "Jobs without lastSeen",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "job-scraper-api"
+      },
       "description": "Jobs per calendar day (Europe/Zurich) on which a scrape run first found them (firstSeen); independent of the posting date stated in the ad.",
       "fieldConfig": {
         "defaults": {
@@ -1438,7 +1754,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 35
+        "y": 39
       },
       "id": 19,
       "options": {
@@ -1521,7 +1837,7 @@
         "h": 4,
         "w": 4,
         "x": 0,
-        "y": 43
+        "y": 47
       },
       "id": 20,
       "options": {
@@ -1602,7 +1918,7 @@
         "h": 4,
         "w": 4,
         "x": 4,
-        "y": 43
+        "y": 47
       },
       "id": 21,
       "options": {
@@ -1683,7 +1999,7 @@
         "h": 4,
         "w": 4,
         "x": 8,
-        "y": 43
+        "y": 47
       },
       "id": 22,
       "options": {
@@ -1762,7 +2078,7 @@
         "h": 4,
         "w": 3,
         "x": 12,
-        "y": 43
+        "y": 47
       },
       "id": 23,
       "options": {
@@ -1841,7 +2157,7 @@
         "h": 4,
         "w": 3,
         "x": 15,
-        "y": 43
+        "y": 47
       },
       "id": 24,
       "options": {
@@ -1920,7 +2236,7 @@
         "h": 4,
         "w": 3,
         "x": 18,
-        "y": 43
+        "y": 47
       },
       "id": 25,
       "options": {
@@ -1999,7 +2315,7 @@
         "h": 4,
         "w": 3,
         "x": 21,
-        "y": 43
+        "y": 47
       },
       "id": 26,
       "options": {
@@ -2084,7 +2400,7 @@
         "h": 9,
         "w": 14,
         "x": 0,
-        "y": 47
+        "y": 51
       },
       "id": 27,
       "options": {
@@ -2174,7 +2490,7 @@
         "h": 9,
         "w": 10,
         "x": 14,
-        "y": 47
+        "y": 51
       },
       "id": 28,
       "options": {
@@ -2195,7 +2511,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 56
+        "y": 60
       },
       "id": 29,
       "panels": [],
@@ -2245,7 +2561,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 57
+        "y": 61
       },
       "id": 30,
       "options": {
@@ -2308,7 +2624,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 57
+        "y": 61
       },
       "id": 31,
       "options": {
@@ -2389,7 +2705,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 65
+        "y": 69
       },
       "id": 32,
       "options": {
@@ -2475,7 +2791,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 65
+        "y": 69
       },
       "id": 33,
       "options": {
@@ -2589,7 +2905,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 73
+        "y": 77
       },
       "id": 34,
       "options": {
@@ -2676,7 +2992,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 73
+        "y": 77
       },
       "id": 35,
       "options": {
@@ -2765,7 +3081,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 81
+        "y": 85
       },
       "id": 36,
       "options": {
@@ -2841,7 +3157,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 81
+        "y": 85
       },
       "id": 37,
       "options": {
