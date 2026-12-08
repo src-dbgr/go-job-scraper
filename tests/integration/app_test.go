@@ -1432,4 +1432,41 @@ func TestJobScraper(t *testing.T) {
 		}
 		assert.True(t, ttl, "locks has a TTL index on expiresAt")
 	})
+	t.Run("Time Series Without PostingDate", func(t *testing.T) {
+		// A job without postingDate has no day or month: the time series leave it out
+		// instead of returning a bucket with a null key (Grafana rejects null times).
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		jobs := mc.Database("jobsdb_test").Collection("jobs")
+		res, err := jobs.InsertOne(ctx, bson.M{
+			"title": "Undated Go Engineer", "company": "Undated AG",
+			"url": upstream.URL + "/undated", "mustSkills": []string{"Go"},
+			"optionalSkills": []string{"Go"}, "jobCategories": []string{"SOFTWARE_DEVELOPER"},
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _, _ = jobs.DeleteOne(context.Background(), bson.M{"_id": res.InsertedID}) })
+
+		for path, key := range map[string]string{
+			"job-postings-per-day": "day", "job-postings-per-month": "month",
+			"mustskills/Go": "day", "optionalskills/Go": "day", "job-postings-trend": "_id",
+		} {
+			var rows []map[string]interface{}
+			require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/"+path, &rows), path)
+			if path != "optionalskills/Go" { // no dated fixture has Go as optional skill
+				require.NotEmpty(t, rows, path)
+			}
+			for _, r := range rows {
+				assert.NotNil(t, r[key], "%s: %v", path, r)
+			}
+		}
+		var trends []struct {
+			ID struct{ MonthYear *string } `json:"_id"`
+		}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/technology-trends", &trends))
+		require.NotEmpty(t, trends)
+		for _, tr := range trends {
+			assert.NotNil(t, tr.ID.MonthYear)
+		}
+	})
 }

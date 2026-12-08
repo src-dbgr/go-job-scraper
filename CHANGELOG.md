@@ -26,6 +26,10 @@ Read these before you update an existing installation.
 - **docker compose: `GRAFANA_ADMIN_PASSWORD` is required** (compose aborts without it; no
   `admin/admin` fallback) and anonymous Grafana access is off. An existing `grafana_data`
   volume keeps its old password until you reset it (see [docs/grafana.md](docs/grafana.md)).
+- **docker compose: Grafana 13.3** (was 11.2) with Infinity 4.1.8 (was 3.7.1). Grafana
+  migrates the `grafana_data` volume on first start and 11.2 cannot open it afterwards; back
+  it up first ([docs/grafana.md](docs/grafana.md#upgrading-grafana)). The plugin is now
+  installed with `GF_PLUGINS_PREINSTALL_SYNC` (`GF_INSTALL_PLUGINS` is deprecated).
 - **docker compose: all ports are bound to `127.0.0.1`** (API 8080, metrics 2112, MongoDB
   27018, Prometheus 9090, Grafana 3001). Use an SSH tunnel or an authenticating reverse proxy
   for remote access.
@@ -190,6 +194,11 @@ Read these before you update an existing installation.
 
 ### Changed
 
+- The time series `/stats/job-postings-per-day`, `/stats/job-postings-per-month`,
+  `/stats/job-postings-trend`, `/stats/technology-trends` and
+  `/stats/mustskills|optionalskills/{skill}` leave out jobs without `postingDate` instead of
+  returning a bucket with a `null` day or month (Grafana 13 rejects such rows; the `/stats/dev/`
+  series already did this).
 - **Breaking for dashboards and alert rules:** the `scraper` label of
   `jobscraper_scraper_errors_total`, `jobscraper_scraper_operation_duration_seconds` and
   `jobscraper_scraper_jobs_total` is now the config key (`jobsch`, `jobup`) instead of the

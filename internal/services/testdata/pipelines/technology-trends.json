@@ -30,6 +30,13 @@
           }
         },
         {
+          "$match": {
+            "_id.monthYear": {
+              "$ne": null
+            }
+          }
+        },
+        {
           "$sort": {
             "_id.monthYear": {
               "$numberInt": "1"
