@@ -269,6 +269,12 @@ Read these before you update an existing installation.
 
 ### Fixed
 
+- `/stats/top-skills`, `/stats/top-optional-skills`, `/stats/technology-trends`,
+  `/stats/job-requirements-by-location` and `/stats/skills-by-experience-level` listed case
+  variants of one skill separately (`Project management` and `Project Management`, from
+  jobs stored before the skill normalisation). They now count skills case-insensitively
+  and return the canonical name of a known skill, otherwise its most frequent spelling;
+  the response shape is unchanged. `normalize` is not needed for this.
 - A scrape run in which no search page could be fetched (portal unreachable, DNS error,
   5xx after the retries) ended as `Completed` with 0 jobs; it now ends as `Failed`
   (`scrape failed`). `GET /api/v1/scrapers/status` reports lost search pages in the new

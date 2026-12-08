@@ -21,6 +21,7 @@ func (s *JobStatsService) GetJobPostingsTrend(ctx context.Context) ([]bson.M, er
 	return s.aggregate(ctx, queryTimeout, pipeline)
 }
 
+// GetTechnologyTrends counts must-have skills per posting month, case-insensitively.
 func (s *JobStatsService) GetTechnologyTrends(ctx context.Context) ([]bson.M, error) {
 	pipeline := mongo.Pipeline{
 		{{Key: "$unwind", Value: "$mustSkills"}},
@@ -28,11 +29,13 @@ func (s *JobStatsService) GetTechnologyTrends(ctx context.Context) ([]bson.M, er
 			{Key: "monthYear", Value: postingDateString(monthFormat)},
 			{Key: "skill", Value: "$mustSkills"},
 		}}},
-		groupCount(bson.D{{Key: "monthYear", Value: "$monthYear"}, {Key: "skill", Value: "$skill"}}),
-		{{Key: "$match", Value: notNull("_id.monthYear")}}, // jobs without postingDate have no month
-		{{Key: "$sort", Value: bson.D{{Key: "_id.monthYear", Value: 1}}}},
 	}
-	return s.aggregate(ctx, queryTimeout, pipeline)
+	pipeline = append(pipeline, skillGroupStages(bson.D{{Key: "monthYear", Value: "$monthYear"}}, "$skill")...)
+	pipeline = append(pipeline,
+		bson.D{{Key: "$match", Value: notNull("_id.monthYear")}}, // jobs without postingDate have no month
+		bson.D{{Key: "$sort", Value: bson.D{{Key: "_id.monthYear", Value: 1}}}},
+	)
+	return s.aggregateSkills(ctx, pipeline, true)
 }
 
 func (s *JobStatsService) GetJobPostingsPerDay(ctx context.Context) ([]bson.M, error) {

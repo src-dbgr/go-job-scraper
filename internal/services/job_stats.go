@@ -56,14 +56,25 @@ func (s *JobStatsService) GetTopOptionalSkills(ctx context.Context) ([]bson.M, e
 	return s.topSkills(ctx, "optionalSkills")
 }
 
+// topSkills counts the skills in field case-insensitively (see skillGroupStages), most
+// frequent first (ties by name), at most 100.
 func (s *JobStatsService) topSkills(ctx context.Context, field string) ([]bson.M, error) {
-	pipeline := mongo.Pipeline{
-		{{Key: "$unwind", Value: "$" + field}},
-		groupCount("$" + field),
-		sortDesc("count"),
-		{{Key: "$limit", Value: 100}},
+	pipeline := mongo.Pipeline{{{Key: "$unwind", Value: "$" + field}}}
+	pipeline = append(pipeline, skillGroupStages(nil, "$"+field)...)
+	pipeline = append(pipeline,
+		bson.D{{Key: "$sort", Value: bson.D{{Key: "count", Value: -1}, {Key: "_id", Value: 1}}}},
+		bson.D{{Key: "$limit", Value: 100}},
+	)
+	return s.aggregateSkills(ctx, pipeline, false)
+}
+
+// aggregateSkills runs a pipeline built with skillGroupStages and names its skills.
+func (s *JobStatsService) aggregateSkills(ctx context.Context, pipeline mongo.Pipeline, nested bool) ([]bson.M, error) {
+	rows, err := s.aggregate(ctx, queryTimeout, pipeline)
+	if err != nil {
+		return nil, err
 	}
-	return s.aggregate(ctx, queryTimeout, pipeline)
+	return displaySkillNames(rows, nested), nil
 }
 
 func (s *JobStatsService) GetLanguagesByLocation(ctx context.Context) ([]bson.M, error) {
@@ -107,13 +118,12 @@ func (s *JobStatsService) GetRemoteVsOnsiteByIndustry(ctx context.Context) ([]bs
 	return s.aggregate(ctx, queryTimeout, pipeline)
 }
 
+// GetJobRequirementsByLocation counts must-have skills per location, case-insensitively.
 func (s *JobStatsService) GetJobRequirementsByLocation(ctx context.Context) ([]bson.M, error) {
-	pipeline := mongo.Pipeline{
-		{{Key: "$unwind", Value: "$mustSkills"}},
-		groupCount(bson.D{{Key: "location", Value: "$location"}, {Key: "skill", Value: "$mustSkills"}}),
-		sortDesc("count"),
-	}
-	return s.aggregate(ctx, queryTimeout, pipeline)
+	pipeline := mongo.Pipeline{{{Key: "$unwind", Value: "$mustSkills"}}}
+	pipeline = append(pipeline, skillGroupStages(bson.D{{Key: "location", Value: "$location"}}, "$mustSkills")...)
+	pipeline = append(pipeline, sortDesc("count"))
+	return s.aggregateSkills(ctx, pipeline, true)
 }
 
 func (s *JobStatsService) GetAvgExperienceByCategory(ctx context.Context) ([]bson.M, error) {
@@ -129,6 +139,8 @@ func (s *JobStatsService) GetAvgExperienceByCategory(ctx context.Context) ([]bso
 	return s.aggregate(ctx, queryTimeout, pipeline)
 }
 
+// GetSkillsByExperienceLevel counts must-have skills per experience level,
+// case-insensitively.
 func (s *JobStatsService) GetSkillsByExperienceLevel(ctx context.Context) ([]bson.M, error) {
 	pipeline := mongo.Pipeline{
 		{{Key: "$match", Value: knownPositive("yearsOfExperience")}},
@@ -143,10 +155,10 @@ func (s *JobStatsService) GetSkillsByExperienceLevel(ctx context.Context) ([]bso
 			}}}},
 			{Key: "skill", Value: "$mustSkills"},
 		}}},
-		groupCount(bson.D{{Key: "experienceLevel", Value: "$experienceLevel"}, {Key: "skill", Value: "$skill"}}),
-		sortDesc("count"),
 	}
-	return s.aggregate(ctx, queryTimeout, pipeline)
+	pipeline = append(pipeline, skillGroupStages(bson.D{{Key: "experienceLevel", Value: "$experienceLevel"}}, "$skill")...)
+	pipeline = append(pipeline, sortDesc("count"))
+	return s.aggregateSkills(ctx, pipeline, true)
 }
 
 func (s *JobStatsService) GetAvgSalaryByEducation(ctx context.Context) ([]bson.M, error) {

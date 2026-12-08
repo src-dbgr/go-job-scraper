@@ -214,6 +214,13 @@ counts; `CompletedWithErrors` is logged as a warning, only `Failed` as an error.
   known size; the cohort summary reports `avgExperienceYears: null` without known values.
 - `/stats/avg-salary-by-education` averages only salary texts that are a plain number; it
   does not use the structured salary (see `/stats/salary-bands`).
+- `/stats/top-skills`, `/stats/top-optional-skills`, `/stats/technology-trends`,
+  `/stats/job-requirements-by-location` and `/stats/skills-by-experience-level` count skills
+  case-insensitively: jobs stored before the skill normalisation may hold `Project management`
+  and `Project Management`, which count as one skill. The name returned is the canonical name
+  from the skill taxonomy if the skill is one (`java` -> `Java`), otherwise its most frequent
+  spelling (over all rows of the response; equal counts: the first in byte order). Synonyms
+  (`golang`, `Go`) stay separate entries.
 - Skill path parameters (`{skill}`) are matched literally and case-insensitively, so `C++`,
   `C#` and `.NET` work (URL-encode them: `C%2B%2B`, `C%23`).
 - `/stats/dev/*` covers the Dev/Architect role family and a whitelist of technical skills.
