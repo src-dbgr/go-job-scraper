@@ -31,7 +31,7 @@ spec:
       containers:
       - name: job-scraper
         # Built locally (docker build -t job-scraper:latest .) and loaded into the cluster,
-        # see README; IfNotPresent uses that image instead of pulling from a registry.
+        # see docs/kubernetes.md; IfNotPresent uses that image instead of pulling from a registry.
         image: job-scraper:latest
         imagePullPolicy: IfNotPresent
         ports:

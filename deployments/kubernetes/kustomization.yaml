@@ -7,10 +7,10 @@ kind: Kustomization
 # Plain `kubectl apply -k` refuses the files outside this directory on purpose.
 #
 # The Secrets app-secrets and mongodb-secrets are not part of this build; create them
-# first (see secrets.example.yaml and the README).
+# first (see secrets.example.yaml and docs/kubernetes.md).
 #
 # ingress.yaml is optional and left out on purpose: GET endpoints need no token, so an
-# Ingress publishes all job data. Apply it separately if wanted (see the file and README).
+# Ingress publishes all job data. Apply it separately if wanted (see the file and docs/kubernetes.md).
 
 namespace: job-scraper
 

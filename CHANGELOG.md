@@ -77,8 +77,9 @@ Read these before you update an existing installation.
   scraper's `request_delay`), no retry of 429; it stops at the first 429 or after 5
   failed checks or writes in a row and exits with 1 after any failed check. Writes are
   conditional (`delistedAt` and `lastSeen` unchanged); it takes no maintenance lock and
-  runs alongside scrape runs. New partial index `delisted_at`. See README, "Listing
-  lifecycle" and "Reworking stored jobs".
+  runs alongside scrape runs. New partial index `delisted_at`. See
+  [docs/job-data.md](docs/job-data.md#listing-lifecycle-firstseen-lastseen) and
+  [docs/maintenance.md](docs/maintenance.md#verify-listings).
 - Command `job-scraper dedupe [--dry-run]`: keeps one job per URL (the newest `_id`),
   merges `firstSeen` (earliest), `lastSeen` with its `lastSeenPage` (latest) and a missing
   `source` from the other copies, deletes them and creates the unique index `uniq_url`
@@ -86,7 +87,7 @@ Read these before you update an existing installation.
   lifecycle fields changed meanwhile is skipped and counted as "changed concurrently";
   content fields of the copies are discarded), jobs without `url` are never touched, and it holds
   the maintenance lock like `reprocess`. The startup warning about the missing unique
-  index now points to it. See README, "Reworking stored jobs".
+  index now points to it. See [docs/maintenance.md](docs/maintenance.md#dedupe).
 - Grafana dashboard *Job Market Insights* (`configs/dashboards/job_market_insights.json`,
   provisioned, default range 90 days): salary bands overall and per category with the
   variables category, minimum experience and location (empty = no filter), salary
@@ -168,7 +169,7 @@ Read these before you update an existing installation.
   and other fields; empty results do not replace stored values unless `--allow-empty`);
   `--preview` shows the changes without writing; stops cleanly on Ctrl-C. Back up with
   `mongodump` before either command; with Ollama, reprocess takes about jobs × 30 s. See
-  README, "Reworking stored jobs". Without a command the binary starts the server as
+  [docs/maintenance.md](docs/maintenance.md). Without a command the binary starts the server as
   before; an unknown command exits with 2.
 - Scrapes and `reprocess` exclude each other through leases in the new collection
   `locks` (TTL index): while `reprocess` runs, scheduled scrapes are skipped and
@@ -214,6 +215,11 @@ Read these before you update an existing installation.
 
 ### Changed
 
+- Documentation moved from the README into topic files under `docs/` (index:
+  [docs/README.md](docs/README.md)): configuration, alerts, API routes (now in
+  `docs/api.md`), stored job data, maintenance commands, metrics, operations and
+  troubleshooting, architecture and local development. The README is now a short overview
+  with quickstart, command list and links.
 - Listing states: a job with `delistedAt` (set by `verify-listings`) counts as delisted
   in `/jobs?active=false` and `/stats/active-jobs`, whatever its `lastSeen`, unless it was
   seen again later (`lastSeen > delistedAt`); it is no longer `uncertain` or `unknown`,
@@ -237,7 +243,8 @@ Read these before you update an existing installation.
   *Postings by location* panel for the terms in the new *Location* variable
   (comma-separated, empty by default); the dashboard links to *Job Market Insights*.
 - Default Ollama model `qwen3.8:27b` (was `qwen2.5:7b`) with `timeout: 300s` (was `120s`)
-  and `concurrency: 1`. The 27B model is much heavier; see the README for smaller options.
+  and `concurrency: 1`. The 27B model is much heavier; see
+  [docs/configuration.md](docs/configuration.md#llm-resource-use) for smaller options.
   Ollama stays the default processor, OpenAI is optional (`PROCESSOR_TYPE=openai`).
 - The LLM gets compact plain text instead of raw portal JSON; source data (company, place,
   dates, title) wins over the LLM answer, and odd or missing LLM fields no longer drop a job.

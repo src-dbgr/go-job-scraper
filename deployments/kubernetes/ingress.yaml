@@ -1,5 +1,5 @@
-# Optional, deliberately NOT part of kustomization.yaml (see README, "Kubernetes
-# Deployment"). The default access is `kubectl port-forward`. Apply this only on purpose:
+# Optional, deliberately NOT part of kustomization.yaml (see docs/kubernetes.md,
+# "Ingress (optional)"). The default access is `kubectl port-forward`. Apply this only on purpose:
 #   kubectl apply -f deployments/kubernetes/ingress.yaml
 # Before that: set the host, have an ingress controller (minikube addons enable ingress)
 # and terminate TLS. API_TOKEN protects only POST endpoints; all GET endpoints (job data,

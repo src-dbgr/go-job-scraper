@@ -31,7 +31,7 @@ Panels only show data once the app runs and at least one scrape run has saved jo
 ## Adding a panel for an endpoint
 
 Pick the datasource *Job Scraper API*, type *JSON*, parser *Backend*, set *URL* to the path
-below `/api/v1` (see the [API reference](../README.md#api-reference)) and add one column per
+below `/api/v1` (see the [API reference](api.md#routes)) and add one column per
 JSON field. The backend parser returns columns sorted by name; tables that need another order
 use an *Organize fields* transformation.
 
@@ -72,8 +72,8 @@ Listing duration always covers the jobs last seen in the last 90 days and lags b
 (`/stats/active-jobs`) cover all stored jobs at the moment of the query, also regardless of
 the time picker; *Active jobs* matches the `X-Total-Count` of `/jobs?active=true`. Run
 `job-scraper verify-listings` to turn uncertain jobs and jobs without `lastSeen` into
-listed or delisted ones by asking the portal once per job (see README, "Listing
-lifecycle").
+listed or delisted ones by asking the portal once per job (see [Listing
+lifecycle](job-data.md#listing-lifecycle-firstseen-lastseen)).
 
 The operations panels stay empty until a scrape run (and, for alerts, an alert profile)
 produced the metrics. Prometheus keeps 15 days by default, and `increase()` does not count

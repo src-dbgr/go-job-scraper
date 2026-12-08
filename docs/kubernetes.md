@@ -67,7 +67,8 @@ Grafana is not part of the Kubernetes setup; use docker compose for the dashboar
    - Job alerts are optional: add `ALERTS_NTFY_TOPIC` (and `ALERTS_NTFY_TOKEN`) and/or
      `ALERTS_WEBHOOK_URL` (and `ALERTS_WEBHOOK_SECRET`) to `app-secrets`, e.g.
      `--from-literal=ALERTS_NTFY_TOPIC="jobs-$(openssl rand -hex 12)"`. Missing keys keep
-     the channel off. The profiles live in the config (see below and the README).
+     the channel off. The profiles live in the config (see below and
+     [Job alerts](alerts.md)).
    - `CONNECTION_STRING` points at the Service `mongodb` of the single MongoDB pod
      (`mongodb-0.mongodb:27017` is equivalent). The root credentials authenticate against
      the `admin` database; URL-encode special characters in the password.
@@ -83,7 +84,7 @@ Grafana is not part of the Kubernetes setup; use docker compose for the dashboar
    Plain `kubectl apply -k deployments/kubernetes/` fails on purpose: Kustomize reads the
    generated ConfigMaps' sources outside the folder only with that flag. Kubernetes-specific
    values belong as env variables into `configmap.yaml` or `deployment.yaml`; they override
-   the keys of `configs/config.yaml` (see [Configuration](../README.md#configuration)).
+   the keys of `configs/config.yaml` (see [Configuration](configuration.md)).
 
    **Alert profiles (optional).** `configs/config.local.yaml` is git-ignored and not part of
    the generated ConfigMap. To use your own profiles in the cluster, put them into a separate
