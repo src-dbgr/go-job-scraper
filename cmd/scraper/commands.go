@@ -207,7 +207,7 @@ const defaultVerifyDelay = time.Second
 func parseVerifyFlags(args []string, stderr io.Writer) (maintenance.VerifyListingsOptions, error) {
 	fs := flag.NewFlagSet("verify-listings", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	dryRun := fs.Bool("dry-run", false, "count the candidates; no request to the portal, nothing written, take no lock")
+	dryRun := fs.Bool("dry-run", false, "count the candidates; no request to the portal, nothing written")
 	limit := fs.Int64("limit", 0, "check at most N candidates, newest stored first (0 = all)")
 	only := fs.String("only", string(maintenance.VerifyAll), "candidates: all, uncertain or unknown (without lastSeen)")
 	delay := fs.Duration("delay", defaultVerifyDelay,

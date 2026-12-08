@@ -59,7 +59,9 @@ const (
 // jobIndexes are created at startup. uniq_url makes SaveJob idempotent per URL (and
 // serves the bulk lastSeen update); posting_date_id, last_seen_id and first_seen_id
 // serve the sorted, paginated ListJobs (both directions), last_seen_id also its
-// active filter and the listing statistics.
+// active filter and the listing statistics; delisted_at, a partial index over the
+// jobs verify-listings recorded as delisted, serves the delistedAt condition of the
+// delisted filter.
 func jobIndexes() []mongo.IndexModel {
 	return []mongo.IndexModel{
 		{
@@ -77,6 +79,13 @@ func jobIndexes() []mongo.IndexModel {
 		{
 			Keys:    bson.D{{Key: "firstSeen", Value: -1}, {Key: "_id", Value: -1}},
 			Options: options.Index().SetName("first_seen_id"),
+		},
+		{
+			Keys: bson.D{{Key: "delistedAt", Value: 1}},
+			// Only the few verified jobs; the filter matches the query condition
+			// {delistedAt: {$type: "date"}} exactly, so the planner can use it.
+			Options: options.Index().SetName("delisted_at").
+				SetPartialFilterExpression(bson.D{{Key: "delistedAt", Value: bson.D{{Key: "$type", Value: "date"}}}}),
 		},
 	}
 }

@@ -130,6 +130,9 @@ func TestVerifyWrite(t *testing.T) {
 	}{
 		{"listed: lastSeen now, page unknown", job, scraper.ListingCheck{State: scraper.ListingListed},
 			bson.D{{Key: "lastSeen", Value: verifyNow}, {Key: "lastSeenPage", Value: nil}}},
+		{"listed again after an outdated delistedAt: removed", models.Job{LastSeen: &seen, DelistedAt: &end},
+			scraper.ListingCheck{State: scraper.ListingListed},
+			bson.D{{Key: "lastSeen", Value: verifyNow}, {Key: "lastSeenPage", Value: nil}, {Key: "delistedAt", Value: nil}}},
 		{"gone: now", job, scraper.ListingCheck{State: scraper.ListingGone},
 			bson.D{{Key: "delistedAt", Value: verifyNow}}},
 		{"expired: end date", job, scraper.ListingCheck{State: scraper.ListingExpired, EndDate: end},
@@ -160,15 +163,21 @@ func TestVerifyCandidateFilter(t *testing.T) {
 	base := bson.D{
 		{Key: "source", Value: bson.D{{Key: "$in", Value: []string{"jobsch", "jobup"}}}},
 		{Key: "url", Value: bson.D{{Key: "$type", Value: "string"}, {Key: "$ne", Value: ""}}},
-		{Key: "delistedAt", Value: bson.D{{Key: "$in", Value: bson.A{nil}}}},
 	}
+	// Not verified as delisted: no delistedAt, or seen again after it.
+	notVerified := bson.D{{Key: "$or", Value: bson.A{
+		bson.D{{Key: "delistedAt", Value: bson.D{{Key: "$in", Value: bson.A{nil}}}}},
+		bson.D{{Key: "$expr", Value: bson.D{{Key: "$gt", Value: bson.A{"$lastSeen", "$delistedAt"}}}}},
+	}}}
 	for scope, groups := range map[VerifyScope]bson.A{
 		VerifyAll:       {uncertain, unknown},
 		VerifyUncertain: {uncertain},
 		VerifyUnknown:   {unknown},
 	} {
 		opts.Only = scope
-		want := append(append(bson.D{}, base...), bson.E{Key: "$or", Value: groups})
+		want := append(append(bson.D{}, base...), bson.E{Key: "$and", Value: bson.A{
+			notVerified, bson.D{{Key: "$or", Value: groups}},
+		}})
 		assert.Equal(t, want, verifyCandidateFilter(opts), scope)
 	}
 }
@@ -243,7 +252,8 @@ func TestVerifyListings(t *testing.T) {
 	assert.True(t, byID[gone.ID].DelistedAt.Equal(verifyNow), "404: now")
 	assert.Nil(t, byID[gone.ID].LastSeen)
 	require.NotNil(t, byID[expired.ID].DelistedAt)
-	assert.True(t, byID[expired.ID].DelistedAt.Equal(time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)), "410: end date")
+	assert.True(t, byID[expired.ID].DelistedAt.Equal(time.Date(2026, 11, 30, 23, 0, 0, 0, time.UTC)),
+		"410: end of the end date in Europe/Zurich, got %v", byID[expired.ID].DelistedAt)
 	assert.Nil(t, byID[broken.ID].DelistedAt, "nothing written for a failed check")
 	assert.Nil(t, byID[moved.ID].DelistedAt, "changed concurrently: not overwritten")
 	assert.Empty(t, store.updates[broken.ID])
@@ -389,4 +399,47 @@ func TestVerifyListingsInterrupted(t *testing.T) {
 	assert.Equal(t, 2, st.calls)
 	assert.Equal(t, int64(1), res.Gone)
 	assert.Zero(t, res.Failed)
+}
+
+// A failed write counts toward the limit of failures in a row like a failed check.
+func TestVerifyListingsStopsAfterFailedWrites(t *testing.T) {
+	var jobs []models.Job
+	for i := 1; i <= 5; i++ {
+		jobs = append(jobs, verifyJob(i, "https://example.test", "x", nil))
+	}
+	st := &stubChecker{}
+	failing := &failingWrites{memVerify: &memVerify{memJobs: memJobs{jobs: jobs}}} // every write fails
+	res, err := VerifyListings(context.Background(), failing, VerifyListingsOptions{
+		Checkers: map[string]scraper.ListingChecker{"jobsch": st}, MaxConsecutiveFailures: 3,
+	}, &bytes.Buffer{})
+	require.ErrorIs(t, err, ErrVerifyAborted)
+	assert.Equal(t, 3, st.calls, "stopped after 3 failed writes in a row")
+	assert.Equal(t, int64(3), res.Failed)
+	assert.Equal(t, int64(3), res.Checked, "the portal answered")
+	assert.Zero(t, res.Gone)
+}
+
+// failingWrites is a VerifyStore whose writes all fail.
+type failingWrites struct{ *memVerify }
+
+func (f *failingWrites) UpdateJobFields(context.Context, primitive.ObjectID, bson.D, bson.D) (bool, error) {
+	return false, errors.New("mongo down")
+}
+
+// A job seen again after its delistedAt is a candidate; the write matches the
+// delistedAt read and replaces it.
+func TestVerifyListingsRechecksOutdatedDelistedAt(t *testing.T) {
+	old := verifyNow.Add(-30 * 24 * time.Hour)
+	seen := verifyNow.Add(-20 * 24 * time.Hour)
+	job := verifyJob(1, "https://example.test", "x", &seen)
+	job.DelistedAt = &old
+	store := &memVerify{memJobs: memJobs{jobs: []models.Job{job}}}
+	res, err := VerifyListings(context.Background(), store, VerifyListingsOptions{
+		Checkers: map[string]scraper.ListingChecker{"jobsch": &stubChecker{}},
+		Now:      func() time.Time { return verifyNow },
+	}, &bytes.Buffer{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), res.Gone)
+	require.NotNil(t, store.jobs[0].DelistedAt)
+	assert.True(t, store.jobs[0].DelistedAt.Equal(verifyNow))
 }

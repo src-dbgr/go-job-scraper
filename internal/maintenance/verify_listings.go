@@ -117,14 +117,31 @@ func verifySources(opts VerifyListingsOptions) []string {
 	return keys
 }
 
-// verifyBase is the filter condition every candidate meets: a job of a configured
-// scraper, with a url, not verified as delisted yet.
+// notVerifiedDelisted is the filter condition that a job is not verified as delisted:
+// no delistedAt, or seen again after it (lastSeen > delistedAt), as in the listing
+// statistics.
+func notVerifiedDelisted() bson.D {
+	return bson.D{{Key: "$or", Value: bson.A{
+		bson.D{isUnset(fieldDelistedAt)},
+		bson.D{{Key: "$expr", Value: bson.D{{Key: "$gt", Value: bson.A{"$" + fieldLastSeen, "$" + fieldDelistedAt}}}}},
+	}}}
+}
+
+// verifyBase is the filter condition every candidate meets besides its group: a job
+// of a configured scraper, with a url, not verified as delisted.
 func verifyBase(opts VerifyListingsOptions) bson.D {
 	return bson.D{
 		{Key: fieldSource, Value: bson.D{{Key: "$in", Value: verifySources(opts)}}},
 		{Key: "url", Value: bson.D{{Key: "$type", Value: "string"}, {Key: "$ne", Value: ""}}},
-		isUnset(fieldDelistedAt),
 	}
+}
+
+// verifyFilter is verifyBase and notVerifiedDelisted and any of groups.
+func verifyFilter(opts VerifyListingsOptions, groups bson.A) bson.D {
+	return append(verifyBase(opts), bson.E{Key: "$and", Value: bson.A{
+		notVerifiedDelisted(),
+		bson.D{{Key: "$or", Value: groups}},
+	}})
 }
 
 // verifyCandidateFilter is the query filter of the candidates of opts.Only.
@@ -136,21 +153,26 @@ func verifyCandidateFilter(opts VerifyListingsOptions) bson.D {
 	if opts.Only != VerifyUncertain {
 		groups = append(groups, opts.Unknown)
 	}
-	return append(verifyBase(opts), bson.E{Key: "$or", Value: groups})
+	return verifyFilter(opts, groups)
 }
 
 // verifyWrite returns the fields VerifyListings writes for check of job at now:
 //   - listed: lastSeen = now, lastSeenPage removed (the job was not found on a search
-//     page, so the page of this sighting is unknown); delistedAt stays empty;
+//     page, so the page of this sighting is unknown); an outdated delistedAt (one the
+//     job was seen after) is removed;
 //   - gone (404): delistedAt = now (the portal tells not since when);
-//   - expired (410): delistedAt = the publication end date; now if it is missing or
-//     after now; lastSeen if it is before lastSeen (the job was found after it, so it
-//     was still listed then).
+//   - expired (410): delistedAt = the end of the publication (scraper.ListingCheck);
+//     now if it is missing or after now; lastSeen if it is before lastSeen (the job
+//     was found after it, so it was still listed then).
 func verifyWrite(job models.Job, check scraper.ListingCheck, now time.Time) bson.D {
 	now = now.UTC()
 	switch check.State {
 	case scraper.ListingListed:
-		return bson.D{{Key: fieldLastSeen, Value: now}, {Key: fieldLastSeenPage, Value: nil}}
+		set := bson.D{{Key: fieldLastSeen, Value: now}, {Key: fieldLastSeenPage, Value: nil}}
+		if job.DelistedAt != nil {
+			set = append(set, bson.E{Key: fieldDelistedAt, Value: nil})
+		}
+		return set
 	case scraper.ListingExpired:
 		end := check.EndDate.UTC()
 		if check.EndDate.IsZero() || end.After(now) {
@@ -171,9 +193,20 @@ func verifyWrite(job models.Job, check scraper.ListingCheck, now time.Time) bson
 // jobs and the jobs without lastSeen (opts.Only) of a configured scraper that have a
 // url and no delistedAt, newest stored first (_id descending), at most opts.Limit.
 // The checks run one after another through the scraper's checker, whose HTTP client
-// paces the requests. Every write is conditional on delistedAt still being empty and
-// lastSeen unchanged since the read; otherwise the job counts as "changed
-// concurrently". The run stops on HTTP 429 or after MaxConsecutiveFailures failed
+// paces the requests. Every write is conditional on delistedAt and lastSeen being
+// unchanged since the read; otherwise the job counts as "changed concurrently".
+//
+// It needs no maintenance lock and runs alongside scrape runs (a full run can take
+// hours, which would block every scheduled scrape): a run only ever moves lastSeen
+// forward ($max) and removes delistedAt when its sighting is not older than it
+// (storage.SeenStore). So a sighting written between read and write makes the
+// conditional write miss (lastSeen changed); a sighting written after it (even one
+// observed before the check, flushed late) either is older than the delistedAt
+// written, which then stays, rightly, since the portal answered after it, or is newer
+// and lists the job again. A 200 only moves lastSeen to the time of the check. Other
+// commands do not write these fields except dedupe, which deletes copies only if
+// their lifecycle fields are unchanged; a copy it deletes loses at most a
+// delistedAt, so the job is checked again by a later run. The run stops on HTTP 429 or after MaxConsecutiveFailures failed
 // checks in a row (ErrVerifyAborted). A dry run only counts the candidates: no request,
 // nothing written. A summary is printed to out. It stops when ctx ends; results
 // written by then stay.
@@ -241,9 +274,19 @@ func VerifyListings(ctx context.Context, store VerifyStore, opts VerifyListingsO
 		if ctx.Err() != nil || abortErr != nil {
 			break
 		}
-		failures = 0
 		res.Checked++
-		recordCheck(ctx, store, job, check, opts.Now(), &res)
+		if err := recordCheck(ctx, store, job, check, opts.Now(), &res); err != nil {
+			if ctx.Err() != nil {
+				break
+			}
+			// A failed write counts like a failed check: MongoDB may be down.
+			if failures++; failures >= maxFailures {
+				abortErr = fmt.Errorf("%w: %d failed checks or writes in a row, last: %w", ErrVerifyAborted, failures, err)
+				break
+			}
+			continue
+		}
+		failures = 0
 		if (i+1)%100 == 0 {
 			log.Info().Int("checked", i+1).Int64("of", res.Selected).Msg("verify-listings progress")
 		}
@@ -276,7 +319,7 @@ func VerifyListings(ctx context.Context, store VerifyStore, opts VerifyListingsO
 // countVerifyCandidates fills Candidates, Uncertain and Unknown of res.
 func countVerifyCandidates(ctx context.Context, store VerifyStore, opts VerifyListingsOptions, res *VerifyListingsResult) error {
 	count := func(group bson.D) (int64, error) {
-		return store.CountJobs(ctx, append(verifyBase(opts), bson.E{Key: "$and", Value: bson.A{group}}))
+		return store.CountJobs(ctx, verifyFilter(opts, bson.A{group}))
 	}
 	var err error
 	if opts.Only != VerifyUnknown {
@@ -294,20 +337,24 @@ func countVerifyCandidates(ctx context.Context, store VerifyStore, opts VerifyLi
 }
 
 // recordCheck writes the result of check for job (see verifyWrite), on condition that
-// delistedAt is still empty and lastSeen unchanged, and counts it in res.
-func recordCheck(ctx context.Context, store VerifyStore, job models.Job, check scraper.ListingCheck, now time.Time, res *VerifyListingsResult) {
+// delistedAt and lastSeen are still as read, and counts it in res. It returns the
+// error of a failed write (counted as failed); a job changed meanwhile is counted as
+// concurrent, not as an error.
+func recordCheck(ctx context.Context, store VerifyStore, job models.Job, check scraper.ListingCheck, now time.Time, res *VerifyListingsResult) error {
 	set := verifyWrite(job, check, now)
-	match := bson.D{isUnset(fieldDelistedAt), sameTime(fieldLastSeen, job.LastSeen)}
+	match := bson.D{sameTime(fieldDelistedAt, job.DelistedAt), sameTime(fieldLastSeen, job.LastSeen)}
 	matched, err := store.UpdateJobFields(ctx, job.ID, match, set)
 	switch {
+	case err != nil && ctx.Err() != nil:
+		return err // interrupted: not counted
 	case err != nil:
 		res.Failed++
 		log.Error().Err(err).Str("job_url", job.URL).Msg("Failed to record listing check")
-		return
+		return err
 	case !matched:
 		res.Concurrent++
 		log.Warn().Str("job_url", job.URL).Msg("Job changed concurrently, check not recorded")
-		return
+		return nil
 	}
 	switch check.State {
 	case scraper.ListingListed:
@@ -318,6 +365,7 @@ func recordCheck(ctx context.Context, store VerifyStore, job models.Job, check s
 		res.Gone++
 	}
 	log.Debug().Str("job_url", job.URL).Int("state", int(check.State)).Msg("Recorded listing check")
+	return nil
 }
 
 func printVerifyDryRun(out io.Writer, res VerifyListingsResult, opts VerifyListingsOptions) {

@@ -598,7 +598,7 @@ paths:
     get:
       operationId: getListingDuration
       tags: [Statistics]
-      summary: How long safely delisted jobs stayed listed (median, p75, p90 in days)
+      summary: How long delisted jobs (safely or verified) stayed listed (median, p75, p90 in days)
       description: |
         `lastSeen - firstSeen` of the delisted jobs (see `active=false` on
         `GET /api/v1/jobs`) with `since <= lastSeen < cutoff`, overall and per category (a
@@ -1721,7 +1721,7 @@ components:
         delistedAt:
           type: string
           format: date-time
-          description: Set by `verify-listings` when the portal answered the detail URL with 404 (time of the check) or 410 (publication end date) (UTC); the job counts as delisted unless `lastSeen` is later. Removed when a scrape run finds the job again; missing otherwise
+          description: Set by `verify-listings` when the portal answered the detail URL with 404 (time of the check) or 410 (end of the publication end date in Europe/Zurich) (UTC); the job counts as delisted unless `lastSeen` is later. Removed when a scrape run finds the job again; missing otherwise
 
     DurationStats:
       type: object

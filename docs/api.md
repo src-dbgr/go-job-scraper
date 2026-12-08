@@ -214,7 +214,7 @@ curl "http://127.0.0.1:8080/api/v1/stats/listing-duration?window=90d"
 
 | Field | Meaning |
 |-------|---------|
-| `count` | safely delisted jobs with a known duration, the base of the percentiles |
+| `count` | delisted jobs (safely or verified by `verify-listings`) with a known duration, the base of the percentiles |
 | `uncertain` | not seen since `cutoff`, but last seen near the end of the scraped pages or on an unknown page, and not verified as delisted by `verify-listings`: maybe still online |
 | `seenOnce` | delisted, `lastSeen = firstSeen` (found by one run only): duration unknown |
 | `leftCensored` | delisted, but `postingDate` more than two days before `firstSeen`: online before the runs first saw it, so the duration would be too short |

@@ -21,8 +21,9 @@ const (
 // ListingCheck is the answer of a portal to one request for a job's detail URL.
 type ListingCheck struct {
 	State ListingState
-	// EndDate is the publication end date the portal states for an expired job, as
-	// midnight UTC of that day; zero if it is missing or cannot be read.
+	// EndDate is when the publication of an expired job ended by the portal's
+	// publication end date (the end of that day in the portal's time zone, in UTC);
+	// zero if it is missing or cannot be read.
 	EndDate time.Time
 }
 

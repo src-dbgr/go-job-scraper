@@ -61,9 +61,9 @@ type Job struct {
 	// not count as safely delisted.
 	LastSeenPage int `bson:"lastSeenPage,omitempty" json:"lastSeenPage,omitempty"`
 	// DelistedAt is set by the verify-listings command when the portal answered the
-	// detail URL with 404 (the time of the check) or 410 (its publication end date)
-	// (UTC). The job then counts as delisted, unless LastSeen is later; a scrape run
-	// that finds the job again removes it. Nil = not verified as delisted.
+	// detail URL with 404 (the time of the check) or 410 (the end of its publication
+	// end date) (UTC). The job then counts as delisted, unless LastSeen is later; a
+	// scrape run that finds the job again removes it. Nil = not verified as delisted.
 	DelistedAt *time.Time `bson:"delistedAt,omitempty" json:"delistedAt,omitempty"`
 
 	// SourceData is the scraped source data as fetched (for JobCloud the full detail

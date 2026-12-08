@@ -43,7 +43,10 @@ func checkClient() *httpx.Client {
 }
 
 func TestCheckListing(t *testing.T) {
-	end := time.Date(2026, 8, 30, 0, 0, 0, 0, time.UTC)
+	// publication_end_date is the last day of the publication in Europe/Zurich: it
+	// ends at the next midnight there (CEST in summer, CET in winter).
+	summerEnd := time.Date(2026, 8, 30, 22, 0, 0, 0, time.UTC)
+	winterEnd := time.Date(2026, 12, 1, 23, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name    string
 		status  int
@@ -52,13 +55,20 @@ func TestCheckListing(t *testing.T) {
 		wantErr error // nil: no error; errAny: some error
 	}{
 		{"listed", http.StatusOK, `{"job_id":"x","title":"Dev"}`, scraper.ListingCheck{State: scraper.ListingListed}, nil},
+		{"listed, id field and other case", http.StatusOK, `{"id":"X"}`, scraper.ListingCheck{State: scraper.ListingListed}, nil},
+		{"200 with another job", http.StatusOK, `{"job_id":"y"}`, scraper.ListingCheck{}, errAny},
+		{"200 without job id", http.StatusOK, `{"title":"Dev"}`, scraper.ListingCheck{}, errAny},
+		{"200 block page", http.StatusOK, `<html>Please verify you are a human</html>`, scraper.ListingCheck{}, errAny},
+		{"200 with a numeric id", http.StatusOK, `{"job_id":1}`, scraper.ListingCheck{}, errAny},
 		{"gone", http.StatusNotFound, `{"error":"Could not find job with id x for job detail view."}`,
 			scraper.ListingCheck{State: scraper.ListingGone}, nil},
 		{"404 without the portal error", http.StatusNotFound, `<html>Not Found</html>`, scraper.ListingCheck{}, errAny},
 		{"expired", http.StatusGone, `{"job_id":"x","publication_end_date":"2026-08-30"}`,
-			scraper.ListingCheck{State: scraper.ListingExpired, EndDate: end}, nil},
+			scraper.ListingCheck{State: scraper.ListingExpired, EndDate: summerEnd}, nil},
+		{"expired in winter", http.StatusGone, `{"publication_end_date":"2026-12-01"}`,
+			scraper.ListingCheck{State: scraper.ListingExpired, EndDate: winterEnd}, nil},
 		{"expired, RFC 3339 end", http.StatusGone, `{"publication_end_date":"2026-08-30T23:30:00+02:00"}`,
-			scraper.ListingCheck{State: scraper.ListingExpired, EndDate: end}, nil},
+			scraper.ListingCheck{State: scraper.ListingExpired, EndDate: time.Date(2026, 8, 30, 21, 30, 0, 0, time.UTC)}, nil},
 		{"expired without end date", http.StatusGone, `{"job_id":"x"}`,
 			scraper.ListingCheck{State: scraper.ListingExpired}, nil},
 		{"expired, unreadable end date", http.StatusGone, `{"publication_end_date":"30.08.2026"}`,
@@ -107,6 +117,17 @@ func TestCheckListingTransportError(t *testing.T) {
 	assert.NotErrorIs(t, err, scraper.ErrRateLimited)
 }
 
+// A trailing slash in base_url changes neither JobURL nor the check of the URLs it
+// built.
+func TestCheckListingTrailingSlash(t *testing.T) {
+	ts, n := checkServer(t, http.StatusOK, `{"job_id":"x"}`)
+	f := NewJobsChFetcher(checkClient(), ts.URL+"/api/v1/")
+	got, err := f.CheckListing(context.Background(), f.JobURL("x"))
+	require.NoError(t, err)
+	assert.Equal(t, scraper.ListingListed, got.State)
+	assert.Equal(t, int64(1), n.Load())
+}
+
 func TestCheckListingRejectsForeignURL(t *testing.T) {
 	ts, n := checkServer(t, http.StatusOK, ``)
 	f := NewJobsChFetcher(checkClient(), ts.URL+"/api/v1")
@@ -114,6 +135,8 @@ func TestCheckListingRejectsForeignURL(t *testing.T) {
 		"https://elsewhere.test/api/v1/public/search/job/x",
 		ts.URL + "/api/v1/public/search/job/",
 		ts.URL + "/other/x",
+		ts.URL + "/api/v1/public/search/job/x/extra",
+		ts.URL + "/api/v1/public/search/job/x?y=1",
 		"",
 	} {
 		_, err := f.CheckListing(context.Background(), u)

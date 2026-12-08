@@ -149,8 +149,8 @@ func RunDedupe(ctx context.Context, opts maintenance.DedupeOptions, out io.Write
 // the run; only jobs of the configured JobCloud scrapers are checked, each through its
 // own HTTP client with a gap of at least opts.Delay (or the scraper's request_delay
 // if larger) between requests, without retrying 429 and without following redirects.
-// Unless it is a dry run (which sends no request), it holds the maintenance lock like
-// dedupe.
+// Unlike dedupe it takes no maintenance lock: a full run can take hours, and its
+// conditional writes are safe next to scrape runs (see maintenance.VerifyListings).
 func RunVerifyListings(ctx context.Context, opts maintenance.VerifyListingsOptions, out io.Writer) error {
 	env, err := openCommandEnv(ctx)
 	if err != nil {
@@ -166,20 +166,7 @@ func RunVerifyListings(ctx context.Context, opts maintenance.VerifyListingsOptio
 	if len(opts.Checkers) == 0 {
 		return errors.New("no JobCloud scraper configured")
 	}
-
-	if opts.DryRun {
-		_, err = maintenance.VerifyListings(ctx, env.store, opts, out)
-		return err
-	}
-	lockCtx, release, err := maintenance.HoldMaintenanceLock(ctx, env.store, lease.Owner("job-scraper verify-listings"))
-	if err != nil {
-		return err
-	}
-	defer release()
-	_, err = maintenance.VerifyListings(lockCtx, env.store, opts, out)
-	if cause := context.Cause(lockCtx); ctx.Err() == nil && errors.Is(cause, lease.ErrLost) {
-		return fmt.Errorf("verify-listings stopped, maintenance lock lost: %w", cause)
-	}
+	_, err = maintenance.VerifyListings(ctx, env.store, opts, out)
 	return err
 }
 

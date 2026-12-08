@@ -50,7 +50,7 @@ func TestJobIndexesCoverListSort(t *testing.T) {
 		require.NotNil(t, m.Options.Name)
 		names = append(names, *m.Options.Name)
 	}
-	assert.ElementsMatch(t, []string{"uniq_url", "posting_date_id", "last_seen_id", "first_seen_id"}, names)
+	assert.ElementsMatch(t, []string{"uniq_url", "posting_date_id", "last_seen_id", "first_seen_id", "delisted_at"}, names)
 	for _, field := range []string{"", storage.SortPostingDate, storage.SortLastSeen, storage.SortFirstSeen} {
 		sort := jobListFindOptions(storage.JobListOptions{Limit: 1, SortBy: field}).Sort
 		covered := false
