@@ -559,8 +559,9 @@ tokens) at info level, per request `LLM request finished` at debug level.
 
 docker compose provisions Grafana with the Prometheus datasource, one
 [Infinity](https://grafana.com/grafana/plugins/yesoreyeram-infinity-datasource/) datasource
-for the REST API (`http://app:8080/api/v1`) and two dashboards from `configs/dashboards`
-(overview and Dev/Architect market). Log in at <http://127.0.0.1:3001> as `admin` with
+for the REST API (`http://app:8080/api/v1`) and three dashboards from `configs/dashboards`:
+overview, Dev/Architect market and *Job Market Insights* (salary bands and coverage, new
+postings, listing duration and run metrics; see [docs/grafana.md](docs/grafana.md#job-market-insights)). Log in at <http://127.0.0.1:3001> as `admin` with
 `GRAFANA_ADMIN_PASSWORD`. The password is applied only to a new `grafana_data` volume; for an
 existing one run
 `docker compose exec grafana grafana cli admin reset-admin-password '<new-password>'`.
