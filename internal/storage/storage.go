@@ -73,8 +73,17 @@ type SourceFilter struct {
 	Limit  int64     // at most this many, newest first; 0 = all
 }
 
-// Lock is a lease in the locks collection: the maintenance lock a reprocess command
-// holds while it keeps the LLM busy (ID MaintenanceLockID), or the lease of a running
+// DuplicateURL is a job URL stored in more than one job document.
+type DuplicateURL struct {
+	URL    string `bson:"_id"`
+	Copies int64  `bson:"copies"` // number of job documents with this URL (> 1)
+	// Jobs are the job documents with this URL in _id order, with only the fields the
+	// caller asked for.
+	Jobs []models.Job `bson:"jobs"`
+}
+
+// Lock is a lease in the locks collection: the maintenance lock a reprocess or dedupe
+// command holds while it runs (ID MaintenanceLockID), or the lease of a running
 // scrape (ID ScrapeLockPrefix + scraper key). It ends at ExpiresAt unless renewed, so
 // the lock of a crashed process frees itself. Times come from the clock of the process
 // that writes them.

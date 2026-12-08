@@ -67,6 +67,14 @@ Read these before you update an existing installation.
 
 ### Added
 
+- Command `job-scraper dedupe [--dry-run]`: keeps one job per URL (the newest `_id`),
+  merges `firstSeen` (earliest), `lastSeen` with its `lastSeenPage` (latest) and a missing
+  `source` from the other copies, deletes them and creates the unique index `uniq_url`
+  again without a restart. Writes are conditional on the lifecycle fields (a job whose
+  lifecycle fields changed meanwhile is skipped and counted as "changed concurrently";
+  content fields of the copies are discarded), jobs without `url` are never touched, and it holds
+  the maintenance lock like `reprocess`. The startup warning about the missing unique
+  index now points to it. See README, "Reworking stored jobs".
 - Grafana dashboard *Job Market Insights* (`configs/dashboards/job_market_insights.json`,
   provisioned, default range 90 days): salary bands overall and per category with the
   variables category, minimum experience and location (empty = no filter), salary

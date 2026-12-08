@@ -32,8 +32,8 @@ var ErrShuttingDown = errors.New("scraper service is shutting down")
 var ErrAlreadyRunning = errors.New("scraper is already running")
 
 // ErrMaintenanceRunning is returned by ExecuteScraping and StartScraping while a
-// maintenance command (reprocess) holds the maintenance lock: it keeps the LLM busy, so
-// no run starts meanwhile. See WithMaintenanceLock.
+// maintenance command (reprocess, dedupe) holds the maintenance lock: reprocess keeps the
+// LLM busy and dedupe deletes jobs, so no run starts meanwhile. See WithMaintenanceLock.
 var ErrMaintenanceRunning = errors.New("maintenance running")
 
 // ErrStorage wraps storage failures that end a run.

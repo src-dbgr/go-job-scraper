@@ -24,6 +24,9 @@ const (
 // normalizeExamples is the number of changed jobs normalize prints.
 const normalizeExamples = 5
 
+// dedupeExamples is the number of duplicated URLs a dedupe dry run prints.
+const dedupeExamples = 5
+
 const usageText = `Usage:
   job-scraper                 start the server (API, scheduler, metrics)
   job-scraper normalize [--dry-run] [--limit N]
@@ -34,6 +37,10 @@ const usageText = `Usage:
   job-scraper backfill-seen [--dry-run] [--limit N]
                               fill firstSeen, lastSeen and source of jobs stored
                               before they existed (no LLM, no portal request)
+  job-scraper dedupe [--dry-run]
+                              keep one job per URL (the newest), merge firstSeen,
+                              lastSeen and source into it, delete the other copies
+                              and create the unique url index
   job-scraper alerts test --profile NAME [--dry-run] [--days N]
                               show the stored jobs of the last N days (default 7)
                               that match an alert profile; without --dry-run send
@@ -41,8 +48,8 @@ const usageText = `Usage:
   job-scraper help            show this help
 
 All commands read the same configuration as the server (configs/config.yaml and
-environment). Back up the database (mongodump) before normalize, reprocess or
-backfill-seen without --dry-run. reprocess keeps the LLM busy for about jobs x 30 s with a local Ollama.
+environment). Back up the database (mongodump) before normalize, reprocess,
+backfill-seen or dedupe without --dry-run. reprocess keeps the LLM busy for about jobs x 30 s with a local Ollama.
 Run "job-scraper <command> -h" for the flags of a command.
 `
 
@@ -52,6 +59,7 @@ type runners struct {
 	normalize func(ctx context.Context, opts maintenance.NormalizeOptions, out io.Writer) error
 	reprocess func(ctx context.Context, opts maintenance.ReprocessOptions, out io.Writer) error
 	backfill  func(ctx context.Context, opts maintenance.BackfillSeenOptions, out io.Writer) error
+	dedupe    func(ctx context.Context, opts maintenance.DedupeOptions, out io.Writer) error
 	alertTest func(ctx context.Context, opts alerts.TestOptions, out io.Writer) error
 }
 
@@ -61,6 +69,7 @@ func defaultRunners(stop context.CancelFunc) runners {
 		normalize: app.RunNormalize,
 		reprocess: app.RunReprocess,
 		backfill:  app.RunBackfillSeen,
+		dedupe:    app.RunDedupe,
 		alertTest: app.RunAlertTest,
 	}
 }
@@ -90,6 +99,12 @@ func dispatch(ctx context.Context, args []string, r runners, stdout, stderr io.W
 			return flagExit(err)
 		}
 		return commandExit(ctx, r.backfill(ctx, opts, stdout), stderr)
+	case "dedupe":
+		opts, err := parseDedupeFlags(args[1:], stderr)
+		if err != nil {
+			return flagExit(err)
+		}
+		return commandExit(ctx, r.dedupe(ctx, opts, stdout), stderr)
 	case "alerts":
 		opts, err := parseAlertsFlags(args[1:], stderr)
 		if err != nil {
@@ -160,6 +175,16 @@ func parseBackfillFlags(args []string, stderr io.Writer) (maintenance.BackfillSe
 		return maintenance.BackfillSeenOptions{}, usageError(fs, "--limit must not be negative")
 	}
 	return maintenance.BackfillSeenOptions{DryRun: *dryRun, Limit: *limit}, nil
+}
+
+func parseDedupeFlags(args []string, stderr io.Writer) (maintenance.DedupeOptions, error) {
+	fs := flag.NewFlagSet("dedupe", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dryRun := fs.Bool("dry-run", false, "count the duplicated URLs and show examples, write nothing, take no lock")
+	if err := parseFlags(fs, args); err != nil {
+		return maintenance.DedupeOptions{}, err
+	}
+	return maintenance.DedupeOptions{DryRun: *dryRun, Examples: dedupeExamples}, nil
 }
 
 func parseReprocessFlags(args []string, stderr io.Writer) (maintenance.ReprocessOptions, error) {

@@ -110,6 +110,34 @@ func RunReprocess(ctx context.Context, opts maintenance.ReprocessOptions, out io
 	return err
 }
 
+// RunDedupe reduces the jobs stored under the same URL to one each and creates the
+// unique url index afterwards (see maintenance.Dedupe). Unless it is a dry run, it holds
+// the maintenance lock, so that the server starts no scrape run meanwhile that could
+// store a job again; it fails at once if another process holds the lock or a scrape is
+// running.
+func RunDedupe(ctx context.Context, opts maintenance.DedupeOptions, out io.Writer) error {
+	env, err := openCommandEnv(ctx)
+	if err != nil {
+		return err
+	}
+	defer env.close(ctx)
+
+	if opts.DryRun {
+		_, err = maintenance.Dedupe(ctx, env.store, opts, out)
+		return err
+	}
+	lockCtx, release, err := maintenance.HoldMaintenanceLock(ctx, env.store, lease.Owner("job-scraper dedupe"))
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = maintenance.Dedupe(lockCtx, env.store, opts, out)
+	if cause := context.Cause(lockCtx); ctx.Err() == nil && errors.Is(cause, lease.ErrLost) {
+		return fmt.Errorf("dedupe stopped, maintenance lock lost: %w", cause)
+	}
+	return err
+}
+
 // RunAlertTest checks the stored jobs of the last days against an alert profile and
 // prints the matches; without DryRun it sends them as a test message to the configured
 // channels (see alerts.RunTest). Nothing is recorded as reported.

@@ -703,7 +703,7 @@ left out (`salary-coverage` counts the rates). They show percentiles only for gr
 at least 5 jobs (`minGroupSize`) of at least 3 different companies (`minCompanies`), also
 with filters.
 
-### Reworking stored jobs: normalize, reprocess and backfill-seen
+### Reworking stored jobs: normalize, reprocess, backfill-seen and dedupe
 
 Every job a scrape inserts keeps its source data, the JobCloud detail JSON exactly as
 fetched, in the collection `job_sources`: one document per URL with `source` (scraper key),
@@ -727,6 +727,7 @@ docker compose exec -T mongodb mongodump --db jobsdb --archive > backups/jobsdb-
 | `job-scraper normalize [--dry-run] [--limit N]` | applies the current normalization rules to every stored job and writes back only what changes in `mustSkills`, `optionalSkills`, `languages`, `benefits`, `jobCategories`, `employmentType` (`workModel`/`remote` are not guessed). A job without a structured salary gets `salaryMin`/`salaryMax`, currency and period from its `salary` text if the parser can read it (`salarySource: parsed`); a stored structured salary is never overwritten. Needs no source data, so it also cleans up old jobs; idempotent. A job changed by someone else meanwhile is skipped ("changed concurrently"). `--dry-run` counts the changes and shows examples. Needs no LLM and no lock. |
 | `job-scraper reprocess [--dry-run \| --preview] [--allow-empty] [--limit N] [--since DATE] [--scraper NAME]` | runs the stored source data through the configured LLM again and writes the fields the processor derives (title, description, company, location, dates, skills, categories, languages, benefits, salary and the structured salary fields, experience, education, company size, work culture, work model, remote, employment type, `isActive`, `sourceTitle`) where they changed. `_id`, `url`, `link`, `source`, `firstSeen`, `lastSeen` and any other field stay. An empty result (empty text, 0, empty list, no date) does not replace a stored value, `isActive` is only written if the source data states `is_active` and `remote` only with a work model, unless `--allow-empty`. `--limit` takes the newest source data first, `--since` (`YYYY-MM-DD` UTC or RFC 3339) filters on `fetchedAt`, `--scraper` on the scraper key (`jobsch`, `jobup`). Jobs the LLM now marks as not relevant and failed jobs stay unchanged. The structured salary fields are one group: a new structured salary replaces all five, a changed `salary` text without one removes them, otherwise they stay; a salary from the portal data (`source`) stays, and the group is not written if `salarySource` changed meanwhile (e.g. by `normalize`). `--dry-run` only counts the selected jobs (no LLM); `--preview` calls the LLM for 5 jobs (or `--limit`) and prints the changes per job without writing. |
 | `job-scraper backfill-seen [--dry-run] [--limit N]` | fills `firstSeen` and `source` of jobs stored before they existed, from what the job already holds: `firstSeen` = creation time of its ObjectID (the scrape that stored it; `postingDate` if the ID holds no time), `source` = the scraper whose `base_url` the job URL starts with (the report counts jobs that match none). `lastSeen` stays empty: when an old job was last listed is unknown, so it is neither listed nor delisted until a scrape run finds it again. Only empty fields are filled; a value written meanwhile is kept ("changed concurrently"). Idempotent; no LLM, no portal request, no lock. Run it once after the update. |
+| `job-scraper dedupe [--dry-run]` | removes duplicate jobs: data from before the unique index `uniq_url` may hold several jobs with the same `url`, which keeps that index from being created (startup warning "Could not ensure MongoDB indexes (existing duplicate URLs may block unique index; run job-scraper dedupe)"), lets statistics count a job more than once and leaves `SaveJob` without its duplicate check. Per URL it keeps the job with the newest `_id` (the most recent processing; among copies stored in the same second the ObjectID order decides, deterministically) and its content fields as they are, and merges only the lifecycle fields of all copies into it: `firstSeen` = the earliest, `lastSeen` = the latest together with the `lastSeenPage` of the copy that has it, `source` if the kept job has none; unset values never replace set ones. Then it deletes the other copies and creates the missing job indexes; the report says whether `uniq_url` exists now (no restart needed), and the command exits with 1 if it still does not. Jobs without `url` are counted but never touched (more than one of them also blocks the index). Every write is conditional on the lifecycle fields (`firstSeen`, `lastSeen`, `lastSeenPage`, `source`): the kept job is updated by its `_id` only if they are still as read, and each copy is deleted by its `_id` and `url` only if its own are still as read; the content fields of the copies are not checked, they are discarded by design. A URL whose jobs changed in those fields in between is skipped or left partly merged ("changed concurrently"), never loses a lifecycle value, and is finished by the next run. All duplicates are read in one aggregation (without `uniq_url` there is no index on `url`); if another job index cannot be created, the command reports it and exits with 1 too. Idempotent; no LLM, no portal request. Holds the maintenance lock like `reprocess` (refuses to start while a scrape runs). `--dry-run` takes no lock, writes nothing and reports the duplicated URLs, the jobs it would delete, the most copies per URL and 5 example URLs. |
 
 ```bash
 go run ./cmd/scraper normalize --dry-run                  # local
@@ -735,6 +736,7 @@ go run ./cmd/scraper reprocess --preview --limit 3       # check the new model f
 docker compose exec app /app/job-scraper normalize        # in the running container
 docker compose exec app /app/job-scraper reprocess --scraper jobsch --limit 100
 docker compose exec app /app/job-scraper backfill-seen --dry-run
+docker compose exec app /app/job-scraper dedupe --dry-run
 ```
 
 **Load and locks.** `reprocess` loads the local LLM as hard as a large scrape: with
@@ -742,7 +744,8 @@ Ollama it takes about jobs × 30 s (1000 jobs ≈ 8 h at `ollama.concurrency: 1`
 and reprocess therefore exclude each other through leases in the collection `locks`:
 
 - While `reprocess` runs (also `--preview`, not `--dry-run`) it holds the lock
-  `_id: "maintenance"`. The server starts no scrape run meanwhile: scheduled runs are
+  `_id: "maintenance"`; so does `dedupe` (not `--dry-run`), so that no scrape run stores
+  a job meanwhile. The server starts no scrape run meanwhile: scheduled runs are
   skipped with the info log "Scheduled scraping skipped, maintenance running",
   `POST /api/v1/scrape/{scraper}` answers 409. A second `reprocess` fails at once and
   names the holder.
@@ -779,7 +782,8 @@ is kept can be reprocessed; older jobs can still be normalized.
 | Every job of a run counts as `skipped_known` | The jobs are already stored; nothing to do. |
 | A run ends `Failed` with `scrape failed` | No search page could be fetched (`failed_pages` in the status), or the portal failed `max_consecutive_failures` times in a row (blocked, down, DNS, network); see the log and retry later. |
 | `POST /scrape/...` returns 409 | That scraper is already running (also scheduled runs); check `/api/v1/scrapers/status`. |
-| `POST /scrape/...` returns 409 "maintenance" | A `reprocess` holds the maintenance lock; wait for it, or see "Reworking stored jobs". |
+| `POST /scrape/...` returns 409 "maintenance" | A `reprocess` or `dedupe` holds the maintenance lock; wait for it, or see "Reworking stored jobs". |
+| Startup warning "Could not ensure MongoDB indexes (existing duplicate URLs may block unique index ...)" | Old data holds several jobs with the same `url`, so `uniq_url` is missing. Back up, check with `job-scraper dedupe --dry-run`, then run `job-scraper dedupe`; it creates the index itself. |
 | `POST /scrape/...` returns 401 | `API_TOKEN` is set; send `Authorization: Bearer <token>`. |
 | Status shows `timeout` | The run exceeded `scrape_run_timeout`; scrape fewer pages, raise the timeout or `ollama.concurrency` (with `OLLAMA_NUM_PARALLEL`). |
 | Grafana panels are empty | The app must run and MongoDB must hold jobs; see [docs/grafana.md](docs/grafana.md#troubleshooting). |
