@@ -18,7 +18,19 @@
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
-  "links": [],
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Job Market Insights",
+      "type": "link",
+      "url": "/d/job-market-insights/job-market-insights"
+    }
+  ],
   "panels": [
     {
       "datasource": {
@@ -2943,13 +2955,14 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "noValue": "Enter a location above"
         },
         "overrides": []
       },
       "gridPos": {
         "h": 8,
-        "w": 4,
+        "w": 12,
         "x": 12,
         "y": 68
       },
@@ -2976,7 +2989,7 @@
           "columns": [
             {
               "selector": "count",
-              "text": "count",
+              "text": "Jobs",
               "type": "number"
             }
           ],
@@ -2992,208 +3005,17 @@
           "root_selector": "",
           "source": "url",
           "type": "json",
-          "url": "/stats/location-count",
+          "url": "${locationCountUrl}",
           "url_options": {
             "data": "",
-            "method": "GET",
-            "params": [
-              {
-                "key": "q",
-                "value": ""
-              }
-            ]
+            "method": "GET"
           }
         }
       ],
-      "title": "Location",
+      "title": "Postings by location",
       "transformations": [],
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "yesoreyeram-infinity-datasource",
-        "uid": "job-scraper-api"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 4,
-        "x": 16,
-        "y": 68
-      },
-      "id": 16,
-      "options": {
-        "colorMode": "value",
-        "graphMode": "area",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "showPercentChange": false,
-        "textMode": "auto",
-        "wideLayout": true
-      },
-      "pluginVersion": "11.0.0",
-      "targets": [
-        {
-          "columns": [
-            {
-              "selector": "count",
-              "text": "count",
-              "type": "number"
-            }
-          ],
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "job-scraper-api"
-          },
-          "filters": [],
-          "format": "table",
-          "global_query_id": "",
-          "parser": "backend",
-          "refId": "A",
-          "root_selector": "",
-          "source": "url",
-          "type": "json",
-          "url": "/stats/location-count",
-          "url_options": {
-            "data": "",
-            "method": "GET",
-            "params": [
-              {
-                "key": "q",
-                "value": "bern"
-              }
-            ]
-          }
-        }
-      ],
-      "title": "Location Bern",
-      "transformations": [],
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "yesoreyeram-infinity-datasource",
-        "uid": "job-scraper-api"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 4,
-        "x": 20,
-        "y": 68
-      },
-      "id": 17,
-      "options": {
-        "colorMode": "value",
-        "graphMode": "area",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "showPercentChange": false,
-        "textMode": "auto",
-        "wideLayout": true
-      },
-      "pluginVersion": "11.0.0",
-      "targets": [
-        {
-          "columns": [
-            {
-              "selector": "count",
-              "text": "count",
-              "type": "number"
-            }
-          ],
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "job-scraper-api"
-          },
-          "filters": [],
-          "format": "table",
-          "global_query_id": "",
-          "parser": "backend",
-          "refId": "A",
-          "root_selector": "",
-          "source": "url",
-          "type": "json",
-          "url": "/stats/location-count",
-          "url_options": {
-            "data": "",
-            "method": "GET",
-            "params": [
-              {
-                "key": "q",
-                "value": "zurich"
-              },
-              {
-                "key": "q",
-                "value": "zuerich"
-              },
-              {
-                "key": "q",
-                "value": "z\u00fcrich"
-              }
-            ]
-          }
-        }
-      ],
-      "title": "Location Z\u00fcrich",
-      "transformations": [],
-      "type": "stat"
+      "type": "stat",
+      "description": "Jobs whose location contains any of the terms in the dashboard variable Location (comma-separated, case-insensitive substring; give every spelling, e.g. with and without umlaut). Empty variable: no count is shown."
     },
     {
       "datasource": {
@@ -4396,7 +4218,80 @@
   "schemaVersion": 39,
   "tags": [],
   "templating": {
-    "list": []
+    "list": [
+      {
+        "current": {
+          "selected": false,
+          "text": "",
+          "value": ""
+        },
+        "description": "One or more location terms, comma-separated (case-insensitive substring); empty = no count.",
+        "hide": 0,
+        "label": "Location",
+        "name": "location",
+        "options": [
+          {
+            "selected": true,
+            "text": "",
+            "value": ""
+          }
+        ],
+        "query": "",
+        "skipUrlSync": false,
+        "type": "textbox"
+      },
+      {
+        "current": {},
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "job-scraper-api"
+        },
+        "definition": "location-count URL from ${location}",
+        "description": "Derived from location: /stats/location-count with one q per term; without terms /scrapers/status, which has no count field, so the panel shows its hint.",
+        "hide": 2,
+        "includeAll": false,
+        "multi": false,
+        "name": "locationCountUrl",
+        "options": [],
+        "query": {
+          "infinityQuery": {
+            "columns": [
+              {
+                "selector": "u",
+                "text": "url",
+                "type": "string"
+              }
+            ],
+            "data": "{\"v\": \"${location:percentencode}\"}",
+            "datasource": {
+              "type": "yesoreyeram-infinity-datasource",
+              "uid": "job-scraper-api"
+            },
+            "filters": [],
+            "format": "table",
+            "global_query_id": "",
+            "parser": "backend",
+            "refId": "variable",
+            "root_selector": "( $t := $split($decodeUrlComponent(v), \",\").$trim($)[$ != \"\"]; $count($t) = 0 ? [{\"u\": \"/scrapers/status\"}] : [{\"u\": \"/stats/location-count?\" & $join($t[[0..9]].(\"q=\" & $encodeUrlComponent($)), \"&\")}] )",
+            "source": "inline",
+            "type": "json",
+            "url": "",
+            "url_options": {
+              "data": "",
+              "method": "GET"
+            }
+          },
+          "query": "",
+          "queryType": "infinity",
+          "refId": "variable"
+        },
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": true,
+        "sort": 0,
+        "type": "query"
+      }
+    ]
   },
   "time": {
     "from": "now-3y",
