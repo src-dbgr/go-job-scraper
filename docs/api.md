@@ -43,12 +43,12 @@ number of all jobs.
 | `limit` | 1..500 | 50 |
 | `skip` or `offset` | >= 0 (not both) | 0 |
 | `sort` | `postingDate`, `lastSeen` or `firstSeen`; with a leading `-` newest first | `-postingDate` |
-| `active` | `true`: still listed (`lastSeen` within `listing_stale_after` of now); `false`: safely delisted; `uncertain`: not seen lately, but last seen near the end of the scraped pages or on an unknown page (see README, "Listing lifecycle") | all jobs |
+| `active` | `true`: still listed (`lastSeen` within `listing_stale_after` of now); `false`: safely delisted, or verified as delisted by `verify-listings` (`delistedAt`); `uncertain`: not seen lately, but last seen near the end of the scraped pages or on an unknown page (see README, "Listing lifecycle") | all jobs |
 
 Invalid or repeated parameters return 400. Ties are ordered by `_id`. With `active`,
 `X-Total-Count` counts the matching jobs. Jobs without `lastSeen` (stored before it
-existed, or old jobs never found again) match no `active` value, and sort last
-with `-lastSeen`/`-firstSeen`.
+existed, or old jobs never found again) match no `active` value unless `verify-listings`
+recorded them as delisted (`active=false`), and sort last with `-lastSeen`/`-firstSeen`.
 
 ```bash
 # jobs taken offline (not seen for listing_stale_after, last seen well inside the
@@ -186,7 +186,7 @@ date. Jobs without `firstSeen` are left out.
 
 ### `GET /api/v1/stats/listing-duration`
 
-How long jobs stayed listed: `lastSeen - firstSeen` in days, for the jobs that are safely
+How long jobs stayed listed: `lastSeen - firstSeen` in days, for the jobs that are
 delisted (see `active=false`) and were last seen within `window` before `cutoff`
 (`since <= lastSeen < cutoff`, `cutoff` = now − `listing_stale_after`). Overall and per
 category (a job counts in each of its categories; most jobs first). MongoDB groups the
@@ -215,7 +215,7 @@ curl "http://127.0.0.1:8080/api/v1/stats/listing-duration?window=90d"
 | Field | Meaning |
 |-------|---------|
 | `count` | safely delisted jobs with a known duration, the base of the percentiles |
-| `uncertain` | not seen since `cutoff`, but last seen near the end of the scraped pages or on an unknown page: maybe still online |
+| `uncertain` | not seen since `cutoff`, but last seen near the end of the scraped pages or on an unknown page, and not verified as delisted by `verify-listings`: maybe still online |
 | `seenOnce` | delisted, `lastSeen = firstSeen` (found by one run only): duration unknown |
 | `leftCensored` | delisted, but `postingDate` more than two days before `firstSeen`: online before the runs first saw it, so the duration would be too short |
 | `since`, `cutoff` | bounds of `lastSeen` of the jobs looked at |
@@ -241,9 +241,9 @@ curl "http://127.0.0.1:8080/api/v1/stats/active-jobs"
 | Field | Meaning |
 |-------|---------|
 | `active` | still listed: `lastSeen` within `listing_stale_after` of now (`active=true`) |
-| `delisted` | safely delisted: not seen since, last seen well inside the scraped pages (`active=false`) |
-| `uncertain` | not seen since, but last seen near the end of the scraped pages or on an unknown page (`active=uncertain`) |
-| `unknown` | no `lastSeen` (stored before it existed, or never found again since `backfill-seen`); matches no `active` value |
+| `delisted` | safely delisted: not seen since, last seen well inside the scraped pages; or verified as delisted: `delistedAt` set by `verify-listings` (portal answered 404 or 410) and not seen after it (`active=false`) |
+| `uncertain` | not seen since, but last seen near the end of the scraped pages or on an unknown page, and not verified (`active=uncertain`) |
+| `unknown` | no `lastSeen` (stored before it existed, or never found again since `backfill-seen`) and not verified; matches no `active` value |
 | `staleAfterDays` | `listing_stale_after` in days |
 
 The four counts add up to all stored jobs.

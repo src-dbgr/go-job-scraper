@@ -38,7 +38,13 @@ type ListingOptions struct {
 //   - uncertain: lastSeen older, but last seen near the end of the window, on an unknown
 //     page or by an unknown scraper: it may still be online beyond the scraped pages.
 //
-// Jobs without lastSeen (old jobs never seen again) are in none of the three sets.
+// Jobs without lastSeen (old jobs never seen again) are in none of the three sets
+// ("unknown").
+//
+// A job with delistedAt (set by the verify-listings command when the portal answered
+// its detail URL with 404 or 410) counts as delisted whatever its lastSeen, unless it
+// was seen again after it (lastSeen > delistedAt); then the rules above apply. A scrape
+// run that finds the job again removes delistedAt anyway (storage.SeenStore).
 type ListingStatsService struct {
 	aggregator
 	opts ListingOptions
@@ -56,6 +62,9 @@ const (
 	ListingActive ListingStatus = iota + 1
 	ListingDelisted
 	ListingUncertain
+	// ListingUnknown selects the jobs without lastSeen that are not verified as
+	// delisted.
+	ListingUnknown
 )
 
 // cutoff returns the lastSeen from which on a job counts as still listed at now.
@@ -112,29 +121,63 @@ func (s *ListingStatsService) safeExpr() interface{} {
 	return bson.D{{Key: "$or", Value: or}}
 }
 
-// ListingFilter returns the query filter of the jobs with status at now (for
-// GET /jobs?active=).
-func (s *ListingStatsService) ListingFilter(status ListingStatus, now time.Time) bson.D {
-	cutoff := s.cutoff(now)
-	if status == ListingActive {
-		return bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$gte", Value: cutoff}}}}
-	}
-	filter := bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$lt", Value: cutoff}}}}
-	safe := s.safeQuery()
-	switch {
-	case status == ListingDelisted && len(safe) == 0:
-		return append(filter, bson.E{Key: "$expr", Value: false}) // no scraper has a safe page
-	case status == ListingDelisted:
-		return append(filter, bson.E{Key: "$or", Value: safe})
-	case len(safe) > 0:
-		return append(filter, bson.E{Key: "$nor", Value: safe})
-	}
-	return filter
+// verifiedDelistedExpr is the aggregation expression "verified as delisted": delistedAt
+// is set and the job was not seen after it (a missing lastSeen sorts before any date).
+func verifiedDelistedExpr() bson.D {
+	return bson.D{{Key: "$and", Value: bson.A{
+		bson.D{{Key: "$eq", Value: bson.A{bson.D{{Key: "$type", Value: "$delistedAt"}}, "date"}}},
+		bson.D{{Key: "$not", Value: bson.A{bson.D{{Key: "$gt", Value: bson.A{"$lastSeen", "$delistedAt"}}}}}},
+	}}}
 }
 
-// unknownListingFilter is the query filter of the jobs without lastSeen (stored before
-// it existed, or never found again since): they are in none of the listing states.
-func unknownListingFilter() bson.D {
+// verifiedDelistedQuery is verifiedDelistedExpr as a query filter (the $type condition
+// can use an index).
+func verifiedDelistedQuery() bson.D {
+	return bson.D{
+		{Key: "delistedAt", Value: bson.D{{Key: "$type", Value: "date"}}},
+		{Key: "$expr", Value: bson.D{{Key: "$not", Value: bson.A{
+			bson.D{{Key: "$gt", Value: bson.A{"$lastSeen", "$delistedAt"}}},
+		}}}},
+	}
+}
+
+// notVerifiedDelisted is the query condition that a job is not verified as delisted.
+func notVerifiedDelisted() bson.E {
+	return bson.E{Key: "$expr", Value: bson.D{{Key: "$not", Value: bson.A{verifiedDelistedExpr()}}}}
+}
+
+// ListingFilter returns the query filter of the jobs with status at now (for
+// GET /jobs?active= and the verify-listings command). The four states are disjoint
+// and cover all jobs.
+func (s *ListingStatsService) ListingFilter(status ListingStatus, now time.Time) bson.D {
+	cutoff := s.cutoff(now)
+	switch status {
+	case ListingActive:
+		return bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$gte", Value: cutoff}}}, notVerifiedDelisted()}
+	case ListingUnknown:
+		return append(unknownLastSeen(), notVerifiedDelisted())
+	}
+	stale := bson.E{Key: "lastSeen", Value: bson.D{{Key: "$lt", Value: cutoff}}}
+	safe := s.safeQuery()
+	if status == ListingDelisted {
+		if len(safe) == 0 { // no scraper has a safe page: only verified jobs
+			return verifiedDelistedQuery()
+		}
+		return bson.D{{Key: "$or", Value: bson.A{
+			verifiedDelistedQuery(),
+			bson.D{stale, {Key: "$or", Value: safe}},
+		}}}
+	}
+	filter := bson.D{stale}
+	if len(safe) > 0 {
+		filter = append(filter, bson.E{Key: "$nor", Value: safe})
+	}
+	return append(filter, notVerifiedDelisted())
+}
+
+// unknownLastSeen is the query condition "no lastSeen" (stored before it existed, or
+// never found again since).
+func unknownLastSeen() bson.D {
 	return bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$not", Value: bson.D{{Key: "$type", Value: "date"}}}}}}
 }
 
@@ -142,9 +185,9 @@ func unknownListingFilter() bson.D {
 // listing state at the time of the request. The four counts add up to all jobs.
 type ActiveJobCounts struct {
 	Active    int `json:"active"`    // still listed (GET /jobs?active=true)
-	Delisted  int `json:"delisted"`  // safely delisted (active=false)
+	Delisted  int `json:"delisted"`  // safely or verified delisted (active=false)
 	Uncertain int `json:"uncertain"` // not seen lately, maybe beyond the scraped pages (active=uncertain)
-	Unknown   int `json:"unknown"`   // without lastSeen
+	Unknown   int `json:"unknown"`   // without lastSeen and not verified as delisted
 	// StaleAfterDays is listing_stale_after in days.
 	StaleAfterDays float64 `json:"staleAfterDays"`
 }
@@ -159,7 +202,7 @@ func (s *ListingStatsService) activeJobsPipeline(now time.Time) mongo.Pipeline {
 		{Key: "active", Value: count(s.ListingFilter(ListingActive, now))},
 		{Key: "delisted", Value: count(s.ListingFilter(ListingDelisted, now))},
 		{Key: "uncertain", Value: count(s.ListingFilter(ListingUncertain, now))},
-		{Key: "unknown", Value: count(unknownListingFilter())},
+		{Key: "unknown", Value: count(s.ListingFilter(ListingUnknown, now))},
 	}}}}
 }
 
@@ -225,7 +268,8 @@ type ListingDuration struct {
 	Since  time.Time `json:"since"`
 	Cutoff time.Time `json:"cutoff"`
 	// Uncertain counts jobs not seen since Cutoff but last seen near the end of the
-	// scraped pages (or on an unknown page): maybe still online beyond them.
+	// scraped pages (or on an unknown page) and not verified as delisted (delistedAt):
+	// maybe still online beyond them.
 	Uncertain int `json:"uncertain"`
 	// SeenOnce counts delisted jobs with lastSeen = firstSeen (found by one run only):
 	// their duration is unknown.
@@ -283,7 +327,10 @@ func (s *ListingStatsService) listingDurationPipeline(since, cutoff time.Time) m
 			{Key: "class", Value: bson.D{{Key: "$switch", Value: bson.D{
 				{Key: "branches", Value: bson.A{
 					bson.D{
-						{Key: "case", Value: bson.D{{Key: "$not", Value: bson.A{s.safeExpr()}}}},
+						// Not uncertain if the portal confirmed it is gone (delistedAt).
+						{Key: "case", Value: bson.D{{Key: "$not", Value: bson.A{
+							bson.D{{Key: "$or", Value: bson.A{s.safeExpr(), verifiedDelistedExpr()}}},
+						}}}},
 						{Key: "then", Value: durationUncertain},
 					},
 					bson.D{

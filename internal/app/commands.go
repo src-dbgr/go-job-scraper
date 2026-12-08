@@ -5,14 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"time"
 
 	"job-scraper/internal/alerts"
 	"job-scraper/internal/config"
+	"job-scraper/internal/httpx"
 	"job-scraper/internal/lease"
 	"job-scraper/internal/logging"
 	"job-scraper/internal/maintenance"
+	"job-scraper/internal/scraper"
+	"job-scraper/internal/scraper/jobsch"
+	"job-scraper/internal/services"
 	"job-scraper/internal/storage/mongodb"
 
 	"github.com/rs/zerolog/log"
@@ -136,6 +141,78 @@ func RunDedupe(ctx context.Context, opts maintenance.DedupeOptions, out io.Write
 		return fmt.Errorf("dedupe stopped, maintenance lock lost: %w", cause)
 	}
 	return err
+}
+
+// RunVerifyListings asks the portals once for the detail URL of the uncertain jobs and
+// the jobs without lastSeen and records the answers (see maintenance.VerifyListings).
+// The candidates are selected with the listing rules of the server at the start of
+// the run; only jobs of the configured JobCloud scrapers are checked, each through its
+// own HTTP client with a gap of at least opts.Delay (or the scraper's request_delay
+// if larger) between requests, without retrying 429 and without following redirects.
+// Unless it is a dry run (which sends no request), it holds the maintenance lock like
+// dedupe.
+func RunVerifyListings(ctx context.Context, opts maintenance.VerifyListingsOptions, out io.Writer) error {
+	env, err := openCommandEnv(ctx)
+	if err != nil {
+		return err
+	}
+	defer env.close(ctx)
+
+	listing := services.NewListingStatsService(nil, listingOptions(env.cfg))
+	now := time.Now()
+	opts.Uncertain = listing.ListingFilter(services.ListingUncertain, now)
+	opts.Unknown = listing.ListingFilter(services.ListingUnknown, now)
+	opts.Checkers = listingCheckers(env.cfg, opts.Delay)
+	if len(opts.Checkers) == 0 {
+		return errors.New("no JobCloud scraper configured")
+	}
+
+	if opts.DryRun {
+		_, err = maintenance.VerifyListings(ctx, env.store, opts, out)
+		return err
+	}
+	lockCtx, release, err := maintenance.HoldMaintenanceLock(ctx, env.store, lease.Owner("job-scraper verify-listings"))
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = maintenance.VerifyListings(lockCtx, env.store, opts, out)
+	if cause := context.Cause(lockCtx); ctx.Err() == nil && errors.Is(cause, lease.ErrLost) {
+		return fmt.Errorf("verify-listings stopped, maintenance lock lost: %w", cause)
+	}
+	return err
+}
+
+// listingCheckers returns the listing checker of each configured JobCloud scraper. Its
+// client paces requests by max(delay, request_delay), retries only 502/503/504 and
+// network errors (http_client settings) and returns 429 and redirects to the checker,
+// which stops the run on 429.
+func listingCheckers(cfg *config.Config, delay time.Duration) map[string]scraper.ListingChecker {
+	transport := httpx.NewTransport()
+	checkers := map[string]scraper.ListingChecker{}
+	for _, key := range []string{scraper.JobsChScraperName, scraper.JobUpScraperName} {
+		sc := cfg.Scrapers[key]
+		if sc == nil || sc.BaseURL == "" {
+			continue
+		}
+		hc := cfg.HTTPClient
+		client := httpx.New(httpx.Options{
+			Timeout:       hc.Timeout,
+			UserAgent:     hc.UserAgent,
+			MaxAttempts:   hc.MaxAttempts,
+			BackoffBase:   hc.BackoffBase,
+			MaxRetryAfter: hc.MaxRetryAfter,
+			RequestDelay:  max(delay, sc.RequestDelay),
+			Name:          key,
+			Transport:     transport,
+			NoRedirects:   true,
+			RetryStatus: func(code int) bool {
+				return code == http.StatusBadGateway || code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout
+			},
+		})
+		checkers[key] = jobsch.NewJobsChFetcher(client, sc.BaseURL)
+	}
+	return checkers
 }
 
 // RunAlertTest checks the stored jobs of the last days against an alert profile and

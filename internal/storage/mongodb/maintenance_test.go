@@ -38,6 +38,16 @@ func TestForEachJobFindOptions(t *testing.T) {
 	}
 }
 
+func TestFindJobsOptions(t *testing.T) {
+	opts := findJobsOptions(5, []string{"source"})
+	assert.Equal(t, bson.D{{Key: "_id", Value: -1}}, opts.Sort, "newest stored first")
+	assert.Equal(t, bson.D{{Key: "_id", Value: 1}, {Key: "url", Value: 1}, {Key: "source", Value: 1}}, opts.Projection)
+	if assert.NotNil(t, opts.Limit) {
+		assert.Equal(t, int64(5), *opts.Limit)
+	}
+	assert.Nil(t, findJobsOptions(0, nil).Limit, "0 = all")
+}
+
 func TestUpdateFieldsDocUnsetsNilValues(t *testing.T) {
 	got := updateFieldsDoc(bson.D{{Key: "salary", Value: "x"}, {Key: "salaryMax", Value: nil}, {Key: "salaryMin", Value: 1}})
 	want := bson.D{

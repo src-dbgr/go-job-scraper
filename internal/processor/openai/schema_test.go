@@ -93,6 +93,7 @@ func TestJobSchema_CoversJobFields(t *testing.T) {
 	notFromLLM := map[string]bool{
 		"id": true, "url": true, "link": true, "sourceTitle": true,
 		"source": true, "firstSeen": true, "lastSeen": true, "lastSeenPage": true, // set by the scrape run
+		"delistedAt": true, // set by verify-listings
 		// derived in Go from salaryAmountMin/Max (parser.AnnualSalary) or the salary text
 		"salaryMin": true, "salaryMax": true, "salarySource": true,
 	}

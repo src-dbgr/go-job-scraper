@@ -65,7 +65,8 @@ func TestJobIndexesCoverListSort(t *testing.T) {
 
 // MarkJobsSeen is one bulk update over the URLs of a page; $max never moves lastSeen
 // back (a delayed write of an older page), lastSeenPage only follows a sighting that is
-// not older, and firstSeen is left alone.
+// not older, delistedAt is removed by a sighting not older than it, and firstSeen is
+// left alone.
 func TestMarkSeenUpdate(t *testing.T) {
 	at := time.Date(2026, 12, 7, 7, 0, 0, 0, time.FixedZone("CET", 3600))
 	filter, update := markSeenUpdate([]string{"a", "b"}, at, 3)
@@ -77,6 +78,9 @@ func TestMarkSeenUpdate(t *testing.T) {
 		bson.D{{Key: "$gte", Value: bson.A{at.UTC(), "$lastSeen"}}}, 3, "$lastSeenPage",
 	}}}, set[0].Value)
 	assert.Equal(t, bson.E{Key: "lastSeen", Value: bson.D{{Key: "$max", Value: bson.A{"$lastSeen", at.UTC()}}}}, set[1])
+	assert.Equal(t, bson.E{Key: "delistedAt", Value: bson.D{{Key: "$cond", Value: bson.A{
+		bson.D{{Key: "$gte", Value: bson.A{at.UTC(), "$delistedAt"}}}, "$$REMOVE", "$delistedAt",
+	}}}}, set[2], "a sighting not older than delistedAt lists the job again")
 
 	_, update = markSeenUpdate([]string{"a"}, at, 0)
 	cond := update[0][0].Value.(bson.D)[0].Value.(bson.D)[0].Value.(bson.A)

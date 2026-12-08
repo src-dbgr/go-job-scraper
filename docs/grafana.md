@@ -70,7 +70,10 @@ hint instead of an error.
 Listing duration always covers the jobs last seen in the last 90 days and lags by
 `listing_stale_after`; it does not follow the time picker. The listing-state counts
 (`/stats/active-jobs`) cover all stored jobs at the moment of the query, also regardless of
-the time picker; *Active jobs* matches the `X-Total-Count` of `/jobs?active=true`.
+the time picker; *Active jobs* matches the `X-Total-Count` of `/jobs?active=true`. Run
+`job-scraper verify-listings` to turn uncertain jobs and jobs without `lastSeen` into
+listed or delisted ones by asking the portal once per job (see README, "Listing
+lifecycle").
 
 The operations panels stay empty until a scrape run (and, for alerts, an alert profile)
 produced the metrics. Prometheus keeps 15 days by default, and `increase()` does not count

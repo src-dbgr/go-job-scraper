@@ -210,7 +210,9 @@ func (c *Client) SaveJobSource(ctx context.Context, src models.JobSource) error 
 // markSeenUpdate returns filter and pipeline update of MarkJobsSeen. lastSeen becomes
 // the later of the stored value and at ($max: never moves back, set if missing);
 // lastSeenPage follows only if at is not older than the stored lastSeen, so both always
-// describe the same sighting (page 0 = unknown removes it). Both expressions read the
+// describe the same sighting (page 0 = unknown removes it). delistedAt (set by
+// verify-listings) is removed if at is not older than it: the job is listed again; a
+// delayed write of a sighting before the check keeps it. The expressions read the
 // document as it was before the update. firstSeen is left alone.
 func markSeenUpdate(urls []string, at time.Time, page int) (filter bson.D, update mongo.Pipeline) {
 	at = at.UTC()
@@ -227,6 +229,11 @@ func markSeenUpdate(urls []string, at time.Time, page int) (filter bson.D, updat
 			"$lastSeenPage",
 		}}}},
 		{Key: "lastSeen", Value: bson.D{{Key: "$max", Value: bson.A{"$lastSeen", at}}}},
+		{Key: "delistedAt", Value: bson.D{{Key: "$cond", Value: bson.A{
+			bson.D{{Key: "$gte", Value: bson.A{at, "$delistedAt"}}},
+			"$$REMOVE",
+			"$delistedAt",
+		}}}},
 	}}}}
 	return filter, update
 }

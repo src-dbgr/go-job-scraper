@@ -116,8 +116,9 @@ paths:
       description: |
         Ties are ordered by `_id`. Invalid or repeated parameters return 400. Use
         `GET /api/v1/jobs/{id}` for the full document. With `active`, `X-Total-Count`
-        counts the matching jobs; jobs without `lastSeen` match no `active` value and sort
-        last with `-lastSeen`/`-firstSeen`.
+        counts the matching jobs; jobs without `lastSeen` match no `active` value (unless
+        `verify-listings` recorded them as delisted: `active=false`) and sort last with
+        `-lastSeen`/`-firstSeen`.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Skip'
@@ -599,7 +600,7 @@ paths:
       tags: [Statistics]
       summary: How long safely delisted jobs stayed listed (median, p75, p90 in days)
       description: |
-        `lastSeen - firstSeen` of the safely delisted jobs (see `active=false` on
+        `lastSeen - firstSeen` of the delisted jobs (see `active=false` on
         `GET /api/v1/jobs`) with `since <= lastSeen < cutoff`, overall and per category (a
         job counts in each of its categories; most jobs first). MongoDB groups the
         durations into 0.1-day buckets; the percentiles are interpolated between the
@@ -628,7 +629,9 @@ paths:
         Counts the jobs with the same rules as the `active` parameter of
         `GET /api/v1/jobs`: `active` (`lastSeen` within `listing_stale_after` of now),
         `delisted` (`active=false`), `uncertain` (`active=uncertain`) and `unknown` (no
-        `lastSeen`). The four counts add up to all jobs.
+        `lastSeen`). A job the `verify-listings` command recorded as delisted
+        (`delistedAt`, the portal answered 404 or 410) counts as `delisted`, unless it
+        was seen again later. The four counts add up to all jobs.
       responses:
         '200':
           description: Jobs per listing state
@@ -1226,9 +1229,11 @@ components:
         Listing status, derived at query time; at most once. `true`: `lastSeen` within
         `listing_stale_after` of now. `false`: not seen since, and last seen well inside
         the scraped search pages (`lastSeenPage <= default_pages - 1 -
-        listing_safe_page_margin` of its scraper), so most likely taken offline.
-        `uncertain`: not seen since, but last seen near the end of the scraped pages, on
-        an unknown page or by an unknown scraper. Without the parameter: all jobs.
+        listing_safe_page_margin` of its scraper), so most likely taken offline; or
+        verified as delisted by `verify-listings` (`delistedAt` set and not seen after
+        it). `uncertain`: not seen since, but last seen near the end of the scraped
+        pages, on an unknown page or by an unknown scraper, and not verified. Without
+        the parameter: all jobs.
       schema:
         type: string
         enum: ['true', 'false', uncertain]
@@ -1708,11 +1713,15 @@ components:
         lastSeen:
           type: string
           format: date-time
-          description: When a scrape run last found the job among its search hits (UTC); missing until a run finds it (old jobs)
+          description: When a scrape run last found the job among its search hits, or `verify-listings` found its detail page still online (UTC); missing until then (old jobs)
         lastSeenPage:
           type: integer
           minimum: 1
-          description: Search page (1 = first) of the sighting in `lastSeen`; missing if unknown
+          description: Search page (1 = first) of the sighting in `lastSeen`; missing if unknown (also after `verify-listings`)
+        delistedAt:
+          type: string
+          format: date-time
+          description: Set by `verify-listings` when the portal answered the detail URL with 404 (time of the check) or 410 (publication end date) (UTC); the job counts as delisted unless `lastSeen` is later. Removed when a scrape run finds the job again; missing otherwise
 
     DurationStats:
       type: object
@@ -1749,15 +1758,15 @@ components:
         delisted:
           type: integer
           minimum: 0
-          description: Safely delisted (not seen lately, last seen well inside the scraped pages)
+          description: Safely delisted (not seen lately, last seen well inside the scraped pages) or verified as delisted (`delistedAt`, not seen after it)
         uncertain:
           type: integer
           minimum: 0
-          description: Not seen lately, but last seen near the end of the scraped pages or on an unknown page
+          description: Not seen lately, but last seen near the end of the scraped pages or on an unknown page, and not verified as delisted
         unknown:
           type: integer
           minimum: 0
-          description: Without `lastSeen` (stored before it existed, or never found again)
+          description: Without `lastSeen` (stored before it existed, or never found again) and not verified as delisted
         staleAfterDays:
           type: number
           description: '`listing_stale_after` in days'
@@ -1787,7 +1796,7 @@ components:
             uncertain:
               type: integer
               minimum: 0
-              description: Not seen since `cutoff`, but last seen near the end of the scraped pages or on an unknown page; maybe still online
+              description: Not seen since `cutoff`, but last seen near the end of the scraped pages or on an unknown page, and not verified as delisted; maybe still online
             seenOnce:
               type: integer
               minimum: 0

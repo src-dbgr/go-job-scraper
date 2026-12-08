@@ -61,8 +61,9 @@ type SourceStore interface {
 type SeenStore interface {
 	// MarkJobsSeen sets lastSeen of the jobs stored under urls to at and lastSeenPage
 	// to page (0 = unknown: lastSeenPage is removed), unless their lastSeen is later
-	// already, in one bulk update. It returns the number of stored jobs among urls.
-	// URLs that are not stored are ignored.
+	// already, and removes delistedAt if it is not later than at, in one bulk update.
+	// It returns the number of stored jobs among urls. URLs that are not stored are
+	// ignored.
 	MarkJobsSeen(ctx context.Context, urls []string, at time.Time, page int) (matched int64, err error)
 }
 

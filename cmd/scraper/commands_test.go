@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ type fakeRunners struct {
 	reprocess maintenance.ReprocessOptions
 	backfill  maintenance.BackfillSeenOptions
 	dedupe    maintenance.DedupeOptions
+	verify    maintenance.VerifyListingsOptions
 	alertTest alerts.TestOptions
 	err       error
 }
@@ -48,6 +50,12 @@ func (f *fakeRunners) runners() runners {
 			f.ran = append(f.ran, "dedupe")
 			f.dedupe = opts
 			_, _ = io.WriteString(out, "dedupe report\n")
+			return f.err
+		},
+		verify: func(_ context.Context, opts maintenance.VerifyListingsOptions, out io.Writer) error {
+			f.ran = append(f.ran, "verify-listings")
+			f.verify = opts
+			_, _ = io.WriteString(out, "verify report\n")
 			return f.err
 		},
 		alertTest: func(_ context.Context, opts alerts.TestOptions, out io.Writer) error {
@@ -130,6 +138,11 @@ func TestDispatchBadFlags(t *testing.T) {
 		{"dedupe", "--limit", "3"},
 		{"dedupe", "extra"},
 		{"dedupe", "--dry-run=maybe"},
+		{"verify-listings", "--limit", "-1"},
+		{"verify-listings", "--only", "delisted"},
+		{"verify-listings", "--delay", "-1s"},
+		{"verify-listings", "--delay", "1"},
+		{"verify-listings", "extra"},
 	} {
 		f := &fakeRunners{}
 		code, _, stderr := runDispatch(t, context.Background(), f, args...)
@@ -231,6 +244,38 @@ func TestDispatchDedupe(t *testing.T) {
 	code, _, stderr := runDispatch(t, context.Background(), f, "dedupe")
 	if code != exitFailed || !strings.Contains(stderr, "uniq_url") {
 		t.Errorf("index missing: code %d, stderr %q", code, stderr)
+	}
+}
+
+func TestDispatchVerifyListings(t *testing.T) {
+	f := &fakeRunners{}
+	code, stdout, _ := runDispatch(t, context.Background(), f,
+		"verify-listings", "--dry-run", "--limit", "20", "--only", "unknown", "--delay", "2s")
+	want := maintenance.VerifyListingsOptions{DryRun: true, Limit: 20, Only: maintenance.VerifyUnknown, Delay: 2 * time.Second}
+	if code != exitOK || len(f.ran) != 1 || f.ran[0] != "verify-listings" || !reflect.DeepEqual(f.verify, want) || stdout != "verify report\n" {
+		t.Fatalf("code %d, ran %v, options %+v, stdout %q; want %+v", code, f.ran, f.verify, stdout, want)
+	}
+	f = &fakeRunners{}
+	want = maintenance.VerifyListingsOptions{Only: maintenance.VerifyAll, Delay: time.Second}
+	if code, _, _ := runDispatch(t, context.Background(), f, "verify-listings"); code != exitOK || !reflect.DeepEqual(f.verify, want) {
+		t.Errorf("defaults: code %d, options %+v; want %+v (at most one request per second)", code, f.verify, want)
+	}
+	f = &fakeRunners{}
+	if code, _, _ := runDispatch(t, context.Background(), f, "verify-listings", "-h"); code != exitOK || len(f.ran) != 0 {
+		t.Errorf("-h: code %d, ran %v", code, f.ran)
+	}
+	// Stopped early to spare the portal: exit 1.
+	f = &fakeRunners{err: maintenance.ErrVerifyAborted}
+	code, _, stderr := runDispatch(t, context.Background(), f, "verify-listings")
+	if code != exitFailed || !strings.Contains(stderr, "stopped early") {
+		t.Errorf("aborted: code %d, stderr %q", code, stderr)
+	}
+	// Interrupted: exit 130, the work done is kept.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f = &fakeRunners{err: context.Canceled}
+	if code, _, _ := runDispatch(t, ctx, f, "verify-listings"); code != exitInterrupted {
+		t.Errorf("interrupted: code %d, want %d", code, exitInterrupted)
 	}
 }
 
