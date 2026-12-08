@@ -1,13 +1,13 @@
 # Grafana
 
-docker compose starts Grafana 11.2 at <http://127.0.0.1:3001> (user `admin`, password from
+docker compose starts Grafana 13.3 at <http://127.0.0.1:3001> (user `admin`, password from
 `GRAFANA_ADMIN_PASSWORD`). Anonymous access is disabled. Nothing has to be set up by hand.
 
 ## What is provisioned
 
 On start-up Grafana installs the
 [Infinity](https://grafana.com/grafana/plugins/yesoreyeram-infinity-datasource/) plugin
-(pinned in `GF_INSTALL_PLUGINS` in `docker-compose.yml`) and provisions from
+(pinned in `GF_PLUGINS_PREINSTALL_SYNC` in `docker-compose.yml`, installed before start-up) and provisions from
 `configs/grafana/provisioning`:
 
 - **Job Scraper API** (`uid: job-scraper-api`): one Infinity datasource with the base URL
@@ -24,8 +24,9 @@ On start-up Grafana installs the
 
 Panels only show data once the app runs and at least one scrape run has saved jobs.
 
-> **Plugin version:** Infinity 3.7.1 is the newest release that supports Grafana 11.2. Newer
-> Infinity releases need Grafana 11.6 or later; bump both together.
+> **Versions:** Grafana and Infinity are pinned together (Grafana 13.3.2, Infinity 4.1.8).
+> Check the Grafana range of a new Infinity release on its plugin page before bumping one of
+> them.
 
 ## Adding a panel for an endpoint
 
@@ -89,6 +90,24 @@ volume. For an existing volume change the password once:
 ```bash
 docker compose exec grafana grafana cli admin reset-admin-password '<new-password>'
 ```
+
+## Upgrading Grafana
+
+Grafana migrates its database in the `grafana_data` volume on the first start of a newer
+version; an older version cannot open the migrated volume. Back up the volume first:
+
+```bash
+docker compose stop grafana
+docker run --rm -v job-scraper_grafana_data:/from:ro -v job-scraper_grafana_data_backup:/to \
+  alpine cp -a /from/. /to/
+docker compose up -d grafana
+```
+
+(The volume name starts with the compose project name, by default the folder name; see
+`docker volume ls`.) To go back, stop Grafana, copy the backup into `job-scraper_grafana_data`
+the same way and start the previous image. On the jump from 11.2 to 13.3 the provisioned
+dashboards, the datasources and dashboards saved in the volume stayed intact; the Infinity
+plugin in the volume is updated on start-up.
 
 ## Upgrading from the JSON API plugin
 

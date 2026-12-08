@@ -50,6 +50,13 @@
           }
         },
         {
+          "$match": {
+            "_id": {
+              "$ne": null
+            }
+          }
+        },
+        {
           "$project": {
             "_id": {
               "$numberInt": "0"

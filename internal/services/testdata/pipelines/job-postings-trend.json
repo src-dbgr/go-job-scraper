@@ -23,6 +23,13 @@
           }
         },
         {
+          "$match": {
+            "_id": {
+              "$ne": null
+            }
+          }
+        },
+        {
           "$sort": {
             "_id": {
               "$numberInt": "1"

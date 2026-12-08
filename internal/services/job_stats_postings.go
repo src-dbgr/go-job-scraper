@@ -15,6 +15,7 @@ func (s *JobStatsService) GetJobPostingsTrend(ctx context.Context) ([]bson.M, er
 			{Key: "monthYear", Value: postingDateString(monthFormat)},
 		}}},
 		groupCount("$monthYear"),
+		{{Key: "$match", Value: notNull("_id")}}, // jobs without postingDate have no period
 		{{Key: "$sort", Value: bson.D{{Key: "_id", Value: 1}}}},
 	}
 	return s.aggregate(ctx, queryTimeout, pipeline)
@@ -28,6 +29,7 @@ func (s *JobStatsService) GetTechnologyTrends(ctx context.Context) ([]bson.M, er
 			{Key: "skill", Value: "$mustSkills"},
 		}}},
 		groupCount(bson.D{{Key: "monthYear", Value: "$monthYear"}, {Key: "skill", Value: "$skill"}}),
+		{{Key: "$match", Value: notNull("_id.monthYear")}}, // jobs without postingDate have no month
 		{{Key: "$sort", Value: bson.D{{Key: "_id.monthYear", Value: 1}}}},
 	}
 	return s.aggregate(ctx, queryTimeout, pipeline)
@@ -42,10 +44,11 @@ func (s *JobStatsService) GetJobPostingsPerMonth(ctx context.Context) ([]bson.M,
 }
 
 // postingsPer counts postings per period (format) and returns them as {name, count},
-// oldest first.
+// oldest first. Jobs without postingDate are left out.
 func (s *JobStatsService) postingsPer(ctx context.Context, format, name string) ([]bson.M, error) {
 	pipeline := mongo.Pipeline{
 		groupCount(postingDateString(format)),
+		{{Key: "$match", Value: notNull("_id")}}, // jobs without postingDate have no period
 		{{Key: "$project", Value: bson.D{
 			{Key: name, Value: "$_id"},
 			{Key: "count", Value: 1},
@@ -92,6 +95,7 @@ func (s *JobStatsService) skillFrequencyPerDay(ctx context.Context, skill, skill
 	pipeline := mongo.Pipeline{
 		{{Key: "$match", Value: bson.D{{Key: skillField, Value: skillMatch(skill)}}}},
 		groupCount(postingDateString(dayFormat)),
+		{{Key: "$match", Value: notNull("_id")}}, // jobs without postingDate have no period
 		{{Key: "$project", Value: bson.D{
 			{Key: "_id", Value: 0},
 			{Key: "day", Value: "$_id"},

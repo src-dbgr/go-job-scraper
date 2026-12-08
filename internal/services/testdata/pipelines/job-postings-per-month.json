@@ -18,6 +18,13 @@
           }
         },
         {
+          "$match": {
+            "_id": {
+              "$ne": null
+            }
+          }
+        },
+        {
           "$project": {
             "month": "$_id",
             "count": {
