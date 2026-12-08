@@ -46,7 +46,7 @@ func (a *API) handleScrape(w http.ResponseWriter, r *http.Request) {
 		respondError(w, fmt.Sprintf("scraper %q is already running", name), http.StatusConflict)
 		return
 	case errors.Is(err, services.ErrMaintenanceRunning):
-		respondError(w, fmt.Sprintf("scraper %q not started: a maintenance command (reprocess) is using the LLM; "+
+		respondError(w, fmt.Sprintf("scraper %q not started: a maintenance command (reprocess or dedupe) is running; "+
 			"try again when it has finished: %v", name, err), http.StatusConflict)
 		return
 	case errors.Is(err, services.ErrShuttingDown):

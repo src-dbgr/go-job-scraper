@@ -3,7 +3,6 @@ package mongodb
 import (
 	"context"
 	"errors"
-	"fmt"
 	"job-scraper/internal/apperrors"
 	"job-scraper/internal/models"
 	"job-scraper/internal/storage"
@@ -45,7 +44,7 @@ func NewClient(ctx context.Context, uri, dbName string) (*Client, error) {
 	}
 
 	if err := c.ensureIndexes(ctx); err != nil {
-		log.Warn().Err(err).Msg("Could not ensure MongoDB indexes (existing duplicate URLs may block unique index)")
+		log.Warn().Err(err).Msg("Could not ensure MongoDB indexes (existing duplicate URLs may block unique index; run job-scraper dedupe)")
 	}
 
 	return c, nil
@@ -65,7 +64,7 @@ func jobIndexes() []mongo.IndexModel {
 	return []mongo.IndexModel{
 		{
 			Keys:    bson.D{{Key: "url", Value: 1}},
-			Options: options.Index().SetUnique(true).SetName("uniq_url"),
+			Options: options.Index().SetUnique(true).SetName(uniqueURLIndex),
 		},
 		{
 			Keys:    bson.D{{Key: "postingDate", Value: -1}, {Key: "_id", Value: -1}},
@@ -108,14 +107,7 @@ func (c *Client) ensureIndexes(ctx context.Context) error {
 		locksCollection:      lockIndexes(),
 		alertsSentCollection: alertsSentIndexes(),
 	} {
-		for _, model := range indexes {
-			name, err := c.db.Collection(coll).Indexes().CreateOne(ctx, model)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", coll, err))
-				continue
-			}
-			log.Info().Str("collection", coll).Str("index", name).Msg("Ensured index")
-		}
+		errs = append(errs, c.createIndexes(ctx, coll, indexes)...)
 	}
 	return errors.Join(errs...)
 }

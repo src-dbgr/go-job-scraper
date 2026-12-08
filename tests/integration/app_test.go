@@ -1469,4 +1469,102 @@ func TestJobScraper(t *testing.T) {
 			assert.NotNil(t, tr.ID.MonthYear)
 		}
 	})
+	t.Run("Dedupe Command", func(t *testing.T) {
+		// Duplicate URLs from before the unique index: dedupe keeps the newest job per
+		// URL, merges the lifecycle fields of all copies into it, deletes the others and
+		// creates the unique index again.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		jobs := mc.Database("jobsdb_test").Collection("jobs")
+		total, err := jobs.CountDocuments(ctx, bson.M{})
+		require.NoError(t, err)
+
+		urlA := upstream.URL + "/api/v1/public/search/job/dedupe-a"
+		urlB := upstream.URL + "/api/v1/public/search/job/dedupe-b"
+		t.Cleanup(func() {
+			// Also after a failure: remove the test jobs and restore uniq_url, so the
+			// shared test database keeps its indexes.
+			cleanupCtx := context.Background()
+			_, _ = jobs.DeleteMany(cleanupCtx, bson.M{"url": bson.M{"$in": bson.A{urlA, urlB}}})
+			store, err := mongodb.NewClient(cleanupCtx, mongoURI, "jobsdb_test")
+			if !assert.NoError(t, err) {
+				return
+			}
+			defer func() { _ = store.Close(cleanupCtx) }()
+			unique, err := store.EnsureJobIndexes(cleanupCtx)
+			assert.NoError(t, err)
+			assert.True(t, unique, "uniq_url restored after the test")
+		})
+		_, err = jobs.Indexes().DropOne(ctx, "uniq_url")
+		require.NoError(t, err)
+		day := func(d int) time.Time { return time.Date(2026, 11, d, 9, 0, 0, 0, time.UTC) }
+		idAt := func(d int) primitive.ObjectID { return primitive.NewObjectIDFromTimestamp(day(d)) }
+		keptA := idAt(20)
+		_, err = jobs.InsertMany(ctx, []any{
+			bson.M{"_id": idAt(1), "url": urlA, "title": "Dedupe Engineer (old)", "source": "jobsch",
+				"firstSeen": day(1), "lastSeen": day(25), "lastSeenPage": 3},
+			bson.M{"_id": idAt(10), "url": urlA, "title": "Dedupe Engineer (middle)",
+				"firstSeen": day(10), "lastSeen": day(12), "lastSeenPage": 1},
+			bson.M{"_id": keptA, "url": urlA, "title": "Dedupe Engineer (new)",
+				"firstSeen": day(20), "lastSeen": day(21), "lastSeenPage": 2},
+			bson.M{"_id": idAt(2), "url": urlB, "title": "Dedupe Analyst (old)"},
+			bson.M{"_id": idAt(3), "url": urlB, "title": "Dedupe Analyst (new)", "firstSeen": day(3)},
+		})
+		require.NoError(t, err, "without uniq_url the duplicates can be stored")
+
+		var out strings.Builder
+		require.NoError(t, app.RunDedupe(ctx, maintenance.DedupeOptions{DryRun: true, Examples: 5}, &out))
+		t.Logf("dedupe --dry-run:\n%s", out.String())
+		assert.Contains(t, out.String(), "2 duplicated URLs, 3 jobs would be deleted, at most 3 copies per URL")
+		assert.Contains(t, out.String(), "3 copies  "+urlA)
+		n, err := jobs.CountDocuments(ctx, bson.M{})
+		require.NoError(t, err)
+		assert.Equal(t, total+5, n, "a dry run writes nothing")
+
+		out.Reset()
+		require.NoError(t, app.RunDedupe(ctx, maintenance.DedupeOptions{}, &out))
+		t.Logf("dedupe:\n%s", out.String())
+		assert.Contains(t, out.String(), "dedupe: 2 duplicated URLs, 2 merged, 3 jobs deleted, 0 changed concurrently, 0 failed")
+		assert.Contains(t, out.String(), "unique index uniq_url exists")
+
+		var a []models.Job
+		cur, err := jobs.Find(ctx, bson.M{"url": urlA})
+		require.NoError(t, err)
+		require.NoError(t, cur.All(ctx, &a))
+		require.Len(t, a, 1)
+		assert.Equal(t, keptA, a[0].ID, "the newest job is kept")
+		assert.Equal(t, "Dedupe Engineer (new)", a[0].Title, "content fields are not merged")
+		require.NotNil(t, a[0].FirstSeen)
+		require.NotNil(t, a[0].LastSeen)
+		assert.True(t, a[0].FirstSeen.Equal(day(1)), "earliest firstSeen: %v", a[0].FirstSeen)
+		assert.True(t, a[0].LastSeen.Equal(day(25)), "latest lastSeen: %v", a[0].LastSeen)
+		assert.Equal(t, 3, a[0].LastSeenPage, "the page of the latest sighting")
+		assert.Equal(t, "jobsch", a[0].Source)
+
+		var b []models.Job
+		cur, err = jobs.Find(ctx, bson.M{"url": urlB})
+		require.NoError(t, err)
+		require.NoError(t, cur.All(ctx, &b))
+		require.Len(t, b, 1)
+		assert.Equal(t, "Dedupe Analyst (new)", b[0].Title)
+		assert.Nil(t, b[0].LastSeen)
+
+		n, err = jobs.CountDocuments(ctx, bson.M{})
+		require.NoError(t, err)
+		assert.Equal(t, total+2, n, "only the inserted copies were deleted")
+		specs, err := jobs.Indexes().ListSpecifications(ctx)
+		require.NoError(t, err)
+		unique := false
+		for _, s := range specs {
+			unique = unique || (s.Name == "uniq_url" && s.Unique != nil && *s.Unique)
+		}
+		assert.True(t, unique, "uniq_url exists again without a restart")
+		_, err = jobs.InsertOne(ctx, bson.M{"url": urlA, "title": "again"})
+		assert.True(t, mongo.IsDuplicateKeyError(err), "the index rejects a duplicate: %v", err)
+
+		locks, err := mc.Database("jobsdb_test").Collection("locks").CountDocuments(ctx, bson.M{"_id": "maintenance"})
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), locks, "dedupe gave the maintenance lock back")
+	})
 }
