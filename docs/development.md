@@ -39,7 +39,7 @@ formatting, build, vet, unit tests, golangci-lint, govulncheck and the integrati
 
 | Path | Content |
 |------|---------|
-| `cmd/scraper` | entry point; loads `.env` outside containers, handles signals, dispatches the commands (`normalize`, `reprocess`, `backfill-seen`, `alerts test`; none = server) |
+| `cmd/scraper` | entry point; loads `.env` outside containers, handles signals, dispatches the commands (`normalize`, `reprocess`, `backfill-seen`, `dedupe`, `verify-listings`, `alerts test`; none = server) |
 | `internal/app` | wiring: config → storage, scrapers, processor, scheduler, API, metrics; shutdown |
 | `internal/config` | loads `configs/config.yaml`, merges the optional `config.local.yaml`, applies env overrides and validates every key |
 | `internal/httpx` | outbound HTTP client of the scrapers (User-Agent, retries, request delay) |
@@ -49,7 +49,7 @@ formatting, build, vet, unit tests, golangci-lint, govulncheck and the integrati
 | `internal/services` | scrape run lifecycle (`scraper_service.go`, `run_*.go`) and statistics services |
 | `internal/storage/mongodb` | MongoDB storage (`jobs`, `job_sources`, `locks`, `alerts_sent`), indexes created at startup |
 | `internal/alerts` | job alerts: profile matching, bundled messages, ntfy and webhook channels, `alerts test` |
-| `internal/maintenance` | `normalize`, `reprocess` and `backfill-seen` commands on stored jobs, maintenance lock |
+| `internal/maintenance` | `normalize`, `reprocess`, `backfill-seen`, `dedupe` and `verify-listings` commands on stored jobs, maintenance lock |
 | `internal/lease` | leases in the `locks` collection (take, heartbeat, release) for scrapes and reprocess |
 | `internal/api` | gorilla/mux router (`api.go`) and handlers |
 | `internal/metrics` | Prometheus metrics (`domains/`) and the job collector |

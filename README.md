@@ -98,7 +98,7 @@ container) starts the server without a command, or runs one of these:
 | `reprocess` | Run stored source data through the configured LLM again ([maintenance](docs/maintenance.md#reprocess)) |
 | `backfill-seen` | Fill `firstSeen` and `source` of jobs stored before they existed ([maintenance](docs/maintenance.md#backfill-seen)) |
 | `dedupe` | Remove duplicate jobs and restore the unique URL index ([maintenance](docs/maintenance.md#dedupe)) |
-| `verify-listings` | Ask the portal whether uncertain jobs are still listed ([maintenance](docs/maintenance.md#verify-listings)) |
+| `verify-listings` | Ask the portal whether jobs not seen lately are still listed ([maintenance](docs/maintenance.md#verify-listings)) |
 
 ## Documentation
 
