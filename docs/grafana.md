@@ -48,7 +48,7 @@ need curl. Every panel has a description (the *i* icon).
 |---------|--------------------|--------|
 | Salaries | `/stats/salary-bands` | P25, median, P75 (CHF per year), jobs, companies, hidden categories; bands per category as bar chart and table |
 | Salary coverage | `/stats/salary-coverage` | share with structured salary, with salary text, hourly/daily rates, total; share per month; table per category |
-| Market dynamics | `/stats/new-postings-per-day`, `/stats/listing-duration?window=90d` | new postings per day; listing duration median, P75, P90 (days) overall and per category; counts of measured, uncertain, seen-once and left-censored jobs with an explanation |
+| Market dynamics | `/stats/active-jobs`, `/stats/new-postings-per-day`, `/stats/listing-duration?window=90d` | jobs per listing state now (active, delisted, uncertain, without `lastSeen`); new postings per day; listing duration median, P75, P90 (days) overall and per category; counts of measured, uncertain, seen-once and left-censored jobs with an explanation |
 | Operations | `jobscraper_scraper_job_results_total`, `jobscraper_scraper_run_duration_seconds`, `jobscraper_processor_operation_duration_seconds`, `jobscraper_processor_errors_total`, `jobscraper_processor_retries_total`, `jobscraper_alerts_matched_total`, `jobscraper_alerts_sent_total` | job results per outcome, runs and their duration, LLM request duration (p50/p90), LLM errors by type, alerts matched and sent |
 
 The salary panels follow three variables; all start without a filter:
@@ -67,10 +67,9 @@ without terms it points to `/scrapers/status`, which has no `count`, so the pane
 hint instead of an error.
 
 Listing duration always covers the jobs last seen in the last 90 days and lags by
-`listing_stale_after`; it does not follow the time picker. There is no panel for the number
-of active jobs: the API returns it only in the `X-Total-Count` header of
-`/jobs?active=true`, and Infinity cannot read response headers. Use
-`curl -sI "http://127.0.0.1:8080/api/v1/jobs?active=true&limit=1"` instead.
+`listing_stale_after`; it does not follow the time picker. The listing-state counts
+(`/stats/active-jobs`) cover all stored jobs at the moment of the query, also regardless of
+the time picker; *Active jobs* matches the `X-Total-Count` of `/jobs?active=true`.
 
 The operations panels stay empty until a scrape run (and, for alerts, an alert profile)
 produced the metrics. Prometheus keeps 15 days by default, and `increase()` does not count
