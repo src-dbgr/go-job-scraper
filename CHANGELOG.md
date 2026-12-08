@@ -67,6 +67,18 @@ Read these before you update an existing installation.
 
 ### Added
 
+- Command `job-scraper verify-listings [--dry-run] [--limit N] [--only all|uncertain|unknown]
+  [--delay D]`: asks the portal once for the detail URL of the uncertain jobs and the jobs
+  without `lastSeen` and records the answer without an LLM: 404 (with the portal's
+  job-not-found error) and 410 set the new job field `delistedAt` (time of the check, or
+  the end of the `publication_end_date` day in Europe/Zurich for a 410); 200 with the
+  job's own detail JSON sets `lastSeen` to the time of the check and removes
+  `lastSeenPage`. At most one request per second and portal by default (or the
+  scraper's `request_delay`), no retry of 429; it stops at the first 429 or after 5
+  failed checks or writes in a row and exits with 1 after any failed check. Writes are
+  conditional (`delistedAt` and `lastSeen` unchanged); it takes no maintenance lock and
+  runs alongside scrape runs. New partial index `delisted_at`. See README, "Listing
+  lifecycle" and "Reworking stored jobs".
 - Command `job-scraper dedupe [--dry-run]`: keeps one job per URL (the newest `_id`),
   merges `firstSeen` (earliest), `lastSeen` with its `lastSeenPage` (latest) and a missing
   `source` from the other copies, deletes them and creates the unique index `uniq_url`
@@ -201,6 +213,14 @@ Read these before you update an existing installation.
   [docs/kubernetes.md](docs/kubernetes.md), [docs/development.md](docs/development.md).
 
 ### Changed
+
+- Listing states: a job with `delistedAt` (set by `verify-listings`) counts as delisted
+  in `/jobs?active=false` and `/stats/active-jobs`, whatever its `lastSeen`, unless it was
+  seen again later (`lastSeen > delistedAt`); it is no longer `uncertain` or `unknown`,
+  and `/stats/listing-duration` measures it instead of counting it as `uncertain`. A scrape
+  run that finds such a job again removes `delistedAt`. The stats response shapes are
+  unchanged; job documents (and `GET /jobs` items) gain `delistedAt`. Without
+  `verify-listings` runs the numbers are the same as before.
 
 - The time series `/stats/job-postings-per-day`, `/stats/job-postings-per-month`,
   `/stats/job-postings-trend`, `/stats/technology-trends` and

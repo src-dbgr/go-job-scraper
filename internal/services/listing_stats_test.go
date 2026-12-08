@@ -41,27 +41,36 @@ func TestListingFilter(t *testing.T) {
 		bson.D{{Key: "source", Value: "jobsch"}, {Key: "lastSeenPage", Value: bson.D{{Key: "$gte", Value: 1}, {Key: "$lte", Value: 3}}}},
 		bson.D{{Key: "source", Value: "jobup"}, {Key: "lastSeenPage", Value: bson.D{{Key: "$gte", Value: 1}, {Key: "$lte", Value: 3}}}},
 	}
+	stale := bson.E{Key: "lastSeen", Value: bson.D{{Key: "$lt", Value: cutoff}}}
+	verified := bson.D{
+		{Key: "delistedAt", Value: bson.D{{Key: "$type", Value: "date"}}},
+		{Key: "$expr", Value: bson.D{{Key: "$not", Value: bson.A{bson.D{{Key: "$gt", Value: bson.A{"$lastSeen", "$delistedAt"}}}}}}},
+	}
+	notVerified := bson.E{Key: "$expr", Value: bson.D{{Key: "$not", Value: bson.A{bson.D{{Key: "$and", Value: bson.A{
+		bson.D{{Key: "$eq", Value: bson.A{bson.D{{Key: "$type", Value: "$delistedAt"}}, "date"}}},
+		bson.D{{Key: "$not", Value: bson.A{bson.D{{Key: "$gt", Value: bson.A{"$lastSeen", "$delistedAt"}}}}}},
+	}}}}}}}
 	for _, tc := range []struct {
 		status ListingStatus
 		want   bson.D
 	}{
-		{ListingActive, bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$gte", Value: cutoff}}}}},
-		{ListingDelisted, bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$lt", Value: cutoff}}}, {Key: "$or", Value: safe}}},
-		{ListingUncertain, bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$lt", Value: cutoff}}}, {Key: "$nor", Value: safe}}},
+		{ListingActive, bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$gte", Value: cutoff}}}, notVerified}},
+		{ListingDelisted, bson.D{{Key: "$or", Value: bson.A{verified, bson.D{stale, {Key: "$or", Value: safe}}}}}},
+		{ListingUncertain, bson.D{stale, {Key: "$nor", Value: safe}, notVerified}},
+		{ListingUnknown, bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$not", Value: bson.D{{Key: "$type", Value: "date"}}}}}, notVerified}},
 	} {
 		if got := s.ListingFilter(tc.status, now); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("status %d: filter = %v, want %v", tc.status, got, tc.want)
 		}
 	}
 
-	// A window of 2 pages with margin 1 leaves no safe page: nothing is safely
-	// delisted, every job not seen lately is uncertain.
+	// A window of 2 pages with margin 1 leaves no safe page: only verified jobs are
+	// delisted, every other job not seen lately is uncertain.
 	narrow := NewListingStatsService(nil, ListingOptions{StaleAfter: 7 * 24 * time.Hour, SafePageMargin: 1, Pages: map[string]int{"jobsch": 2}})
-	want := bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$lt", Value: cutoff}}}, {Key: "$expr", Value: false}}
-	if got := narrow.ListingFilter(ListingDelisted, now); !reflect.DeepEqual(got, want) {
+	if got := narrow.ListingFilter(ListingDelisted, now); !reflect.DeepEqual(got, verified) {
 		t.Errorf("no safe page, delisted: %v", got)
 	}
-	want = bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$lt", Value: cutoff}}}}
+	want := bson.D{stale, notVerified}
 	if got := narrow.ListingFilter(ListingUncertain, now); !reflect.DeepEqual(got, want) {
 		t.Errorf("no safe page, uncertain: %v", got)
 	}
@@ -82,12 +91,14 @@ func TestActiveJobsPipelineUsesListingFilters(t *testing.T) {
 		first, _ := stages[0].(bson.D)
 		match[e.Key] = first[0].Value
 	}
-	for key, status := range map[string]ListingStatus{"active": ListingActive, "delisted": ListingDelisted, "uncertain": ListingUncertain} {
+	for key, status := range map[string]ListingStatus{
+		"active": ListingActive, "delisted": ListingDelisted, "uncertain": ListingUncertain, "unknown": ListingUnknown,
+	} {
 		if want := s.ListingFilter(status, now); !reflect.DeepEqual(match[key], want) {
 			t.Errorf("%s: $match = %v, want ListingFilter %v", key, match[key], want)
 		}
 	}
-	if !reflect.DeepEqual(match["unknown"], unknownListingFilter()) || len(facet) != 4 {
+	if len(facet) != 4 {
 		t.Errorf("facet = %v", facet)
 	}
 }

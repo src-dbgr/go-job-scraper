@@ -136,18 +136,20 @@ func mergeDuplicates(jobs []models.Job) (kept models.Job, others []models.Job, s
 // unchangedLifecycle is the filter condition that the lifecycle fields of job are still
 // as read: a write under it fails if the job changed meanwhile.
 func unchangedLifecycle(job models.Job) bson.D {
-	timeCond := func(field string, t *time.Time) bson.E {
-		if t == nil {
-			return isUnset(field)
-		}
-		return bson.E{Key: field, Value: t.UTC()}
-	}
 	return bson.D{
-		timeCond(fieldFirstSeen, job.FirstSeen),
-		timeCond(fieldLastSeen, job.LastSeen),
+		sameTime(fieldFirstSeen, job.FirstSeen),
+		sameTime(fieldLastSeen, job.LastSeen),
 		unchangedSince(fieldLastSeenPage, job.LastSeenPage),
 		unchangedSince(fieldSource, job.Source),
 	}
+}
+
+// sameTime is the filter condition that field still holds t (unset if t is nil).
+func sameTime(field string, t *time.Time) bson.E {
+	if t == nil {
+		return isUnset(field)
+	}
+	return bson.E{Key: field, Value: t.UTC()}
 }
 
 // dedupeOutcome is the result of deduplicating one URL.

@@ -73,11 +73,11 @@ type concurrencyLimiter interface {
 }
 
 // keptFields are the job fields Reprocess never writes: the identity of the job and
-// what the scrape runs observed about it (source, firstSeen, lastSeen), which the
-// source data does not hold.
+// what the scrape runs and verify-listings observed about it (source, firstSeen,
+// lastSeen, delistedAt), which the source data does not hold.
 var keptFields = map[string]bool{
 	"_id": true, "url": true, "link": true,
-	"source": true, "firstSeen": true, "lastSeen": true, "lastSeenPage": true,
+	"source": true, "firstSeen": true, "lastSeen": true, "lastSeenPage": true, "delistedAt": true,
 }
 
 // reprocessedFields are the job fields Reprocess writes: everything the processor

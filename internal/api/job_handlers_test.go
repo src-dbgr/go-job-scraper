@@ -67,15 +67,16 @@ func testListingFilter(status services.ListingStatus) bson.D {
 }
 
 // The active filter is the listing service's: active=true is lastSeen within
-// listing_stale_after; false only the safely delisted.
+// listing_stale_after (and not verified as delisted); false the safely or verified
+// delisted.
 func TestGetJobsActiveFilterContent(t *testing.T) {
 	cutoff := testNow.Add(-testStaleAfter)
-	if got := testListingFilter(services.ListingActive); !reflect.DeepEqual(got,
-		bson.D{{Key: "lastSeen", Value: bson.D{{Key: "$gte", Value: cutoff}}}}) {
+	if got := testListingFilter(services.ListingActive); len(got) != 2 || !reflect.DeepEqual(got[0],
+		bson.E{Key: "lastSeen", Value: bson.D{{Key: "$gte", Value: cutoff}}}) || got[1].Key != "$expr" {
 		t.Errorf("active filter = %v", got)
 	}
-	if got := testListingFilter(services.ListingDelisted); len(got) != 2 || got[1].Key != "$or" {
-		t.Errorf("delisted filter = %v, want lastSeen < cutoff and a safe page", got)
+	if got := testListingFilter(services.ListingDelisted); len(got) != 1 || got[0].Key != "$or" {
+		t.Errorf("delisted filter = %v, want verified or (lastSeen < cutoff and a safe page)", got)
 	}
 }
 

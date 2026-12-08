@@ -49,15 +49,22 @@ type Job struct {
 	Source string `bson:"source,omitempty" json:"source,omitempty"`
 	// FirstSeen and LastSeen are when a scrape run first and last found the job among
 	// its search hits (UTC). A run updates LastSeen of every known hit without fetching
-	// its details again. Nil for jobs stored before they existed until backfill-seen
-	// fills them. Whether a job is still listed is derived from LastSeen and the config
-	// key listing_stale_after, not stored.
+	// its details again; the verify-listings command also sets LastSeen when the
+	// portal still serves the job's detail URL. Nil for jobs stored before they existed
+	// until backfill-seen fills them. Whether a job is still listed is derived from
+	// LastSeen, DelistedAt and the config key listing_stale_after, not stored.
 	FirstSeen *time.Time `bson:"firstSeen,omitempty" json:"firstSeen,omitempty"`
 	LastSeen  *time.Time `bson:"lastSeen,omitempty" json:"lastSeen,omitempty"`
 	// LastSeenPage is the search page (1 = first) on which the run that set LastSeen
-	// found the job; 0 = unknown. A job last seen near the end of the scraped pages may
-	// just have slid beyond them, so it does not count as safely delisted.
+	// found the job; 0 = unknown (also after verify-listings set LastSeen). A job last
+	// seen near the end of the scraped pages may just have slid beyond them, so it does
+	// not count as safely delisted.
 	LastSeenPage int `bson:"lastSeenPage,omitempty" json:"lastSeenPage,omitempty"`
+	// DelistedAt is set by the verify-listings command when the portal answered the
+	// detail URL with 404 (the time of the check) or 410 (the end of its publication
+	// end date) (UTC). The job then counts as delisted, unless LastSeen is later; a
+	// scrape run that finds the job again removes it. Nil = not verified as delisted.
+	DelistedAt *time.Time `bson:"delistedAt,omitempty" json:"delistedAt,omitempty"`
 
 	// SourceData is the scraped source data as fetched (for JobCloud the full detail
 	// JSON). It is never stored with the job or sent by the API; the scrape run keeps it

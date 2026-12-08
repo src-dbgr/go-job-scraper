@@ -58,26 +58,56 @@
                         {
                           "$or": [
                             {
-                              "$and": [
+                              "$or": [
                                 {
-                                  "$eq": [
-                                    "$source",
-                                    "jobsch"
-                                  ]
-                                },
-                                {
-                                  "$gte": [
-                                    "$lastSeenPage",
+                                  "$and": [
                                     {
-                                      "$numberInt": "1"
+                                      "$eq": [
+                                        "$source",
+                                        "jobsch"
+                                      ]
+                                    },
+                                    {
+                                      "$gte": [
+                                        "$lastSeenPage",
+                                        {
+                                          "$numberInt": "1"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "$lte": [
+                                        "$lastSeenPage",
+                                        {
+                                          "$numberInt": "3"
+                                        }
+                                      ]
                                     }
                                   ]
                                 },
                                 {
-                                  "$lte": [
-                                    "$lastSeenPage",
+                                  "$and": [
                                     {
-                                      "$numberInt": "3"
+                                      "$eq": [
+                                        "$source",
+                                        "jobup"
+                                      ]
+                                    },
+                                    {
+                                      "$gte": [
+                                        "$lastSeenPage",
+                                        {
+                                          "$numberInt": "1"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "$lte": [
+                                        "$lastSeenPage",
+                                        {
+                                          "$numberInt": "3"
+                                        }
+                                      ]
                                     }
                                   ]
                                 }
@@ -87,23 +117,19 @@
                               "$and": [
                                 {
                                   "$eq": [
-                                    "$source",
-                                    "jobup"
+                                    {
+                                      "$type": "$delistedAt"
+                                    },
+                                    "date"
                                   ]
                                 },
                                 {
-                                  "$gte": [
-                                    "$lastSeenPage",
+                                  "$not": [
                                     {
-                                      "$numberInt": "1"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "$lte": [
-                                    "$lastSeenPage",
-                                    {
-                                      "$numberInt": "3"
+                                      "$gt": [
+                                        "$lastSeen",
+                                        "$delistedAt"
+                                      ]
                                     }
                                   ]
                                 }

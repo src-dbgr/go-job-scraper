@@ -13,6 +13,32 @@
                         "$numberLong": "1796040000000"
                       }
                     }
+                  },
+                  "$expr": {
+                    "$not": [
+                      {
+                        "$and": [
+                          {
+                            "$eq": [
+                              {
+                                "$type": "$delistedAt"
+                              },
+                              "date"
+                            ]
+                          },
+                          {
+                            "$not": [
+                              {
+                                "$gt": [
+                                  "$lastSeen",
+                                  "$delistedAt"
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
                   }
                 }
               },
@@ -23,35 +49,54 @@
             "delisted": [
               {
                 "$match": {
-                  "lastSeen": {
-                    "$lt": {
-                      "$date": {
-                        "$numberLong": "1796040000000"
-                      }
-                    }
-                  },
                   "$or": [
                     {
-                      "source": "jobsch",
-                      "lastSeenPage": {
-                        "$gte": {
-                          "$numberInt": "1"
-                        },
-                        "$lte": {
-                          "$numberInt": "3"
-                        }
+                      "delistedAt": {
+                        "$type": "date"
+                      },
+                      "$expr": {
+                        "$not": [
+                          {
+                            "$gt": [
+                              "$lastSeen",
+                              "$delistedAt"
+                            ]
+                          }
+                        ]
                       }
                     },
                     {
-                      "source": "jobup",
-                      "lastSeenPage": {
-                        "$gte": {
-                          "$numberInt": "1"
-                        },
-                        "$lte": {
-                          "$numberInt": "3"
+                      "lastSeen": {
+                        "$lt": {
+                          "$date": {
+                            "$numberLong": "1796040000000"
+                          }
                         }
-                      }
+                      },
+                      "$or": [
+                        {
+                          "source": "jobsch",
+                          "lastSeenPage": {
+                            "$gte": {
+                              "$numberInt": "1"
+                            },
+                            "$lte": {
+                              "$numberInt": "3"
+                            }
+                          }
+                        },
+                        {
+                          "source": "jobup",
+                          "lastSeenPage": {
+                            "$gte": {
+                              "$numberInt": "1"
+                            },
+                            "$lte": {
+                              "$numberInt": "3"
+                            }
+                          }
+                        }
+                      ]
                     }
                   ]
                 }
@@ -93,7 +138,33 @@
                         }
                       }
                     }
-                  ]
+                  ],
+                  "$expr": {
+                    "$not": [
+                      {
+                        "$and": [
+                          {
+                            "$eq": [
+                              {
+                                "$type": "$delistedAt"
+                              },
+                              "date"
+                            ]
+                          },
+                          {
+                            "$not": [
+                              {
+                                "$gt": [
+                                  "$lastSeen",
+                                  "$delistedAt"
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
                 }
               },
               {
@@ -107,6 +178,32 @@
                     "$not": {
                       "$type": "date"
                     }
+                  },
+                  "$expr": {
+                    "$not": [
+                      {
+                        "$and": [
+                          {
+                            "$eq": [
+                              {
+                                "$type": "$delistedAt"
+                              },
+                              "date"
+                            ]
+                          },
+                          {
+                            "$not": [
+                              {
+                                "$gt": [
+                                  "$lastSeen",
+                                  "$delistedAt"
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
                   }
                 }
               },

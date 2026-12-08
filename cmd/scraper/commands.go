@@ -41,6 +41,11 @@ const usageText = `Usage:
                               keep one job per URL (the newest), merge firstSeen,
                               lastSeen and source into it, delete the other copies
                               and create the unique url index
+  job-scraper verify-listings [--dry-run] [--limit N] [--only all|uncertain|unknown]
+                            [--delay D]
+                              ask the portal once for the detail URL of uncertain
+                              jobs and jobs without lastSeen; record 404/410 as
+                              delistedAt and 200 as lastSeen (no LLM)
   job-scraper alerts test --profile NAME [--dry-run] [--days N]
                               show the stored jobs of the last N days (default 7)
                               that match an alert profile; without --dry-run send
@@ -49,7 +54,7 @@ const usageText = `Usage:
 
 All commands read the same configuration as the server (configs/config.yaml and
 environment). Back up the database (mongodump) before normalize, reprocess,
-backfill-seen or dedupe without --dry-run. reprocess keeps the LLM busy for about jobs x 30 s with a local Ollama.
+backfill-seen, dedupe or verify-listings without --dry-run. reprocess keeps the LLM busy for about jobs x 30 s with a local Ollama.
 Run "job-scraper <command> -h" for the flags of a command.
 `
 
@@ -60,6 +65,7 @@ type runners struct {
 	reprocess func(ctx context.Context, opts maintenance.ReprocessOptions, out io.Writer) error
 	backfill  func(ctx context.Context, opts maintenance.BackfillSeenOptions, out io.Writer) error
 	dedupe    func(ctx context.Context, opts maintenance.DedupeOptions, out io.Writer) error
+	verify    func(ctx context.Context, opts maintenance.VerifyListingsOptions, out io.Writer) error
 	alertTest func(ctx context.Context, opts alerts.TestOptions, out io.Writer) error
 }
 
@@ -70,6 +76,7 @@ func defaultRunners(stop context.CancelFunc) runners {
 		reprocess: app.RunReprocess,
 		backfill:  app.RunBackfillSeen,
 		dedupe:    app.RunDedupe,
+		verify:    app.RunVerifyListings,
 		alertTest: app.RunAlertTest,
 	}
 }
@@ -105,6 +112,12 @@ func dispatch(ctx context.Context, args []string, r runners, stdout, stderr io.W
 			return flagExit(err)
 		}
 		return commandExit(ctx, r.dedupe(ctx, opts, stdout), stderr)
+	case "verify-listings":
+		opts, err := parseVerifyFlags(args[1:], stderr)
+		if err != nil {
+			return flagExit(err)
+		}
+		return commandExit(ctx, r.verify(ctx, opts, stdout), stderr)
 	case "alerts":
 		opts, err := parseAlertsFlags(args[1:], stderr)
 		if err != nil {
@@ -185,6 +198,34 @@ func parseDedupeFlags(args []string, stderr io.Writer) (maintenance.DedupeOption
 		return maintenance.DedupeOptions{}, err
 	}
 	return maintenance.DedupeOptions{DryRun: *dryRun, Examples: dedupeExamples}, nil
+}
+
+// defaultVerifyDelay is the gap between two requests of verify-listings to one portal
+// without --delay: at most one request per second.
+const defaultVerifyDelay = time.Second
+
+func parseVerifyFlags(args []string, stderr io.Writer) (maintenance.VerifyListingsOptions, error) {
+	fs := flag.NewFlagSet("verify-listings", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dryRun := fs.Bool("dry-run", false, "count the candidates; no request to the portal, nothing written")
+	limit := fs.Int64("limit", 0, "check at most N candidates, newest stored first (0 = all)")
+	only := fs.String("only", string(maintenance.VerifyAll), "candidates: all, uncertain or unknown (without lastSeen)")
+	delay := fs.Duration("delay", defaultVerifyDelay,
+		"minimum gap between two requests to one portal; the scraper's request_delay applies if larger")
+	if err := parseFlags(fs, args); err != nil {
+		return maintenance.VerifyListingsOptions{}, err
+	}
+	if *limit < 0 {
+		return maintenance.VerifyListingsOptions{}, usageError(fs, "--limit must not be negative")
+	}
+	if *delay < 0 {
+		return maintenance.VerifyListingsOptions{}, usageError(fs, "--delay must not be negative")
+	}
+	scope, err := maintenance.ParseVerifyScope(*only)
+	if err != nil {
+		return maintenance.VerifyListingsOptions{}, usageError(fs, err.Error())
+	}
+	return maintenance.VerifyListingsOptions{DryRun: *dryRun, Limit: *limit, Only: scope, Delay: *delay}, nil
 }
 
 func parseReprocessFlags(args []string, stderr io.Writer) (maintenance.ReprocessOptions, error) {

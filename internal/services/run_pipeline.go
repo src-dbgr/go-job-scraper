@@ -227,6 +227,7 @@ func (s *ScraperService) processJob(
 	// What the run observed, not what the LLM derived (see stampSeen).
 	processedJob.Source, processedJob.FirstSeen, processedJob.LastSeen = job.Source, job.FirstSeen, job.LastSeen
 	processedJob.LastSeenPage = job.LastSeenPage
+	processedJob.DelistedAt = nil // a new job is listed; only verify-listings sets it
 	if errors.Is(err, processor.ErrSkipped) {
 		c.count(&c.skippedNonIT, resultSkippedNonIT)
 		ev := log.Info().Str("job_url", job.URL)

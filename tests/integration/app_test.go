@@ -200,6 +200,33 @@ type fakeUpstream struct {
 	// requests per company.
 	detailRequests map[string]int
 	llmJobs        map[string]int
+	// detailReplies answers detail requests of job IDs that are not portal jobs (see
+	// setDetailReply).
+	detailReplies map[string]detailReply
+}
+
+// detailReply is the status and JSON body the fake portal answers for a job ID.
+type detailReply struct {
+	status int
+	body   string
+}
+
+// setDetailReply makes the fake portal answer detail requests for id with status and
+// body, e.g. 404 or 410 for a job that is no longer listed.
+func (f *fakeUpstream) setDetailReply(id string, status int, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.detailReplies == nil {
+		f.detailReplies = map[string]detailReply{}
+	}
+	f.detailReplies[id] = detailReply{status: status, body: body}
+}
+
+func (f *fakeUpstream) detailReply(id string) (detailReply, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.detailReplies[id]
+	return r, ok
 }
 
 // requestCounts returns the detail fetches of job id and the LLM requests for company.
@@ -277,6 +304,12 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 				writeJSON(w, j.detail)
 				return
 			}
+		}
+		if reply, ok := f.detailReply(id); ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(reply.status)
+			_, _ = io.WriteString(w, reply.body)
+			return
 		}
 		f.recordUnexpected(r)
 		http.NotFound(w, r)
@@ -1566,5 +1599,173 @@ func TestJobScraper(t *testing.T) {
 		locks, err := mc.Database("jobsdb_test").Collection("locks").CountDocuments(ctx, bson.M{"_id": "maintenance"})
 		require.NoError(t, err)
 		assert.Equal(t, int64(0), locks, "dedupe gave the maintenance lock back")
+	})
+
+	t.Run("Verify Listings Command", func(t *testing.T) {
+		// verify-listings asks the fake portal for the detail URL of the uncertain jobs
+		// and the jobs without lastSeen: 200 sets lastSeen, 404 and 410 set delistedAt;
+		// /stats/active-jobs and /jobs?active= count the result. It runs while a scrape
+		// holds its lease (no maintenance lock). A scrape run that finds a delisted job
+		// again removes delistedAt.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		db := mc.Database("jobsdb_test")
+		jobs := db.Collection("jobs")
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		days := func(n float64) time.Time { return now.Add(-time.Duration(n * 24 * float64(time.Hour))) }
+		detail := func(id string) string { return upstream.URL + "/api/v1/public/search/job/" + id }
+		notFound := `{"error":"Could not find job with id x for job detail view."}`
+		zurich, err := time.LoadLocation("Europe/Zurich")
+		require.NoError(t, err)
+		endDay := days(15).Format(time.DateOnly)
+		endDate, err := time.ParseInLocation(time.DateOnly, endDay, zurich)
+		require.NoError(t, err)
+		endDate = endDate.AddDate(0, 0, 1) // the end of the last day of publication
+
+		upstream.setDetailReply("verify-listed", http.StatusOK, `{"job_id":"verify-listed","title":"Still There"}`)
+		upstream.setDetailReply("verify-gone", http.StatusNotFound, notFound)
+		upstream.setDetailReply("verify-relisted", http.StatusNotFound, notFound)
+		upstream.setDetailReply("verify-expired", http.StatusGone,
+			`{"job_id":"verify-expired","publication_end_date":"`+endDay+`"}`)
+		// The legacy job of "Backfill Seen Command" has no lastSeen: a candidate too.
+		upstream.setDetailReply("legacy-seen", http.StatusNotFound, notFound)
+
+		job := func(id, source string, last *time.Time, page int) bson.M {
+			doc := bson.M{"title": "Verify " + id, "url": detail(id), "source": source,
+				"jobCategories": []string{"SOFTWARE_DEVELOPER"}, "firstSeen": days(30)}
+			if last != nil {
+				doc["lastSeen"] = *last
+			}
+			if page > 0 {
+				doc["lastSeenPage"] = page
+			}
+			return doc
+		}
+		stale := days(20)
+		relisted := job("verify-relisted", "jobsch", &stale, 5) // seen after an old delistedAt: uncertain
+		relisted["delistedAt"] = days(25)
+		ins, err := jobs.InsertMany(ctx, []any{
+			relisted,
+			job("verify-listed", "jobsch", &stale, 5),  // uncertain: last page
+			job("verify-gone", "jobsch", nil, 0),       // unknown
+			job("verify-expired", "jobsch", &stale, 0), // uncertain: page unknown
+			job("verify-safe", "jobsch", &stale, 2),    // safely delisted: no candidate
+			job("verify-jobup", "jobup", nil, 0),       // scraper not configured: no candidate
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _, _ = jobs.DeleteMany(context.Background(), bson.M{"_id": bson.M{"$in": ins.InsertedIDs}}) })
+
+		type activeCounts struct{ Active, Delisted, Uncertain, Unknown int }
+		counts := func() activeCounts {
+			var c activeCounts
+			require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/active-jobs", &c))
+			all, err := jobs.CountDocuments(ctx, bson.M{})
+			require.NoError(t, err)
+			assert.Equal(t, int(all), c.Active+c.Delisted+c.Uncertain+c.Unknown, "the states cover all jobs: %+v", c)
+			return c
+		}
+		before := counts()
+		t.Logf("active jobs before: %+v", before)
+
+		var out strings.Builder
+		require.NoError(t, app.RunVerifyListings(ctx, maintenance.VerifyListingsOptions{DryRun: true, Delay: 10 * time.Millisecond}, &out))
+		t.Logf("verify-listings --dry-run:\n%s", out.String())
+		assert.Contains(t, out.String(), "5 candidates (uncertain 3, unknown 2), 5 would be checked")
+		details, _ := upstream.requestCounts("verify-gone", "")
+		assert.Zero(t, details, "a dry run sends no request")
+		n, err := jobs.CountDocuments(ctx, bson.M{"delistedAt": bson.M{"$exists": true}})
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), n, "a dry run writes nothing")
+
+		// A scrape holds its lease: verify-listings takes no maintenance lock and runs.
+		store, err := mongodb.NewClient(ctx, mongoURI, "jobsdb_test")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close(context.Background()) })
+		ok, _, err := store.AcquireLock(ctx, "scrape:jobsch", "scrape jobsch elsewhere", time.Minute)
+		require.NoError(t, err)
+		require.True(t, ok)
+		out.Reset()
+		start := time.Now()
+		require.NoError(t, app.RunVerifyListings(ctx, maintenance.VerifyListingsOptions{Delay: 10 * time.Millisecond}, &out))
+		t.Logf("verify-listings:\n%s", out.String())
+		require.NoError(t, store.ReleaseLock(ctx, "scrape:jobsch", "scrape jobsch elsewhere"))
+		assert.Contains(t, out.String(),
+			"verify-listings: 5 candidates, 5 checked, 1 still listed, 4 delisted (404: 3, 410: 1), 0 failed, 0 changed concurrently")
+		for _, id := range []string{"verify-listed", "verify-gone", "verify-expired", "verify-relisted", "legacy-seen"} {
+			details, _ := upstream.requestCounts(id, "")
+			assert.Equal(t, 1, details, "one request for %s", id)
+		}
+		for _, id := range []string{"verify-safe", "verify-jobup"} {
+			details, _ := upstream.requestCounts(id, "")
+			assert.Zero(t, details, "no request for %s", id)
+		}
+		assert.Empty(t, upstream.unexpectedRequests())
+
+		get := func(id string) models.Job {
+			var j models.Job
+			require.NoError(t, jobs.FindOne(ctx, bson.M{"url": detail(id)}).Decode(&j))
+			return j
+		}
+		listed := get("verify-listed")
+		require.NotNil(t, listed.LastSeen)
+		assert.False(t, listed.LastSeen.Before(start.Truncate(time.Millisecond)), "200 sets lastSeen to the check time")
+		assert.Zero(t, listed.LastSeenPage, "the page of a detail check is unknown")
+		assert.Nil(t, listed.DelistedAt)
+		gone := get("verify-gone")
+		require.NotNil(t, gone.DelistedAt)
+		assert.False(t, gone.DelistedAt.Before(start.Truncate(time.Millisecond)), "404: the check time")
+		expired := get("verify-expired")
+		require.NotNil(t, expired.DelistedAt)
+		assert.True(t, expired.DelistedAt.Equal(endDate), "410: the end of the publication end date, got %v", expired.DelistedAt)
+		relistedJob := get("verify-relisted")
+		require.NotNil(t, relistedJob.DelistedAt)
+		assert.False(t, relistedJob.DelistedAt.Before(start.Truncate(time.Millisecond)), "the outdated delistedAt is replaced")
+		assert.Nil(t, get("verify-safe").DelistedAt)
+
+		after := counts()
+		t.Logf("active jobs after: %+v", after)
+		assert.Equal(t, before.Active+1, after.Active, "verify-listed is listed again")
+		assert.Equal(t, before.Uncertain-3, after.Uncertain)
+		assert.Equal(t, before.Unknown-2, after.Unknown, "verify-gone and the legacy job are delisted")
+		assert.Equal(t, before.Delisted+4, after.Delisted)
+
+		var page []models.Job
+		resp, err := client.Get(baseURL + "/api/v1/jobs?active=false&limit=500")
+		require.NoError(t, err)
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&page))
+		_ = resp.Body.Close()
+		var titles []string
+		for _, j := range page {
+			titles = append(titles, j.Title)
+		}
+		assert.Subset(t, titles, []string{"Verify verify-gone", "Verify verify-expired", "Verify verify-safe", "Legacy Seen Engineer"})
+
+		out.Reset()
+		require.NoError(t, app.RunVerifyListings(ctx, maintenance.VerifyListingsOptions{Delay: 10 * time.Millisecond}, &out))
+		assert.Contains(t, out.String(), "verify-listings: 0 candidates, 0 checked", "verified jobs are no candidates again")
+
+		// The partial index delisted_at serves the delistedAt condition.
+		var explain bson.M
+		require.NoError(t, db.RunCommand(ctx, bson.D{{Key: "explain", Value: bson.D{
+			{Key: "find", Value: "jobs"},
+			{Key: "filter", Value: bson.D{{Key: "delistedAt", Value: bson.D{{Key: "$type", Value: "date"}}}}},
+		}}}).Decode(&explain))
+		plan, err := json.Marshal(explain["queryPlanner"])
+		require.NoError(t, err)
+		assert.Contains(t, string(plan), `"indexName":"delisted_at"`)
+
+		// A scrape run finds verify-gone again: delistedAt goes, the job is listed.
+		matched, err := store.MarkJobsSeen(ctx, []string{detail("verify-gone")}, time.Now(), 1)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), matched)
+		assert.Nil(t, get("verify-gone").DelistedAt, "found again: no longer delisted")
+		again := counts()
+		assert.Equal(t, after.Active+1, again.Active)
+		assert.Equal(t, after.Delisted-1, again.Delisted)
+
+		locks, err := db.Collection("locks").CountDocuments(ctx, bson.M{"_id": "maintenance"})
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), locks, "verify-listings takes no maintenance lock")
 	})
 }

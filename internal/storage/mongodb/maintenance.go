@@ -14,8 +14,8 @@ import (
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
-// Storage methods of the maintenance commands (normalize, reprocess); the server does
-// not use them.
+// Storage methods of the maintenance commands (normalize, reprocess, verify-listings);
+// the server does not use them.
 
 // forEachJobFindOptions returns the find options of ForEachJob: _id order, at most limit
 // jobs (0 = all) and only _id, url and fields.
@@ -49,6 +49,38 @@ func (c *Client) ForEachJob(ctx context.Context, limit int64, fields []string, f
 		}
 	}
 	return cursor.Err()
+}
+
+// findJobsOptions returns the find options of FindJobs: newest stored first (_id
+// descending), at most limit jobs (0 = all) and only _id, url and fields.
+func findJobsOptions(limit int64, fields []string) *options.FindOptions {
+	opts := forEachJobFindOptions(limit, fields)
+	return opts.SetSort(bson.D{{Key: "_id", Value: -1}})
+}
+
+// FindJobs returns the jobs that match filter, newest stored first (_id descending), at
+// most limit (0 = all), with only _id, url and fields read. They are read in full
+// before FindJobs returns, so no cursor stays open while the caller works on them.
+func (c *Client) FindJobs(ctx context.Context, filter bson.D, limit int64, fields []string) ([]models.Job, error) {
+	cursor, err := c.db.Collection(jobsCollection).Find(ctx, filter, findJobsOptions(limit, fields))
+	if err != nil {
+		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to read jobs", err)
+	}
+	defer closeCursor(ctx, cursor)
+	jobs := []models.Job{}
+	if err := cursor.All(ctx, &jobs); err != nil {
+		return nil, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to decode jobs", err)
+	}
+	return jobs, nil
+}
+
+// CountJobs returns the number of jobs that match filter.
+func (c *Client) CountJobs(ctx context.Context, filter bson.D) (int64, error) {
+	n, err := c.db.Collection(jobsCollection).CountDocuments(ctx, filter)
+	if err != nil {
+		return 0, apperrors.NewBaseError(apperrors.ErrCodeStorage, "failed to count jobs", err)
+	}
+	return n, nil
 }
 
 // UpdateJobFields sets the fields in set on the job with id, if the job also matches

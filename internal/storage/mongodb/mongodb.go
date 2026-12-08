@@ -59,7 +59,9 @@ const (
 // jobIndexes are created at startup. uniq_url makes SaveJob idempotent per URL (and
 // serves the bulk lastSeen update); posting_date_id, last_seen_id and first_seen_id
 // serve the sorted, paginated ListJobs (both directions), last_seen_id also its
-// active filter and the listing statistics.
+// active filter and the listing statistics; delisted_at, a partial index over the
+// jobs verify-listings recorded as delisted, serves the delistedAt condition of the
+// delisted filter.
 func jobIndexes() []mongo.IndexModel {
 	return []mongo.IndexModel{
 		{
@@ -77,6 +79,13 @@ func jobIndexes() []mongo.IndexModel {
 		{
 			Keys:    bson.D{{Key: "firstSeen", Value: -1}, {Key: "_id", Value: -1}},
 			Options: options.Index().SetName("first_seen_id"),
+		},
+		{
+			Keys: bson.D{{Key: "delistedAt", Value: 1}},
+			// Only the few verified jobs; the filter matches the query condition
+			// {delistedAt: {$type: "date"}} exactly, so the planner can use it.
+			Options: options.Index().SetName("delisted_at").
+				SetPartialFilterExpression(bson.D{{Key: "delistedAt", Value: bson.D{{Key: "$type", Value: "date"}}}}),
 		},
 	}
 }
@@ -210,7 +219,9 @@ func (c *Client) SaveJobSource(ctx context.Context, src models.JobSource) error 
 // markSeenUpdate returns filter and pipeline update of MarkJobsSeen. lastSeen becomes
 // the later of the stored value and at ($max: never moves back, set if missing);
 // lastSeenPage follows only if at is not older than the stored lastSeen, so both always
-// describe the same sighting (page 0 = unknown removes it). Both expressions read the
+// describe the same sighting (page 0 = unknown removes it). delistedAt (set by
+// verify-listings) is removed if at is not older than it: the job is listed again; a
+// delayed write of a sighting before the check keeps it. The expressions read the
 // document as it was before the update. firstSeen is left alone.
 func markSeenUpdate(urls []string, at time.Time, page int) (filter bson.D, update mongo.Pipeline) {
 	at = at.UTC()
@@ -227,6 +238,11 @@ func markSeenUpdate(urls []string, at time.Time, page int) (filter bson.D, updat
 			"$lastSeenPage",
 		}}}},
 		{Key: "lastSeen", Value: bson.D{{Key: "$max", Value: bson.A{"$lastSeen", at}}}},
+		{Key: "delistedAt", Value: bson.D{{Key: "$cond", Value: bson.A{
+			bson.D{{Key: "$gte", Value: bson.A{at, "$delistedAt"}}},
+			"$$REMOVE",
+			"$delistedAt",
+		}}}},
 	}}}}
 	return filter, update
 }
