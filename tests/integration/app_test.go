@@ -1768,4 +1768,86 @@ func TestJobScraper(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, int64(0), locks, "verify-listings takes no maintenance lock")
 	})
+	t.Run("Skill Statistics Ignore Case", func(t *testing.T) {
+		// Jobs stored before the skill normalisation hold case variants of one skill: the
+		// statistics merge them into one entry with the summed count.
+		mc, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = mc.Disconnect(context.Background()) })
+		jobs := mc.Database("jobsdb_test").Collection("jobs")
+		posted := time.Date(2024, 3, 15, 0, 0, 0, 0, time.UTC)
+		var ids []interface{}
+		for i, skill := range []string{"Quantum basket weaving", "Quantum basket weaving", "Quantum Basket Weaving", "QUANTUM BASKET WEAVING"} {
+			kube := "kubernetes"
+			if i%2 == 1 {
+				kube = "KUBERNETES"
+			}
+			res, err := jobs.InsertOne(ctx, bson.M{
+				"title": fmt.Sprintf("Weaver %d", i), "company": "Case AG", "location": "Casehausen",
+				"url": fmt.Sprintf("%s/case-%d", upstream.URL, i), "postingDate": posted, "yearsOfExperience": 7,
+				"mustSkills": []string{skill, kube}, "optionalSkills": []string{strings.ToLower(skill)},
+			})
+			require.NoError(t, err)
+			ids = append(ids, res.InsertedID)
+		}
+		t.Cleanup(func() { _, _ = jobs.DeleteMany(context.Background(), bson.M{"_id": bson.M{"$in": ids}}) })
+
+		const weaving = "quantum basket weaving"
+		for _, path := range []string{"top-skills", "top-optional-skills"} {
+			var rows []struct {
+				ID    string `json:"_id"`
+				Count int    `json:"count"`
+			}
+			require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/"+path, &rows), path)
+			var found []string
+			for _, r := range rows {
+				if strings.EqualFold(r.ID, weaving) {
+					found = append(found, r.ID)
+					assert.Equal(t, 4, r.Count, path)
+				}
+				if path == "top-skills" && strings.EqualFold(r.ID, "kubernetes") {
+					assert.Equal(t, "Kubernetes", r.ID, "the canonical name of a taxonomy skill")
+				}
+			}
+			want := "Quantum basket weaving" // the most frequent spelling
+			if path == "top-optional-skills" {
+				want = weaving
+			}
+			assert.Equal(t, []string{want}, found, path)
+		}
+
+		type nestedRow struct {
+			ID    map[string]interface{} `json:"_id"`
+			Count int                    `json:"count"`
+		}
+		for path, dim := range map[string][2]string{
+			"technology-trends":            {"monthYear", "2024-03"},
+			"skills-by-experience-level":   {"experienceLevel", "Senior"},
+			"job-requirements-by-location": {"location", "Casehausen"},
+		} {
+			var rows []nestedRow
+			require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/"+path, &rows), path)
+			var matched []nestedRow
+			for _, r := range rows {
+				skill, _ := r.ID["skill"].(string)
+				if r.ID[dim[0]] == dim[1] && strings.EqualFold(skill, weaving) {
+					matched = append(matched, r)
+				}
+			}
+			require.Len(t, matched, 1, path)
+			assert.Equal(t, "Quantum basket weaving", matched[0].ID["skill"], path)
+			assert.Equal(t, 4, matched[0].Count, path)
+		}
+
+		var days []struct {
+			Day   string `json:"day"`
+			Count int    `json:"count"`
+		}
+		require.NoError(t, getJSON(client, baseURL+"/api/v1/stats/mustskills/QUANTUM%20basket%20Weaving", &days))
+		total := 0
+		for _, d := range days {
+			total += d.Count
+		}
+		assert.Equal(t, 4, total, "the skill path parameter matches every spelling")
+	})
 }

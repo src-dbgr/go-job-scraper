@@ -19,6 +19,25 @@
           }
         },
         {
+          "$group": {
+            "_id": {
+              "location": "$_id.location",
+              "skill": {
+                "$toLower": "$_id.skill"
+              }
+            },
+            "count": {
+              "$sum": "$count"
+            },
+            "spellings": {
+              "$push": {
+                "name": "$_id.skill",
+                "count": "$count"
+              }
+            }
+          }
+        },
+        {
           "$sort": {
             "count": {
               "$numberInt": "-1"
@@ -30,7 +49,31 @@
   ],
   "result": [
     {
-      "_id": "x",
+      "_id": {
+        "location": "Zürich",
+        "skill": "Project Management"
+      },
+      "count": 6
+    },
+    {
+      "_id": {
+        "location": "Bern",
+        "skill": "Project Management"
+      },
+      "count": 3
+    },
+    {
+      "_id": {
+        "location": "Zürich",
+        "skill": "Spring Boot"
+      },
+      "count": 2
+    },
+    {
+      "_id": {
+        "location": "Bern",
+        "skill": "Camunda"
+      },
       "count": 1
     }
   ]

@@ -231,6 +231,7 @@ paths:
       operationId: getTopSkills
       tags: [Statistics]
       summary: 100 most frequent must-have skills
+      description: Skills are counted case-insensitively (`java` and `Java` are one entry); `_id` is the canonical name of a known skill, otherwise its most frequent spelling. Equal counts are ordered by skill.
       responses:
         '200':
           $ref: '#/components/responses/IdCountList'
@@ -242,6 +243,7 @@ paths:
       operationId: getTopOptionalSkills
       tags: [Statistics]
       summary: 100 most frequent optional skills
+      description: Skills are counted case-insensitively (`java` and `Java` are one entry); `_id` is the canonical name of a known skill, otherwise its most frequent spelling. Equal counts are ordered by skill.
       responses:
         '200':
           $ref: '#/components/responses/IdCountList'
@@ -347,6 +349,7 @@ paths:
       operationId: getTechnologyTrends
       tags: [Statistics]
       summary: Must-have skill counts per month
+      description: Skills are counted case-insensitively; `skill` is the canonical name of a known skill, otherwise its most frequent spelling over all months.
       responses:
         '200':
           description: Oldest month first
@@ -364,6 +367,7 @@ paths:
       operationId: getJobRequirementsByLocation
       tags: [Statistics]
       summary: Must-have skills per location
+      description: Skills are counted case-insensitively; `skill` is the canonical name of a known skill, otherwise its most frequent spelling over all locations.
       responses:
         '200':
           description: Most frequent first
@@ -416,7 +420,7 @@ paths:
       operationId: getSkillsByExperienceLevel
       tags: [Statistics]
       summary: Must-have skills per experience level
-      description: Junior up to 2 years, Mid-Level up to 5, Senior above; jobs without known experience are left out.
+      description: Junior up to 2 years, Mid-Level up to 5, Senior above; jobs without known experience are left out. Skills are counted case-insensitively; `skill` is the canonical name of a known skill, otherwise its most frequent spelling over all levels.
       responses:
         '200':
           description: Most frequent first

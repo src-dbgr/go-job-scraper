@@ -47,6 +47,12 @@ job-scraper normalize [--dry-run] [--limit N]
 
 Applies the current normalization rules to every stored job and writes back only what changes in `mustSkills`, `optionalSkills`, `languages`, `benefits`, `jobCategories`, `employmentType` (`workModel`/`remote` are not guessed). A job without a structured salary gets `salaryMin`/`salaryMax`, currency and period from its `salary` text if the parser can read it (`salarySource: parsed`); a stored structured salary is never overwritten. Needs no source data, so it also cleans up old jobs; idempotent. A job changed by someone else meanwhile is skipped ("changed concurrently"). `--dry-run` counts the changes and shows examples. Needs no LLM and no lock.
 
+Skills of the skill taxonomy get their canonical spelling (`java`, `JAVA` -> `Java`), so
+after a run old jobs no longer hold case variants of them; skills outside the taxonomy
+(e.g. `Project management` vs `Project Management`) keep their spelling. The skill
+statistics count skills case-insensitively anyway, with or without this cleanup (see
+[api.md](api.md#statistics)).
+
 ## reprocess
 
 ```text

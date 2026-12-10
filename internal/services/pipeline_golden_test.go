@@ -74,10 +74,10 @@ func goldenCases() []goldenCase {
 		{"remote-vs-onsite", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
 			return s.Jobs.GetRemoteVsOnsite(ctx)
 		}},
-		{"top-skills", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+		{"top-skills", topSkillsResult, func(ctx context.Context, s *StatsServices) (interface{}, error) {
 			return s.Jobs.GetTopSkills(ctx)
 		}},
-		{"top-optional-skills", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+		{"top-optional-skills", topSkillsResult, func(ctx context.Context, s *StatsServices) (interface{}, error) {
 			return s.Jobs.GetTopOptionalSkills(ctx)
 		}},
 		{"benefits-by-company-size", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
@@ -98,10 +98,10 @@ func goldenCases() []goldenCase {
 		{"remote-work-by-category", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
 			return s.Jobs.GetRemoteWorkByCategory(ctx)
 		}},
-		{"technology-trends", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+		{"technology-trends", skillsByResult("monthYear", "2024-01", "2024-02"), func(ctx context.Context, s *StatsServices) (interface{}, error) {
 			return s.Jobs.GetTechnologyTrends(ctx)
 		}},
-		{"job-requirements-by-location", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+		{"job-requirements-by-location", skillsByResult("location", "Zürich", "Bern"), func(ctx context.Context, s *StatsServices) (interface{}, error) {
 			return s.Jobs.GetJobRequirementsByLocation(ctx)
 		}},
 		{"remote-vs-onsite-by-industry", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
@@ -110,7 +110,7 @@ func goldenCases() []goldenCase {
 		{"job-categories-by-company-size", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
 			return s.Jobs.GetJobCategoriesByCompanySize(ctx)
 		}},
-		{"skills-by-experience-level", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
+		{"skills-by-experience-level", skillsByResult("experienceLevel", "Senior", "Junior"), func(ctx context.Context, s *StatsServices) (interface{}, error) {
 			return s.Jobs.GetSkillsByExperienceLevel(ctx)
 		}},
 		{"companies-by-size", passthrough, func(ctx context.Context, s *StatsServices) (interface{}, error) {
@@ -364,6 +364,37 @@ var salaryBandsResult = [][]bson.M{{{
 		bson.M{"_id": bson.M{"category": "DEVOPS_ENGINEER", "bucket": 120000.0}, "n": int32(1)},
 	},
 }}}
+
+// spellings is the spellings list skillGroupStages builds: name, count, name, count...
+func spellings(pairs ...interface{}) bson.A {
+	out := bson.A{}
+	for i := 0; i < len(pairs); i += 2 {
+		out = append(out, bson.M{"name": pairs[i], "count": pairs[i+1]})
+	}
+	return out
+}
+
+// topSkillsResult holds case variants as jobs stored before the skill normalisation
+// have them: a skill outside the taxonomy takes its most frequent spelling, a taxonomy
+// skill its canonical name, a tie the first spelling in byte order.
+var topSkillsResult = [][]bson.M{{
+	{"_id": "project management", "count": int32(166), "spellings": spellings("Project management", int32(103), "Project Management", int32(63))},
+	{"_id": "java", "count": int64(12), "spellings": spellings("java", int32(7), "JAVA", int32(5))},
+	{"_id": "data analysis", "count": int32(4), "spellings": spellings("data analysis", int32(2), "Data Analysis", int32(2))},
+	{"_id": "kotlin", "count": int32(1), "spellings": spellings("kotlin", int32(1))},
+}}
+
+// skillsByResult is a nested result (_id.dim and _id.skill) with case variants spread
+// over two dim values a and b: the display name is chosen over all rows, so
+// "Project Management" (2 + 3) beats "Project management" (4) in both.
+func skillsByResult(dim, a, b string) [][]bson.M {
+	return [][]bson.M{{
+		{"_id": bson.M{dim: a, "skill": "project management"}, "count": int32(6), "spellings": spellings("Project management", int32(4), "Project Management", int32(2))},
+		{"_id": bson.M{dim: b, "skill": "project management"}, "count": int32(3), "spellings": spellings("Project Management", int32(3))},
+		{"_id": bson.M{dim: a, "skill": "spring boot"}, "count": int32(2), "spellings": spellings("spring boot", int32(1), "SPRING BOOT", int32(1))},
+		{"_id": bson.M{dim: b, "skill": "camunda"}, "count": int32(1), "spellings": spellings("Camunda", int32(1))},
+	}}
+}
 
 var skillShareResult = [][]bson.M{{{
 	"totals": bson.A{bson.M{"_id": "2024-01", "totalJobs": int32(10)}, bson.M{"_id": "2024-02", "totalJobs": int32(3)}},

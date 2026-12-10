@@ -30,6 +30,25 @@
           }
         },
         {
+          "$group": {
+            "_id": {
+              "monthYear": "$_id.monthYear",
+              "skill": {
+                "$toLower": "$_id.skill"
+              }
+            },
+            "count": {
+              "$sum": "$count"
+            },
+            "spellings": {
+              "$push": {
+                "name": "$_id.skill",
+                "count": "$count"
+              }
+            }
+          }
+        },
+        {
           "$match": {
             "_id.monthYear": {
               "$ne": null
@@ -48,7 +67,31 @@
   ],
   "result": [
     {
-      "_id": "x",
+      "_id": {
+        "monthYear": "2024-01",
+        "skill": "Project Management"
+      },
+      "count": 6
+    },
+    {
+      "_id": {
+        "monthYear": "2024-02",
+        "skill": "Project Management"
+      },
+      "count": 3
+    },
+    {
+      "_id": {
+        "monthYear": "2024-01",
+        "skill": "Spring Boot"
+      },
+      "count": 2
+    },
+    {
+      "_id": {
+        "monthYear": "2024-02",
+        "skill": "Camunda"
+      },
       "count": 1
     }
   ]
