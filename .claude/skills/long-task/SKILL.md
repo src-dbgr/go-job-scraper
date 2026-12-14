@@ -35,9 +35,10 @@ As of: <date> · end state of the last run: <done | not done | unverified | wait
 
 ## When resuming
 
-1. Switch to the working branch, read `PROGRESS.md`, `PLAN.md`, the branch note and
-   `git log <start commit>..HEAD`.
-2. Run `check` and compare with the state in `PROGRESS.md`.
+1. Switch to the working branch, `ar start --resume`, read `PROGRESS.md`, `PLAN.md`,
+   `ar report` and `git log <start commit>..HEAD`. In a fresh clone the branch note is gone:
+   `ar start --resume` creates one with an empty baseline.
+2. `ar verify` and compare with the state in `PROGRESS.md`.
 3. Continue with "Next".
 
 When the task is *done*, delete `PROGRESS.md` and commit that.

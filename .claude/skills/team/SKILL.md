@@ -35,8 +35,8 @@ teams.
    format, done criterion. Teammates do not inherit your context — everything needed is in the
    assignment.
 2. Writing teammates get disjoint files and a check command compatible with `check`. Review
-   teammates change nothing; the agent type `reviewer` suits them — put the diff and `check`
-   output into `tmp/review/` first (core step 6).
+   teammates change nothing; the agent type `reviewer` suits them — `ar review-prep` puts the diff and
+   `check` output into `tmp/review/` first (core step 6).
 3. Cut tasks in the shared list so each can be checked on its own.
 
 ## Lead and finish
