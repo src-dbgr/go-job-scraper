@@ -86,8 +86,9 @@ verdicts over your impression. If `ar` is missing, do its steps by hand as descr
 4. **Plan.** *small*: one slice, its check command is `check`. *normal*: before building, name
    the slices and one check command per slice. *risky*: if goal, limits or acceptance cannot be
    established, first skill `clarify`. Then skill `plan-and-slice`; write and commit `PLAN.md`
-   and end *waiting for plan approval* — unless the task approves it or `PLAN.md` already
-   contains `Approved: <date>`. When the user approves, add that line at the top and commit.
+   and end *waiting for plan approval* — unless the task approves it, `PLAN.md` already starts
+   with `Approved: <date>`, or `plan_approval` is `"reviewer"` (then `ar next` leads through a
+   plan review; a decision of the user still waits). When the user approves, make that line the first and commit.
 5. **Build.** If a slice changes testable behaviour, write its test first and see it fail (skill
    `testing`). After each slice `ar check --slice "<its command>"`, then the first matching line:
    - passes, did not run, or it is `check` and there is none → commit, and only files from

@@ -9,8 +9,9 @@
 #   ar check [--slice "<command>"]
 #                         run `check` (or a slice's command), verdict against the baseline
 #   ar verify             run `check` and the matching invariants on the current tree (step 6)
-#   ar review-prep        write diff and check output to tmp/review/ for the sub-agent reviewer
-#   ar review-done        record that the review was carried out and its findings handled
+#   ar review-prep [--plan]   inputs in tmp/review/ for the sub-agent reviewer (diff, or PLAN.md)
+#   ar review-done [--plan approve|user]   record the review (--plan: verdict on PLAN.md,
+#                         with plan_approval "reviewer"; "user" = a decision for the user)
 #   ar next               the one next step, by a fixed order (exit 0 finish, 10 act, 20 wait)
 #   ar report             commands run with exit codes, baseline, review, warnings (step 8)
 #   ar doctor             tools, hooks and configuration; prints the fix for each problem
@@ -367,9 +368,56 @@ review_current() {
   [ -n "$r" ] && git merge-base --is-ancestor "$r" HEAD 2>/dev/null && [ "$(numstat_lines "$r" HEAD)" -le 50 ]
 }
 
+# Plan approval (core step 4). PLAN.md may carry exactly one approval, on its first line:
+#   "Approved: <date>"             the user's (any text after the date, but no "reviewer")
+#   "Approved: YYYY-MM-DD (reviewer)"  only with plan_approval "reviewer" and a plan review of
+#                                  exactly this plan. Every other "Approved:" line is invalid.
+# The plan's hash covers the whole file except that first line, binary-safe (perl, not grep).
+plan_info() {  # "<state>\t<hash of the body>\t<legacy>"; state: none|user|reviewer|invalid|unreadable;
+  # legacy = 1 if any line starts with "Approved: " and is not a reviewer approval (how "user" mode
+  # has always read an approval, wherever it stands)
+  [ -f PLAN.md ] || { printf 'none\t\t0\n'; return; }
+  perl -MDigest::SHA -e 'local $/; open my $f, "<:raw", "PLAN.md" or do { print "unreadable\t\t0\n"; exit 0 }; my $t = <$f>; $t = "" unless defined $t;
+    my ($first, $rest) = $t =~ /\A([^\n]*\n?)(.*)\z/s; my $state = "none"; my $body = $t;
+    if ($first =~ /^\s*approved\s*:/i) {
+      $body = $rest; (my $l = $first) =~ s/\r?\n\z//;
+      if ($l =~ /^Approved: \d{4}-\d{2}-\d{2} \(reviewer\)\z/) { $state = "reviewer" }
+      elsif ($l =~ /^Approved: \S/ && $l !~ /review/i) { $state = "user" }
+      else { $state = "invalid" }
+    }
+    $state = "invalid" if $body =~ /^\s*approved\s*:/im;
+    $state = "invalid" if $body !~ /\S/;
+    my $legacy = 0; for my $l (split /\n/, $t) { $l =~ s/\r\z//; $legacy = 1 if $l =~ /^Approved: / && $l !~ /\(reviewer\)/i }
+    print $state, "\t", Digest::SHA::sha256_hex($body), "\t", $legacy, "\n";' || printf 'unreadable\t\t0\n'
+}
+plan_state() { local v; v="$(plan_info | cut -f1)"; echo "${v:-unreadable}"; }
+plan_hash() { plan_info | cut -f2; }
+plan_legacy_user() { [ "$(plan_info | cut -f3)" = 1 ]; }
+plan_mode() { [ "$(cfgq 'if .plan_approval == "reviewer" then "reviewer" else "user" end')" = reviewer ] && echo reviewer || echo user; }
+plan_reviewed() { [ -f PLAN.md ] && [ "$(cut -f1 "$note/plan-reviewed" 2>/dev/null)" = "$(plan_hash)" ] && [ "$(cut -f2 "$note/plan-reviewed" 2>/dev/null)" = approve ]; }
+plan_needs_user() { [ -f PLAN.md ] && [ "$(cut -f1 "$note/plan-reviewed" 2>/dev/null)" = "$(plan_hash)" ] && [ "$(cut -f2 "$note/plan-reviewed" 2>/dev/null)" = user ]; }
+
 cmd_review_prep() {
   need_note
-  mkdir -p tmp/review
+  case "${1:-}" in
+    --plan)
+      [ $# -eq 1 ] || die "review-prep --plan takes no further arguments"
+      [ -f PLAN.md ] || die "review-prep --plan: no PLAN.md"
+      [ -z "$(git status --porcelain -- PLAN.md)" ] || die "review-prep --plan: commit PLAN.md first"
+      [ "$(plan_state)" != invalid ] || die "review-prep --plan: PLAN.md is empty or has an \"Approved:\" line other than a valid first line"
+      mkdir -p tmp/review; rm -f tmp/review/diff.patch tmp/review/diffstat.txt tmp/review/check.txt
+      perl -e 'local $/; open my $f, "<:raw", "PLAN.md" or exit 1; my $t = <$f>; $t =~ s/\A\s*approved\s*:[^\n]*\n?//i; print $t' > tmp/review/PLAN.md
+      echo plan > tmp/review/MODE
+      plan_hash > "$note/plan-prepped"
+      echo "Plan review inputs in tmp/review/ (PLAN.md, MODE=plan). Start the sub-agent reviewer with the task text. Then:"
+      echo "  verdict approve → ar review-done --plan approve"
+      echo "  findings you can fix → change PLAN.md, commit, ar review-prep --plan again (a changed plan is reviewed again)"
+      echo "  a decision that belongs to the user → ar review-done --plan user (ends waiting for plan approval)"
+      return 0 ;;
+    "") ;;
+    *) die "review-prep: unknown argument $1 (ar review-prep [--plan])" ;;
+  esac
+  mkdir -p tmp/review; rm -f tmp/review/MODE tmp/review/PLAN.md
   git diff "$(start_commit)" HEAD "${EXCL[@]}" > tmp/review/diff.patch
   git diff --stat "$(start_commit)" HEAD "${EXCL[@]}" > tmp/review/diffstat.txt
   cp "$note/out/check.out" tmp/review/check.txt 2>/dev/null || echo "(no check output recorded; run ar verify)" > tmp/review/check.txt
@@ -377,7 +425,35 @@ cmd_review_prep() {
   echo "Review inputs in tmp/review/ ($(diff_lines) changed lines, committed only). Start the sub-agent reviewer on them;"
   echo "fix each finding (step 5) or list it with a reason under \"Open items\", then: ar review-done"
 }
-cmd_review_done() { need_note; git rev-parse HEAD > "$note/reviewed"; echo "Review recorded for $(git rev-parse --short HEAD)."; }
+cmd_review_done() {
+  need_note
+  case "${1:-}" in
+    --plan)
+      local verdict="${2:-}"
+      case "$verdict" in approve|user) ;; *) die "review-done --plan needs the verdict: approve | user" ;; esac
+      [ $# -eq 2 ] || die "review-done --plan <verdict> takes no further arguments"
+      [ "$(plan_mode)" = reviewer ] || die "review-done --plan: plan_approval is \"user\" — the user approves the plan"
+      [ -f PLAN.md ] || die "review-done --plan: no PLAN.md"
+      [ -z "$(git status --porcelain -- PLAN.md)" ] || die "review-done --plan: commit PLAN.md first"
+      [ "$(plan_state)" != invalid ] || die "review-done --plan: PLAN.md is empty or has an invalid \"Approved:\" line"
+      # the reviewer must have read exactly this plan
+      local h; h="$(plan_hash)"
+      [ -n "$h" ] && [ "$(cat "$note/plan-prepped" 2>/dev/null)" = "$h" ] && [ "$(cat tmp/review/MODE 2>/dev/null)" = plan ] \
+        && [ "$(ar_sha256 < tmp/review/PLAN.md 2>/dev/null)" = "$h" ] \
+        || die "review-done --plan: the plan (or the reviewer's copy in tmp/review/) changed since ar review-prep --plan, or none was prepared — prepare and review it again"
+      printf '%s\t%s\n' "$h" "$verdict" > "$note/plan-reviewed"
+      rm -f "$note/plan-prepped" tmp/review/MODE   # one verdict per prepared review
+      if [ "$verdict" = approve ]; then
+        echo "Plan review recorded. Put \"Approved: $(date +%F) (reviewer)\" as the first line of PLAN.md, commit, ar next."
+      else
+        echo "Recorded: the plan needs the user's decision. End waiting for plan approval and name the decision."
+      fi
+      return 0 ;;
+    "") [ "$(cat tmp/review/MODE 2>/dev/null)" != plan ] || die "review-done: tmp/review/ holds a plan review — record it with ar review-done --plan approve|user; for the code review run ar review-prep first" ;;
+    *) die "review-done: unknown argument $1 (ar review-done [--plan approve|user])" ;;
+  esac
+  git rev-parse HEAD > "$note/reviewed"; echo "Review recorded for $(git rev-parse --short HEAD)."
+}
 
 # --- next -----------------------------------------------------------------------------------
 say() { printf '%s\n' "$*"; }
@@ -405,8 +481,30 @@ cmd_next() {
   if [ "$(class)" = risky ]; then
     [ -f PLAN.md ] || act "class risky: write PLAN.md (skill plan-and-slice), commit it"
     [ -z "$(git status --porcelain -- PLAN.md)" ] || act "commit PLAN.md"
-    grep -q '^Approved: ' PLAN.md || wait_user "waiting for plan approval" \
-      "(If the task itself approves the plan, add \"Approved: $(date +%F)\" at the top of PLAN.md, commit it and run ar next again.)"
+    local ps; ps="$(plan_state)"
+    [ "$ps" != unreadable ] || wait_user "waiting for plan approval" "PLAN.md cannot be read; the user checks it."
+    if [ "$(plan_mode)" = user ]; then
+      # as always: a user's "Approved: <date>" line anywhere; a reviewer approval does not count here
+      if ! plan_legacy_user; then
+        [ "$ps" = reviewer ] && wait_user "waiting for plan approval" \
+          "PLAN.md is approved only by the reviewer, but plan_approval is \"user\": the user approves the plan."
+        wait_user "waiting for plan approval" \
+          "(If the task itself approves the plan, put \"Approved: $(date +%F)\" as the first line of PLAN.md, commit it and run ar next again.)"
+      fi
+    else
+      case "$ps" in
+        reviewer) plan_reviewed || act "the plan changed after its review (or no approving review is recorded): remove the first line, ar review-prep --plan, sub-agent reviewer, ar review-done --plan approve" ;;
+        user) ;;
+        none)
+          plan_needs_user && wait_user "waiting for plan approval" \
+            "The plan review found a decision that belongs to the user; name it. (A changed plan is reviewed again.)"
+          plan_reviewed || act "plan approval by review (plan_approval \"reviewer\"): ar review-prep --plan, sub-agent reviewer on tmp/review/, then ar review-done --plan approve|user"
+          act "put \"Approved: $(date +%F) (reviewer)\" as the first line of PLAN.md, commit it, ar next" ;;
+        *) plan_legacy_user && [ "$(head -n 1 PLAN.md | grep -ci reviewer)" = 0 ] && wait_user "waiting for plan approval" \
+             "PLAN.md carries an approval line that is not its first line. With plan_approval \"reviewer\" the user makes \"Approved: <date>\" the first line."
+           act "PLAN.md: only its first line may carry the approval (\"Approved: YYYY-MM-DD (reviewer)\" after a plan review), and the plan must not be empty — fix it and commit" ;;
+      esac
+    fi
   fi
 
   local d; d="$(dirty_paths)"
@@ -489,6 +587,16 @@ cmd_report() {
   else
     say "Baseline: empty"
   fi
+  if [ "$(class)" = risky ] && [ -f PLAN.md ]; then
+    if [ "$(plan_mode)" = user ]; then
+      if plan_legacy_user; then say "Plan: approved by the user"; else say "Plan: not approved by the user$([ "$(plan_state)" = reviewer ] && echo ' (only a reviewer line, which does not count with plan_approval "user")')"; fi
+    else case "$(plan_state)" in
+      user) say "Plan: approved by the user" ;;
+      reviewer) say "Plan: approved by the sub-agent reviewer, not by a person$(plan_reviewed || echo ' — INVALID: the plan changed after its review')" ;;
+      none) say "Plan: not approved" ;;
+      *) say "Plan: PLAN.md has an invalid or unreadable approval" ;;
+    esac; fi
+  fi
   [ -f "$note/reviewed" ] && say "Review: carried out at $(cut -c1-12 "$note/reviewed")$(review_current || echo ' (outdated)')"
   cmd_report_warnings
 }
@@ -507,6 +615,9 @@ cmd_doctor() {
     else say "FIX   .agent-rules.json is not valid JSON — hooks and ar ignore it until it is fixed"; bad=1; fi
     if [ -n "$check_cmd" ]; then say "ok    check: $check_cmd"
     else say "FIX   no check — end states stay \"unverified\"; ask the user for a fast check command"; bad=1; fi
+    if [ "$(cfgq '(.plan_approval == null) or (.plan_approval == "user") or (.plan_approval == "reviewer")')" = true ]; then
+      say "ok    plan_approval: $(plan_mode)"
+    else say "FIX   plan_approval must be \"user\" or \"reviewer\" (now: $(cfgq '.plan_approval | tojson')); read as \"user\""; bad=1; fi
   else
     say "FIX   .agent-rules.json missing — bash <agent-rules>/v3/install.sh $root"; bad=1
   fi
@@ -536,8 +647,8 @@ case "$sub" in
   start) cmd_start "$@" ;;
   check) cmd_check "$@" ;;
   verify) cmd_verify ;;
-  review-prep) cmd_review_prep ;;
-  review-done) cmd_review_done ;;
+  review-prep) cmd_review_prep "$@" ;;
+  review-done) cmd_review_done "$@" ;;
   next|status) cmd_next ;;
   report) cmd_report ;;
   doctor) cmd_doctor ;;
