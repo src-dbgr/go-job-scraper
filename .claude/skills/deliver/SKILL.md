@@ -16,6 +16,8 @@ description: Push the working branch and open a pull request with a rollback not
 
 ## Steps
 
+`ar next` tells you which of these is still missing (push, pull request).
+
 1. `git push -u origin <working branch>` — no `--force`, no `--no-verify`.
    If a hook blocks: core, "Hooks and permissions".
 2. Pull request only when required: first write `tmp/pr.md` from the template below, then
@@ -30,9 +32,11 @@ description: Push the working branch and open a pull request with a rollback not
 <one to three sentences>
 
 ## Checks
-- `check`: <exit code>
-- Invariants: <name: exit code>
-- Pre-existing errors (baseline): <none | list>
+<output of `ar report`: commands with exit codes, baseline errors, review>
+
+## Door and cleanup
+- Door: two-way (reverting this PR is enough) | one-way (<what cannot simply be reverted>)
+- Cleanup: none | done (<what was deleted>) | needed (<what is left to delete, and why not now>)
 
 ## Way back
 <reverting this PR is enough | extra steps, e.g. down migration>

@@ -7,6 +7,8 @@
 #                                       current version or Claude Code does not load it.
 #   session-start.sh --inject-subagent  Plugin, SubagentStart: "Never", "Only when ordered" and
 #                                       "Sub-agents" as additionalContext for the sub-agent.
+# On startup it also reports installed agent-rules files that differ from the install manifest
+# (.claude/agent-rules/manifest) or are older than the source in $AGENT_RULES_HOME.
 # Errors here never hold anything up: exit 0 in every case.
 
 set -u
@@ -17,6 +19,8 @@ mode="${1:-}"
 
 input="$(cat)"
 core="$here/../core/CORE.md"
+in_cwd="$(printf '%s' "$input" | sed -n 's/.*"cwd"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
+[ -n "$in_cwd" ] && [ -d "$in_cwd" ] && cd "$in_cwd" 2>/dev/null
 root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 
 # Read a field without jq (simple string fields only)
@@ -52,9 +56,35 @@ $ctx" '{hookSpecificOutput:{hookEventName:"SubagentStart", additionalContext:$c}
         if [ -f "$core" ] && ! core_current_in_project; then
           printf 'agent-rules v3 — core (takes precedence over an older core block in AGENTS.md):\n\n'
           cat "$core"
+          [ -x "$here/../bin/ar" ] && [ ! -x "$root/.claude/agent-rules/ar" ] &&
+            printf '\nIn this project, `ar` is %s\n' "$(cd "$here/../bin" && pwd)/ar"
         fi ;;
     esac ;;
 esac
+
+# Drift: installed copies that were edited by hand or are older than the agent-rules source.
+drift() {
+  local m="$root/.claude/agent-rules/manifest" ver line sum f bad="" srcver
+  if [ -f "$root/.agent-rules.json" ] && command -v jq >/dev/null 2>&1 && ! jq -e . "$root/.agent-rules.json" >/dev/null 2>&1; then
+    printf 'agent-rules: .agent-rules.json is not valid JSON — the stop check and ar ignore it. Tell the user (ar doctor).\n'
+  fi
+  [ -f "$m" ] || return 0
+  ver="$(sed -n 's/^version //p' "$m" | head -1)"
+  while IFS= read -r line; do
+    case "$line" in version*|"") continue ;; esac
+    sum="${line%%  *}"; f="${line#*  }"
+    if [ ! -f "$root/$f" ]; then bad="$bad $f(missing)"
+    elif [ "$(ar_sha256 < "$root/$f")" != "$sum" ]; then bad="$bad $f"; fi
+  done < "$m"
+  [ -z "$bad" ] || printf 'agent-rules: installed files differ from the install manifest (v%s):%s\nReinstall with bash <agent-rules>/v3/install.sh <project>; do not edit these files yourself (core, "Only when ordered").\n' "$ver" "$bad"
+  if [ -n "${AGENT_RULES_HOME:-}" ] && [ -f "$AGENT_RULES_HOME/v3/.claude-plugin/plugin.json" ]; then
+    srcver="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$AGENT_RULES_HOME/v3/.claude-plugin/plugin.json" | head -1)"
+    [ -n "$srcver" ] && [ "$srcver" != "$ver" ] &&
+      printf 'agent-rules: this project has v%s installed, the source in $AGENT_RULES_HOME is v%s. Tell the user: bash "$AGENT_RULES_HOME/v3/install.sh" <project>\n' "$ver" "$srcver"
+  fi
+  return 0
+}
+[ "$mode" = "" ] && [ "$(field source)" = "startup" -o -z "$(field source)" ] && drift
 
 # Start record for stop-check.sh: always new on startup; for other sources (e.g. clear with a
 # new session_id) only when none exists yet for this session.

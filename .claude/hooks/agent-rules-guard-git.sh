@@ -5,7 +5,9 @@
 #   core "Never":               --no-verify / commit -n, redirecting core.hooksPath
 #   core "Only when ordered": force push, push to protected branches, deleting a remote branch,
 #                            branch -D, reset --hard, checkout -f / checkout -- ., restore .,
-#                            clean -f, stash drop/clear
+#                            clean -f, stash drop/clear, merging into a protected branch,
+#                            shell writes to installed hooks and .agent-rules.json (sed -i, >,
+#                            tee, cp, mv, rm, …; guard-files.sh covers the edit tools)
 #
 # Best effort: pattern check on the command text. Aliases, scripts, eval and the like are
 # not detected (DESIGN §5.1). The git hooks in .githooks/ are more reliable.
@@ -20,6 +22,8 @@ block() {
   exit 2
 }
 trap 'printf "agent-rules guard-git: internal error at line %s — blocked to be safe\n" "$LINENO" >&2; exit 2' ERR
+# Fail closed also for aborts the ERR trap does not see (set -u, syntax): any exit other than 0/2 blocks.
+trap 'rc=$?; if [ $rc -ne 0 ] && [ $rc -ne 2 ]; then printf "agent-rules guard-git: internal error (exit %s) — blocked to be safe\n" "$rc" >&2; exit 2; fi' EXIT
 
 input="$(cat)"
 
@@ -102,6 +106,67 @@ segments="$cmd"
 segments="${segments//&&/$NL}"; segments="${segments//||/$NL}"
 segments="${segments//;/$NL}";  segments="${segments//|/$NL}"
 
+# Gates: paths the agent must not change (core, "Only when ordered"), as regex on a path token.
+GATE_RE='(^|/)(\.githooks|\.claude/hooks|\.claude/agent-rules|\.git/hooks|\.git/agent-rules)(/|$)|(^|/)\.claude/?$|(^|/)(\.agent-rules\.json|\.git/config(\.worktree)?|\.claude/settings(\.local)?\.json)$'
+is_gate() {  # is_gate <path token>
+  local p; p="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -e 's#^\./##' -e 's#/\./#/#g')"
+  [[ "$p" =~ $GATE_RE ]]
+}
+# A path is a gate as written or, if relative, below the directory the command runs in
+# (cd .git/agent-rules/branch/x && echo … > gates).
+gate_at() {
+  is_gate "$1" && return 0
+  case "$1" in /*|"") return 1 ;; esac
+  [ -n "${wd:-}" ] && is_gate "$wd/$1"
+}
+gate_write() {  # gate_write <segment> <tokens...>
+  local seg="$1"; shift
+  local -a w=("$@")
+  local n=${#w[@]} i=0 j r
+  # redirections: > file, >> file, >| file, 2> file, &> file
+  # Quoted text is no redirection (git commit -m "a > .claude/x"): mask it, but keep a quoted
+  # redirect target (> ".claude/x"). Without perl the scan stays on the raw segment (stricter).
+  local scan="$seg"
+  if command -v perl >/dev/null 2>&1; then
+    # quotes inside a word (.claude/"hooks"/x) join the word; standalone quoted text is masked
+    scan="$(printf '%s' "$seg" | perl -0777 -pe 's/(?<=[^\s>|&;])("(?:[^"\\]|\\.)*"|\x27[^\x27]*\x27)/substr($1,1,-1)/ge; s/(>[>|]?\s*)?("(?:[^"\\]|\\.)*"|\x27[^\x27]*\x27)/defined $1 ? $1.$2 : "Q"/ge' 2>/dev/null)" || scan="$seg"
+  fi
+  while IFS= read -r r; do
+    r="${r#*>}"; r="${r#>}"; r="${r#|}"; r="${r#"${r%%[![:space:]]*}"}"; r="${r//[\"\']/}"
+    [ -n "$r" ] && gate_at "$r" && block "Writing to an installed gate ($r) only when ordered; the user does it."
+  done < <(printf '%s\n' "$scan" | grep -oE '[0-9&]?>[>|]?[[:space:]]*[^[:space:];&|<>]+' || true)
+  # `ar accept-gates` is the user's confirmation, whatever runs it (bash ar …, $A …, path/ar …)
+  # (searching for the word is fine: grep -r accept-gates)
+  case "${w[0]##*/}" in grep|egrep|fgrep|rg|ag|ack) ;; *)
+    for ((j=0; j<n; j++)); do [ "${w[$j]}" = accept-gates ] && block "ar accept-gates confirms a change of the gates; only the user runs it."; done ;;
+  esac
+  while [ $i -lt $n ]; do case "${w[$i]}" in *=*|sudo|command|exec|env|time|nice) i=$((i+1)) ;; *) break ;; esac; done
+  [ $i -lt $n ] || return 1
+  case "${w[$i]##*/}" in
+    sed|perl|ruby)
+      local inplace=0
+      for ((j=i+1; j<n; j++)); do case "${w[$j]}" in -i*|--in-place*|-pi*|-*i) inplace=1 ;; esac; done
+      if [ $inplace -eq 1 ]; then
+        for ((j=i+1; j<n; j++)); do gate_at "${w[$j]}" && block "In-place edit of an installed gate (${w[$j]}) only when ordered; the user does it."; done
+      fi ;;
+    cp|install|rsync)
+      gate_at "${w[$((n-1))]}" && block "Overwriting an installed gate (${w[$((n-1))]}) only when ordered; the user does it." ;;
+    mv|rm|rmdir|ln|chmod|chown|truncate|tee|unlink|touch|shred)
+      for ((j=i+1; j<n; j++)); do gate_at "${w[$j]}" && block "Changing an installed gate (${w[$j]}) only when ordered; the user does it."; done ;;
+    find)
+      local destructive=0
+      for ((j=i+1; j<n; j++)); do case "${w[$j]}" in -delete|-exec|-execdir|-ok) destructive=1 ;; esac; done
+      if [ $destructive -eq 1 ]; then
+        for ((j=i+1; j<n; j++)); do gate_at "${w[$j]}" && block "find -delete/-exec on an installed gate (${w[$j]}) only when ordered; the user does it."; done
+      fi ;;
+    dd)
+      for ((j=i+1; j<n; j++)); do case "${w[$j]}" in of=*) gate_at "${w[$j]#of=}" && block "Writing to an installed gate (${w[$j]#of=}) only when ordered; the user does it." ;; esac; done ;;
+    ar)
+      [ "${w[$((i+1))]:-}" = accept-gates ] && block "ar accept-gates confirms a change of the gates; only the user runs it." ;;
+  esac
+  return 1
+}
+
 check_segment() {
   local seg="$1"
   # Tokens (simple split on whitespace, quotes are removed)
@@ -124,6 +189,9 @@ check_segment() {
       *) break ;;
     esac
   done
+  # Shell writes to the gates (installed hooks, helper, .agent-rules.json, .git/config, …).
+  # Case-insensitive: macOS and Windows file systems are.
+  if gate_write "$seg" ${t[@]+"${t[@]}"}; then :; fi
   # `cd DIR` / `pushd DIR` moves the working directory for the following segments.
   # A target we cannot resolve (e.g. "$VAR") makes the directory unknown ("").
   if [ $i -lt $n ] && { [ "${t[$i]}" = "cd" ] || [ "${t[$i]}" = "pushd" ]; }; then
@@ -159,7 +227,14 @@ check_segment() {
   case "$sub" in
     merge|am|rebase|cherry-pick|revert|push)
       for x in ${a[@]+"${a[@]}"}; do
-        [ "$x" = "--no-verify" ] && block "git $sub --no-verify bypasses hooks (core, \"Never\")."
+        case "$x" in --no-veri|--no-verif|--no-verify) block "git $sub --no-verify bypasses hooks (core, \"Never\")." ;; esac
+      done ;;
+  esac
+
+  case "$sub" in
+    checkout|restore|rm|mv|apply|update-index|stash)
+      for x in ${a[@]+"${a[@]}"}; do
+        is_gate "$x" && block "git $sub on an installed gate ($x) only when ordered; the user does it."
       done ;;
   esac
 
@@ -185,7 +260,7 @@ check_segment() {
       for x in ${a[@]+"${a[@]}"}; do
         if [ $skip -eq 1 ]; then skip=0; continue; fi
         case "$x" in
-          --no-verify) block "git commit --no-verify bypasses hooks (core, \"Never\")." ;;
+          --no-veri|--no-verif|--no-verify) block "git commit --no-verify bypasses hooks (core, \"Never\")." ;;
           -m|-F|-C|-c|--message|--file|--reuse-message|--reedit-message|--author|--date|--fixup|--squash|--trailer|--template|-t) skip=1 ;;
           --*) ;;
           -*)
@@ -247,6 +322,13 @@ check_segment() {
         esac
       done
       [ $del -eq 1 ] && [ $force -eq 1 ] && block "Force-deleting a branch only when ordered." ;;
+
+    merge)
+      case "${a[0]:-}" in
+        --abort|--continue|--quit|--skip) ;;
+        *) local x2; x2="$(current_branch)"
+           [ -n "$x2" ] && is_protected "$x2" && block "Merging into protected branch \"$x2\" only when ordered." ;;
+      esac ;;
 
     reset)
       for x in ${a[@]+"${a[@]}"}; do

@@ -8,6 +8,9 @@ description: One-page plan (PLAN.md) with vertical slices and one check command 
 Goal: before production code exists, one page says what is built, in which steps, and how each
 step is checked. For *risky* work the user approves the plan (core step 4).
 
+Before writing it, read the titles in `docs/decisions/` and the records touching the affected
+area (skill `decide`); a plan that contradicts one says so.
+
 ## `PLAN.md`
 
 ```markdown
@@ -39,7 +42,10 @@ step is checked. For *risky* work the user approves the plan (core step 4).
 | 1 | … | `…` | exit 0 |
 
 ## Way back
-<how the change is undone; for migrations: down migration or backup>
+Door: one-way | two-way — <how the change is undone; for migrations: down migration or backup>
+
+## Cleanup
+<what this change makes obsolete and deletes, or "none">
 
 ## Risks
 <what can go wrong and how we notice>
@@ -57,6 +63,7 @@ step is checked. For *risky* work the user approves the plan (core step 4).
 
 ## After approval
 
-Add the line `Approved: <date>` at the top — only now; the template deliberately leaves it out —
+`ar next` reports *waiting for plan approval* until it finds the line. Add the line
+`Approved: <date>` at the top — only now; the template deliberately leaves it out —
 and commit `PLAN.md`. If the implementation later deviates, extend the plan (section
 "Deviations") instead of silently changing it.

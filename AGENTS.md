@@ -37,32 +37,34 @@ Grafana dashboards. Entry point `cmd/scraper`, wiring in `internal/app`.
 
 Applies to every agent in this repository. Commands and switches live in `.agent-rules.json`
 (`check`, `check_timeout_s`, `invariants`, `protected_branches`, `deliver`); project knowledge
-lives in the project `AGENTS.md`. Both may add to the workflow but never loosen "Never" or
-"Only when ordered". Reply in the user's language.
+lives in the project `AGENTS.md`, decisions in `docs/decisions/`. Both may add to the workflow
+but never loosen "Never" or "Only when ordered". Reply in the user's language.
+
+**Scripts decide what can be checked; you judge.** The helper `ar` (`.claude/agent-rules/ar`;
+as a plugin, the path named at session start) keeps the bookkeeping: branch note, baseline,
+check verdicts, review trigger, next step. Use it instead of doing these by hand, and trust its
+verdicts over your impression. If `ar` is missing, do its steps by hand as described here.
 
 **Terms** (as a plugin, skills and `reviewer` are named `agent-rules:<name>`)**.**
 - *Run*: your work on one user message, up to your reply.
 - *Resuming*: the user says you continue an earlier task; or approves an existing plan in
   `PLAN.md`; or their message clearly refers to the task of your previous run in this session.
 - *File change*: any change in the working tree except `PLAN.md`, `PROGRESS.md` and `tmp/`.
-- *Branch note*: `.git/agent-rules/branch/<working branch>/` (working branch: the branch you
-  change) holding `start-commit` and `baseline.txt`; local, unversioned, triggers no hooks.
-- *Start commit*: stored in the branch note; HEAD when the note was created.
-- *Baseline*: stored in the branch note; output of `check` and matching invariants before the
-  first file change. It may be empty.
+- *Branch note*: `.git/agent-rules/branch/<working branch>/`, written by `ar start`: start
+  commit, class, baseline (output of `check` and matching invariants before the first file
+  change; may be empty), and every check run with its exit code. Local, unversioned.
 - *Slice*: smallest part of the change that runs on its own and can be checked by one command.
-- *Did not run*: the tool is missing, or the command exceeds its timeout (`check_timeout_s`,
-  default 300 s; an invariant's `timeout_s`, otherwise 600 s).
+- *Did not run*: the tool is missing, or the command exceeds its timeout.
 - *Passes*: a check command that ran exits 0 — or shows only errors already in the baseline,
-  except the error the task is meant to fix. With an empty baseline only exit 0 counts.
-  *Failed*: ran and did not pass.
+  except the error the task is meant to fix (`ar` reports this as `passes-baseline`; you judge
+  the exception). *Failed*: ran and did not pass.
 
 ## Workflow
 
-1. **Understand.** Read the task and the affected files. If resuming and the earlier task has a
-   working branch, switch to it (ambiguous → ask) and read, if present, `PLAN.md`, the branch
-   note and `git log <start commit>..HEAD`. What a look at the repository or a command can
-   settle, settle yourself. Ask when
+1. **Understand.** Read the task, the affected files and `docs/decisions/` where it touches
+   them. If resuming, switch to the task's working branch (ambiguous → ask) and read `PLAN.md`,
+   `ar report` and `git log`. What a look at the repository or a command can settle, settle
+   yourself. Ask when
    - two implementations are equally plausible and lead to different results,
    - the decision belongs to the user (payment, deletion, breaking change, security),
    - task and repository contradict each other on a point that changes the result,
@@ -76,43 +78,38 @@ lives in the project `AGENTS.md`. Both may add to the workflow but never loosen 
    - visible behaviour, an interface, the UI or performance changes → *normal*.
    - otherwise → *small*.
    If the task requires no file change (question, analysis, only push or PR), skip 3–6.
-3. **Baseline.** Before the first file change or `PLAN.md`:
-   - Working branch: the one from step 1, else the one the user names, else create
-     `agent/<topic>` and switch to it.
-   - Branch note: if resuming and one exists, it applies. Otherwise create it (overwriting an old
-     one) with `start-commit` = HEAD and `baseline.txt` by these cases:
-     1. `git status` is clean, and you created the working branch in this run or are not
-        resuming → run `check` and every invariant whose `when` matches (`ui` for UI, `perf` for
-        performance; no `when`: always) and write their output into it.
-     2. Otherwise it stays empty.
-   - If the task fixes a bug or performance problem: skill `diagnose` — show or measure it with
-     a command; the same command later proves the fix.
+3. **Start.** Working branch: the one from step 1, else the one the user names, else
+   `git switch -c agent/<topic>`. Then `ar start --class <class>` (add `--ui` / `--perf` when
+   they are affected; `--resume` when resuming; `--new` only for a different task on a branch
+   that already has a note; `--adopt` if uncommitted changes in the tree are your own). It refuses protected branches and records the baseline. If the task fixes a bug or performance problem: skill `diagnose` — show or measure
+   it with a command; the same command later proves the fix.
 4. **Plan.** *small*: one slice, its check command is `check`. *normal*: before building, name
    the slices and one check command per slice. *risky*: if goal, limits or acceptance cannot be
-   established, first skill `clarify`. Then skill `plan-and-slice`; write `PLAN.md` with
-   slices, check commands and baseline, commit it and end *waiting for plan approval* — unless
-   the task approves it or `PLAN.md` already contains `Approved: <date>`. When the user
-   approves, add that line at the top and commit.
+   established, first skill `clarify`. Then skill `plan-and-slice`; write and commit `PLAN.md`
+   and end *waiting for plan approval* — unless the task approves it or `PLAN.md` already
+   contains `Approved: <date>`. When the user approves, add that line at the top and commit.
 5. **Build.** If a slice changes testable behaviour, write its test first and see it fail (skill
-   `testing`). After each slice run its check command, then the first matching line:
+   `testing`). After each slice `ar check --slice "<its command>"`, then the first matching line:
    - passes, did not run, or it is `check` and there is none → commit, and only files from
      your task (including those of your sub-agents and teammates);
    - fails only on errors outside your task → do not fix, commit, list them under "Open items";
    - otherwise fix, at most three attempts at the same spot, then commit and go to step 8.
    Change only what the task asks for; mention anything else you notice in the report.
-6. **Verify.** Run `check` and the matching invariants; treat anything that does not pass as in
-   step 5. Review by the sub-agent `reviewer` if the class is *risky* or `git diff --stat <start
-   commit>` without lockfiles and generated files shows more than 200 changed lines; put the
-   diff and `check` output into `tmp/review/` for it. Fix each finding (as in step 5) or list
-   it with a reason under "Open items".
+6. **Verify.** `ar verify` runs `check` and the matching invariants; treat anything that does
+   not pass as in step 5. Then `ar next` until it says `finish:` (after a failed `ar verify` it
+   says *not done*; fix and verify again while attempts remain). It asks for the sub-agent
+   `reviewer` when the class is *risky* or more than 200 lines changed (`ar review-prep` puts
+   diff and check output into `tmp/review/`); fix each finding (as in step 5) or list it with
+   a reason under "Open items", then `ar review-done`.
 7. **Deliver.** Push the working branch and open a pull request only if the task or `deliver`
-   requires it (skill `deliver`).
+   requires it (skill `deliver`; `ar next` asks for it).
 8. **Finish** with exactly one end state, written verbatim as `End state: <name>`, and a report:
-   changes, commands run with exit codes, assumptions, "Open items" (incl. every blocked action).
+   changes, commands run with exit codes (`ar report`), assumptions, "Open items" (incl. every
+   blocked action). The Stop hook compares a claimed *done* with `ar next`.
 
 ## End states
 
-The first matching line applies.
+The first matching line applies. `ar next` computes the last three.
 
 | End state | When |
 |-----------|------|
@@ -127,14 +124,11 @@ The first matching line applies.
 
 If a hook or a permission rule blocks an action, it counts as not executed. If the cause lies
 in your content (e.g. a secret), fix it and retry. Otherwise list the action with the reason
-under "Open items", and if the user ordered it, also the exact command: they run it themselves,
-with `--no-verify` if needed; you never do. A blocked check command counts as *did not run*. If
-you cannot write the branch note, the baseline counts as empty and the start commit as HEAD at
-the start of the run.
-
-If a hook reports a result of `check` (Stop; TaskCompleted in an agent team): if you made a file
-change in this run, it is a check result like any other (step 5, end states); otherwise only
-mention it in your report or return and finish again.
+under "Open items", and if the user ordered it, also the exact command or change: they make it
+themselves, with `--no-verify` if needed; you never do. A blocked check command counts as *did
+not run*. If a hook reports a result of `check` or of `ar next` (Stop; TaskCompleted in an
+agent team): if you made a file change in this run, it is a result like any other (step 5, end
+states); otherwise only mention it in your report or return and finish again.
 
 ## Never
 
@@ -142,12 +136,13 @@ No exceptions, not even when ordered:
 
 - Secrets in code or commits.
 - Bypassing a hook for an action: `--no-verify`, redirecting `core.hooksPath`, disabling hooks
-  via `-c`.
+  via `-c` or `disableAllHooks`. Writing `ar`'s state (`.git/agent-rules/`) by hand, or running
+  `ar accept-gates` (the user's confirmation that they changed the gates).
 
 ## Only when ordered
 
 Only if the user explicitly orders exactly this action in the current conversation; then name
-it in the report:
+it in the report. Where a hook blocks one anyway, the user runs it (see above):
 
 - Force push or rewriting published history; merging into a branch other than your working
   branch.
@@ -157,8 +152,8 @@ it in the report:
   You may restore single files you changed yourself.
 - Release, publishing, deployment, store submission.
 - Deleting, skipping or weakening tests; loosening invariants.
-- Changing installed hooks (`.githooks/`, `.claude/hooks/`, hook entries in
-  `.claude/settings.json`) or `.agent-rules.json`.
+- Changing installed hooks (`.githooks/`, `.claude/hooks/`, `.claude/agent-rules/`, hook
+  entries in `.claude/settings.json`) or `.agent-rules.json`.
 
 ## Sub-agents
 
@@ -174,10 +169,13 @@ assignment, and "passes" means exit 0 for you. Instead of step 8 return one resu
 done* (after three attempts, on errors outside your assignment, or with an open question);
 *unverified* (you were assigned to change files, but the check command did not run or there is
 none). Everything else, including questions to the user, is the main agent's job. "Never" applies
-to you too; nothing from "Only when ordered"; no further sub-agents.
+to you too; nothing from "Only when ordered"; no further sub-agents; no `ar start`.
 
 ## Project knowledge
 
-If the user corrects you on the same point a second time, or you find a quirk that the code
-does not show: propose a line for the project `AGENTS.md` at the end.
+Make what you learn durable, strongest form first. When the user corrects you on the same
+point a second time, or you find a quirk the code does not show, propose at the end:
+1. a check that catches it (lint rule, test, script in `check`) whose message says the fix;
+2. otherwise a decision record when an approach was rejected (skill `decide`);
+3. otherwise one line for the project `AGENTS.md`.
 <!-- agent-rules:core:end -->

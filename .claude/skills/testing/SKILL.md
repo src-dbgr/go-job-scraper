@@ -64,6 +64,22 @@ move it to the right level. Deleting or weakening existing tests only when order
 4. Verification screenshots are stored under `tmp/`, never in a commit. Baselines of the product suite are
    managed by the project's convention.
 
+## Prove it in the running app
+
+Green unit tests do not show that a user can use the change. When behaviour visible from
+outside changes (a page, an endpoint, a CLI), prove it against the running program:
+
+1. Prefer one project command that does it deterministically, e.g. `npm run verify:<area>`:
+   start or reuse the dev server, sign in with seed data, request the page or endpoint and
+   assert on its content (`curl -fsS … | grep -q "<expected text>"`), take a screenshot into
+   `tmp/`. Exit 0 = proven. Print the fix for each failure ("dev server not running: npm run
+   dev") — the message is the instruction for the next agent.
+2. Long or environment-heavy proofs belong in `invariants` with `when: ui`, so `ar verify` runs
+   them when the UI is affected. Propose such a command if the project has none; changing
+   `.agent-rules.json` is the user's (core, "Only when ordered").
+3. Without such a command, do it by hand once and write in the report exactly what you ran and
+   what you saw. A proof you did not run is *unverified*, not *done*.
+
 ## Performance (`when: perf`)
 
 1. Measure first, then change: the same command shows the problem before and the fix after.
